@@ -24,10 +24,12 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   val (signB, expB, manB) = fmt.decompose(io.b)
 
   /* Recover actual exp */
+  /* e.g. fp32: bias = 127 */
   val expAUnbiased = expA - fmt.bias.U
   val expBUnbiased = expB - fmt.bias.U
 
   /* Recover leading one */
+  /* e.g. fp32: man += 1 << 23 */
   val manAActual = manA + (1 << fmt.mBits).U
   val manBActual = manB + (1 << fmt.mBits).U
 
@@ -36,7 +38,8 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   val expMul = expAUnbiased + expBUnbiased
 
   /* Adjust exponent and mantissa */
-  /* Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted */
+  /* Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted,
+   * 10.01 becomes 1.001 */
   /* Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains */
   val carry = mul(fmt.mBits * 2 + 1)
   val mulAdj = Mux(carry, mul >> 1, mul)
