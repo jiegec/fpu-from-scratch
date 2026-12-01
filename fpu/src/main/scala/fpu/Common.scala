@@ -1,6 +1,7 @@
 package fpu
 
 import chisel3._
+import chisel3.util._
 
 object RoundingMode extends ChiselEnum {
 
@@ -26,6 +27,23 @@ final case class FloatFmt(
   def bias: Int = (1 << (eBits - 1)) - 1
   def eMin: Int = 1 - bias
   def eMax: Int = (1 << eBits) - 2 - bias
+
+  /** Decompose floating point number into (sign, exp, man) */
+  def decompose(raw: UInt): (UInt, UInt, UInt) = {
+    assert(raw.getWidth == width)
+    val sign = raw(width - 1)
+    val exp = raw(width - 2, width - 1 - eBits)
+    val man = raw(width - 2 - eBits, width - 1 - eBits - mBits)
+    (sign, exp, man)
+  }
+
+  /** Compose floating point number from (sign, exp, man) */
+  def compose(sign: UInt, exp: UInt, man: UInt): UInt = {
+    assert(sign.getWidth == 1)
+    assert(exp.getWidth == eBits)
+    assert(man.getWidth == mBits)
+    Cat(sign, exp, man, 0.U((width - 1 - eBits - mBits).W))
+  }
 }
 
 object FloatFmt {

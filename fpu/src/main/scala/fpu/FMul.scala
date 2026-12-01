@@ -14,9 +14,40 @@ class FMulIO(val fmt: FloatFmt) extends Bundle {
   val res = Output(UInt(fmt.width.W))
 }
 
+/** FMul V1: only support normal numbers, round towards zero, ignore overflow
+  */
 class FMulV1(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
-  io.res := DontCare
+
+  /* Decompose input */
+  val (signA, expA, manA) = fmt.decompose(io.a)
+  val (signB, expB, manB) = fmt.decompose(io.b)
+
+  /* Recover actual exp */
+  val expAUnbiased = expA - fmt.bias.U
+  val expBUnbiased = expB - fmt.bias.U
+
+  /* Recover leading one */
+  val manAActual = manA + (1 << fmt.mBits).U
+  val manBActual = manB + (1 << fmt.mBits).U
+
+  /* Do the actual multiplication */
+  val mul = manAActual * manBActual
+  val expMul = expAUnbiased + expBUnbiased
+
+  /* Adjust exponent and mantissa */
+  /* Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted */
+  /* Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains */
+  val carry = mul(fmt.mBits * 2 + 1)
+  val mulAdj = Mux(carry, mul >> 1, mul)
+  val expMulAdj = Mux(carry, expMul + 1.U, expMul)
+
+  /* Convert back, drop leading one */
+  val resSig = signA ^ signB
+  val resExp = expMulAdj + fmt.bias.U
+  val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
+
+  io.res := fmt.compose(resSig, resExp, resMan)
 }
 
 object FMul {
