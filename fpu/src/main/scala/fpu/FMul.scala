@@ -39,7 +39,7 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
 
   // Adjust exponent and mantissa
   // Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted,
-  // 10.01 becomes 1.001,
+  // 10.01 becomes 1.001, it's save to do so due to rounding towards zero,
   // e.g. if mBits == 2, then manAActual = 0b110,
   // manBActual = 0b110, mul = 0b110 * 0b110 = 0b100100, expMul = 0,
   // the carry is mul & 0b100000 != 0,
