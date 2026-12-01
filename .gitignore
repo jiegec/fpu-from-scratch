@@ -1,0 +1,6 @@
+.metals/
+.vscode/
+out/
+generated/
+.bsp
+.scalafmt.conf

@@ -1,0 +1,26 @@
+package build
+
+import mill._
+import mill.scalalib._
+
+object versions {
+  val chisel = "7.17.0"
+  val scala = "2.13.18"
+  val scalaTest = "3.2.19"
+}
+
+object fpu extends ScalaModule {
+  def scalaVersion = versions.scala
+  def mvnDeps = Seq(
+    mvn"org.chipsalliance::chisel:${versions.chisel}"
+  )
+  def scalacPluginMvnDeps = Seq(
+    mvn"org.chipsalliance:::chisel-plugin:${versions.chisel}"
+  )
+
+  object test extends ScalaTests with TestModule.ScalaTest {
+    def mvnDeps = Seq(
+      mvn"org.scalatest::scalatest:${versions.scalaTest}"
+    )
+  }
+}
