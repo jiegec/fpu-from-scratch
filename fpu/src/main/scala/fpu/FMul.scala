@@ -93,7 +93,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   val carry = mul(fmt.mBits * 2 + 1)
   val mulAdj = Mux(carry, mul >> 1, mul)
   val expMulAdj = Mux(carry, expMul + 1.U, expMul)
-  /* Drop leading one */
+  /* Drop leading one and low bits, take mid mBits bits */
   val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
 
   /* Compute sign */
