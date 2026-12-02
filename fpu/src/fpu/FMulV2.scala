@@ -7,6 +7,9 @@ import chisel3.util._
   * overflow.
   *
   * V2 vs V1: support all four rounding modes instead of RTZ
+  *
+  * What to consider: find the shifted bits, see if [0, 1/2), {1/2} or [1/2, 1),
+  * plus one when necessary, handle mantissa carry due to plus one
   */
 class FMulV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
