@@ -1,27 +1,22 @@
 #!/usr/bin/env python3
-"""Manual regression runner for FMulV1 / FMulV2 / FMulV3.
+"""Regression runner for FMulV1 / FMulV2 / FMulV3.
 
-The RTL is the generated SystemVerilog under generated/sv/<fmt>/.
-Each run compiles scripts/tb_fmul.sv with iverilog, drives every vector with
-all four roundingMode encodings, and compares the result against the exact
-IEEE-754 model in fmul_ref.py.
+One vector generator and one evaluator are shared by all versions; the
+per-version differences are described by VERSIONS below:
+
+    v1: normal inputs, normal outputs, RTZ only (roundingMode is ignored)
+    v2: normal inputs, normal outputs, all four rounding modes
+    v3: normal/subnormal inputs, normal/subnormal/zero outputs, all four modes
+
+The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
+(scripts/tb_fmul.sv) and compared bit-for-bit against the exact reference
+model in fmul_ref.py.
 
 Examples:
-    # generate the RTL first (or pass --build)
     mill --no-daemon fpu.run
     python3 scripts/check_fmul.py
-
     python3 scripts/check_fmul.py --version v3 --format fp16
-    python3 scripts/check_fmul.py --version v2 --random 50000
     python3 scripts/check_fmul.py --build
-
-Supported domains:
-    v1: normal inputs, normal results, RTZ (roundingMode is ignored)
-    v2: normal inputs, normal results, all four rounding modes
-    v3: normal/subnormal inputs; normal/subnormal/zero results; all four modes
-        (overflow is skipped; zero/inf/NaN inputs are skipped)
-
-Work files (vec.hex / res.hex / sim) are kept under out/fmul_tests/.
 """
 
 import argparse
@@ -38,41 +33,95 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TB = HERE / "tb_fmul.sv"
 WORK = ROOT / "out" / "fmul_tests"
-DUT_MODULE = {"v1": "FMulV1", "v2": "FMulV2", "v3": "FMulV3"}
+
+# Per-version test domain.  "tb_modes" maps each reference rounding mode to the
+# result slot produced by tb_fmul.sv (which always drives rm = 0..3).
+VERSIONS = {
+    "v1": dict(
+        module="FMulV1",
+        tb_modes=[("rz", 1)],
+        input_kinds={"normal"},
+        output_cats={"normal"},
+        normal_only=True,
+        mode_invariant=True,
+    ),
+    "v2": dict(
+        module="FMulV2",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal"},
+        output_cats={"normal"},
+        normal_only=True,
+        mode_invariant=False,
+    ),
+    "v3": dict(
+        module="FMulV3",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal", "subnormal"},
+        output_cats={"normal", "subnormal", "zero"},
+        normal_only=False,
+        mode_invariant=False,
+    ),
+}
 
 
 # ---------------------------------------------------------------------------
-# Vector generation
+# Vector generation (shared by all versions)
 # ---------------------------------------------------------------------------
-def add_signs(vecs, f, a, b):
+def add_signed(vecs, f, a, b):
+    """Append all four sign combinations of an unsigned (a, b) pair."""
     sb = 1 << (f["width"] - 1)
     for sa in (0, 1):
         for sb2 in (0, 1):
             vecs.append((a | (sa * sb), b | (sb2 * sb)))
 
 
-def gen_normal(f, rng, n_random):
-    """Normal operands, including exponent/mantissa corners and directed
-    rounding cases."""
+def mantissa_patterns(m):
+    mask = (1 << m) - 1
+    pats = {
+        0,
+        1,
+        2,
+        3,
+        mask,
+        mask - 1,
+        mask - 2,
+        1 << (m - 1),
+        1 << (m - 2),
+        int("01" * ((m + 1) // 2), 2) & mask,
+        int("10" * ((m + 1) // 2), 2) & mask,
+    }
+    for k in range(0, m, max(1, m // 4)):
+        pats.add(1 << k)
+    return sorted(pats)
+
+
+def gen_common(f, rng, n_random):
+    """Normal operands: exponent/mantissa corners, patterns, random pairs and
+    directed rounding boundaries."""
     m, bias = f["mBits"], f["bias"]
     maxe = (1 << f["eBits"]) - 1
+    maxn = maxe - 1  # largest normal exponent field
     vecs = []
 
-    # exponent boundary sweep with corner mantissas and all sign combinations
-    exps = sorted({1, 2, max(1, bias - 1), bias, bias + 1, maxe - 1, maxe})
-    mans = [0, 1, 2, (1 << m) - 1, 1 << (m - 1), (1 << m) - 2]
+    def enc(sign, exp, man):
+        return ref.encode(sign, exp, man, f)
+
+    # exponent corner sweep with corner mantissas
+    corners = [0, 1, (1 << m) - 1, 1 << (m - 1)]
+    exps = sorted({1, 2, max(1, bias - 1), bias, bias + 1, maxn - 1, maxn})
     for ea in exps:
         for eb in exps:
-            for ma in mans:
-                for mb in mans:
-                    for sa in (0, 1):
-                        for sb in (0, 1):
-                            vecs.append(
-                                (
-                                    ref.encode(sa, ea, ma, f),
-                                    ref.encode(sb, eb, mb, f),
-                                )
-                            )
+            for ma in corners:
+                for mb in corners:
+                    add_signed(vecs, f, enc(0, ea, ma), enc(0, eb, mb))
+
+    # mantissa pattern sweep at a few representative exponents
+    pats = mantissa_patterns(m)
+    for ea in (1, bias - 1, bias, maxn):
+        for eb in (1, bias - 1, bias, maxn):
+            for ma in pats:
+                for mb in pats:
+                    add_signed(vecs, f, enc(0, ea, ma), enc(0, eb, mb))
 
     # random normal pairs
     for _ in range(n_random):
@@ -85,36 +134,55 @@ def gen_normal(f, rng, n_random):
             )
         )
 
-    # directed cases: 1.5^2, tie, sticky, near 2.0, max*2 (overflow skipped later)
-    one = ref.encode(0, bias, 0, f)
-    one_ulp = ref.encode(0, bias, 1, f)
-    half = ref.encode(0, bias, 1 << (m - 1), f)
-    just_below_two = ref.encode(0, bias, (1 << m) - 2, f)
-    maxf = ref.encode(0, maxe - 1, (1 << m) - 1, f)
-    two = ref.encode(0, bias + 1, 0, f)
-    sticky_a = ref.encode(0, 1, (1 << m) - 1, f)
-    sticky_b = ref.encode(0, bias - 1, (1 << m) - 1, f)
-    for a, b in [
+    # directed normal cases
+    one = enc(0, bias, 0)
+    one_ulp = enc(0, bias, 1)
+    half = enc(0, bias, 1 << (m - 1))
+    just_below_two = enc(0, bias, (1 << m) - 2)
+    just_below_one = enc(0, bias - 1, (1 << m) - 1)
+    maxf = enc(0, maxn, (1 << m) - 1)
+    min_norm = enc(0, 1, 0)
+    two = enc(0, bias + 1, 0)
+    tie_b = enc(0, bias, 3)  # 1 + 3*2^-m
+    sticky_b = enc(0, bias - 1, (1 << m) - 1)
+
+    cases = [
+        (one, one),
+        (one, one_ulp),
         (half, half),
         (half, one_ulp),
-        (half, ref.encode(0, bias, 3, f)),  # exact tie, ties-to-even
+        (half, tie_b),  # exact tie
         (just_below_two, one_ulp),  # rounding carry across a binade
-        (sticky_a, sticky_b),  # sticky bit below the guard
+        (one, just_below_one),
         (maxf, one),
-        (maxf, two),
-        (one, one_ulp),
-    ]:
-        add_signs(vecs, f, a, b)
+        (maxf, two),  # overflow (skipped by V1/V2/V3)
+        (min_norm, one),
+        (min_norm, one_ulp),
+        (enc(0, 1, (1 << m) - 1), sticky_b),  # sticky bit
+    ]
+
+    # ties / carries / sticky at several binades
+    for e in (1, 2, bias - 1, bias, maxn - 1, maxn):
+        cases.append((enc(0, e, 1 << (m - 1)), tie_b))
+        cases.append((enc(0, e, (1 << m) - 2), one_ulp))
+        cases.append((enc(0, e, (1 << m) - 1), sticky_b))
+
+    for a, b in cases:
+        add_signed(vecs, f, a, b)
     return vecs
 
 
-def gen_v3(f, rng, n_random):
-    """Normal and subnormal operands, including subnormal-result cases."""
-    vecs = gen_normal(f, rng, n_random)
+def gen_subnormal(f, rng):
+    """V3 extras: subnormal operands and subnormal/zero results."""
     m, bias = f["mBits"], f["bias"]
     maxe = (1 << f["eBits"]) - 1
+    maxn = maxe - 1
+    vecs = []
 
-    # subnormal mantissas: exhaustive for 16-bit formats / tf32, sampled for fp32
+    def enc(sign, exp, man):
+        return ref.encode(sign, exp, man, f)
+
+    # exhaustive subnormal mantissas for 16-bit formats / tf32; sampled for fp32
     if m <= 10:
         subm = list(range(1, 1 << m))
     else:
@@ -124,57 +192,91 @@ def gen_v3(f, rng, n_random):
             | {rng.randrange(1, 1 << m) for _ in range(300)}
         )
 
-    # normal partners: exponent corners + random
+    # normal partners: exponents around the normal/subnormal boundary and max
     partners = []
-    for e in (1, bias - 1, bias, bias + 1, maxe - 1):
+    for e in (1, 2, bias - 1, bias, bias + 1, maxn):
         for man in (0, 1, (1 << m) - 1):
-            partners.append(ref.encode(0, e, man, f))
+            partners.append(enc(0, e, man))
     partners += [
-        ref.encode(0, rng.randrange(1, maxe), rng.getrandbits(m), f)
-        for _ in range(15)
+        enc(0, rng.randrange(1, maxe), rng.getrandbits(m))
+        for _ in range(8)
     ]
 
-    # subnormal * normal (both operand orders, all sign combinations)
+    # subnormal x normal, both orders and all sign combinations
     for sman in subm:
-        s = ref.encode(0, 0, sman, f)
+        s = enc(0, 0, sman)
         for p in partners:
-            for sa in (0, 1):
-                for sb in (0, 1):
-                    sb_bit = 1 << (f["width"] - 1)
-                    vecs.append((s | (sa * sb_bit), p | (sb * sb_bit)))
-                    vecs.append((p | (sa * sb_bit), s | (sb * sb_bit)))
+            add_signed(vecs, f, s, p)
+            add_signed(vecs, f, p, s)
 
-    # subnormal * subnormal (samples; exercises the far-underflow path)
-    for _ in range(300):
+    # subnormal x subnormal samples (extreme underflow / zero results)
+    for _ in range(200):
         ma = subm[rng.randrange(len(subm))]
         mb = subm[rng.randrange(len(subm))]
-        for sa in (0, 1):
-            for sb in (0, 1):
-                vecs.append(
-                    (
-                        ref.encode(sa, 0, ma, f),
-                        ref.encode(sb, 0, mb, f),
-                    )
-                )
+        add_signed(vecs, f, enc(0, 0, ma), enc(0, 0, mb))
 
-    # directed subnormal / underflow / overflow cases
-    one = ref.encode(0, bias, 0, f)
-    two = ref.encode(0, bias + 1, 0, f)
-    min_norm = ref.encode(0, 1, 0, f)
-    min_sub = ref.encode(0, 0, 1, f)
-    max_sub = ref.encode(0, 0, (1 << m) - 1, f)
-    maxf = ref.encode(0, maxe - 1, (1 << m) - 1, f)
-    for a, b in [
-        (min_sub, one),
+    # directed subnormal / boundary cases
+    one = enc(0, bias, 0)
+    one_ulp = enc(0, bias, 1)
+    one_tie = enc(0, bias, 3)  # 1 + 3*2^-m
+    half = enc(0, bias, 1 << (m - 1))
+    quarter = enc(0, bias, 1 << (m - 2))
+    three_quarters = enc(0, bias, 3 << (m - 2))
+    just_below_one = enc(0, bias - 1, (1 << m) - 1)
+    maxf = enc(0, maxn, (1 << m) - 1)
+    two = enc(0, bias + 1, 0)
+    min_norm = enc(0, 1, 0)
+    min_sub = enc(0, 0, 1)
+    two_sub = enc(0, 0, 2)
+    max_sub = enc(0, 0, (1 << m) - 1)
+    half_exp = enc(0, bias - 1, 0)
+    quarter_exp = enc(0, bias - 2, 0)
+
+    cases = [
+        (min_sub, one),  # exact subnormal
         (min_sub, two),
-        (min_sub, min_sub),
+        (min_sub, half),  # 1.5 quantum -> tie in subnormal grid
+        (min_sub, quarter),  # 1.25 quantum
+        (min_sub, three_quarters),  # 1.75 quantum
+        (min_sub, one_ulp),  # tiny sticky bit
+        (min_sub, one_tie),
+        (min_sub, min_norm),  # normal result near 2^eMin
         (min_sub, maxf),
+        (min_sub, just_below_one),
+        (min_sub, min_sub),  # zero
+        (min_sub, max_sub),
+        (two_sub, half),  # 2.5 quantum -> tie to even
+        (two_sub, one_ulp),
+        (max_sub, half),  # subnormal / normal boundary
+        (max_sub, quarter),
+        (max_sub, one),
         (max_sub, two),
-        (min_norm, min_norm),
-        (maxf, two),
-    ]:
-        add_signs(vecs, f, a, b)
+        (max_sub, max_sub),  # zero
+        (min_norm, just_below_one),  # exact subnormal, rounds to min normal
+        (min_norm, half),
+        (min_norm, min_norm),  # zero
+        (min_norm, min_sub),
+        (min_norm, two),
+        (maxf, two),  # overflow (skipped)
+    ]
+
+    # min_sub * 2^k across subnormal and normal results
+    for k in sorted({0, 1, 2, m // 2, bias - 1, bias, bias + 1, maxn - bias}):
+        e = bias + k
+        if 1 <= e <= maxn:
+            cases.append((min_sub, enc(0, e, 0)))
+
+    for a, b in cases:
+        add_signed(vecs, f, a, b)
     return vecs
+
+
+def gen_vectors(version, f, rng, n_random):
+    vecs = gen_common(f, rng, n_random)
+    if version == "v3":
+        vecs.extend(gen_subnormal(f, rng))
+    # remove duplicates while keeping order
+    return list(dict.fromkeys(vecs))
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +296,8 @@ def run_dut(version, fmt_name, vecs):
     if shutil.which("iverilog") is None:
         raise SystemExit("iverilog not found (install Icarus Verilog)")
 
-    dut = ROOT / "generated" / "sv" / fmt_name / f"{DUT_MODULE[version]}.sv"
+    module = VERSIONS[version]["module"]
+    dut = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
     if not dut.exists():
         raise SystemExit(
             f"missing {dut}\nrun `mill --no-daemon fpu.run` or pass --build"
@@ -211,7 +314,7 @@ def run_dut(version, fmt_name, vecs):
     cmd = [
         "iverilog",
         "-g2012",
-        f"-DDUT_MODULE={DUT_MODULE[version]}",
+        f"-DDUT_MODULE={module}",
         f"-DWIDTH={f['width']}",
         "-o",
         str(exe),
@@ -235,132 +338,96 @@ def run_dut(version, fmt_name, vecs):
         raise SystemExit(
             f"{version}/{fmt_name}: got {len(result)} results for {len(vecs)} vectors"
         )
-    return [result[4 * i : 4 * i + 4] for i in range(len(vecs))], work
+    return [result[4 * i : 4 * i + 4] for i in range(len(vecs))]
 
 
 # ---------------------------------------------------------------------------
-# Comparison
+# Evaluation (shared by all versions)
 # ---------------------------------------------------------------------------
-def example(f, a, b, mode, dut, expect):
-    w = f["width"] // 4
-    return (
-        f"a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
-        f"dut=0x{dut:0{w}x} ref=0x{expect:0{w}x} "
-        f"({ref.raw_to_float(dut, f):+.8g} vs {ref.raw_to_float(expect, f):+.8g})"
-    )
-
-
-def evaluate(version, fmt_name, vecs, hw, max_examples):
-    f = ref.FMTS[fmt_name]
+def evaluate(profile, f, vecs, hw, max_examples):
     eMin = 1 - f["bias"]
     eMax = (1 << f["eBits"]) - 2 - f["bias"]
-
     res = dict(
         vectors=len(vecs),
         tested=0,
-        skipped=0,
+        skipped_vec=0,
+        skipped_cmp=0,
         bad=0,
-        examples=[],
-        mode_tested=Counter(),
-        mode_bad=Counter(),
-        cat_tested=Counter(),
-        cat_bad=Counter(),
         mode_diff=0,
+        examples=[],
+        per=Counter(),
+        per_bad=Counter(),
     )
 
     for i, (a, b) in enumerate(vecs):
         ka = ref.classify(a, f)[0]
         kb = ref.classify(b, f)[0]
+        if ka not in profile["input_kinds"] or kb not in profile["input_kinds"]:
+            res["skipped_vec"] += 1
+            continue
 
-        if version in ("v1", "v2"):
-            # normal operands, and an exact product that is normal: no
-            # subnormal-output / overflow handling in V1/V2.
-            if ka != "normal" or kb != "normal":
-                res["skipped"] += 1
-                continue
+        if profile["normal_only"]:
             k = ref.product_exponent(a, b, f)
             if k is None or not (eMin <= k < eMax):
-                res["skipped"] += 1
+                res["skipped_vec"] += 1
                 continue
 
-            if version == "v1":
-                cat, expect = ref.ieee_ref(a, b, f, "rz")
-                if cat != "normal":
-                    res["skipped"] += 1
-                    continue
-                res["tested"] += 1
-                if len(set(hw[i])) != 1:
-                    res["mode_diff"] += 1
-                for bit, mode in ref.MODES:
-                    if hw[i][bit] != expect:
-                        res["bad"] += 1
-                        if len(res["examples"]) < max_examples:
-                            res["examples"].append(
-                                example(f, a, b, f"{mode}->rtz", hw[i][bit], expect)
-                            )
-            else:
-                for bit, mode in ref.MODES:
-                    cat, expect = ref.ieee_ref(a, b, f, mode)
-                    if cat != "normal":
-                        continue
-                    res["mode_tested"][mode] += 1
-                    if hw[i][bit] != expect:
-                        res["bad"] += 1
-                        res["mode_bad"][mode] += 1
-                        if len(res["examples"]) < max_examples:
-                            res["examples"].append(
-                                example(f, a, b, mode, hw[i][bit], expect)
-                            )
-        else:
-            # V3: normal/subnormal operands, normal/subnormal/zero results.
-            if ka not in ("normal", "subnormal") or kb not in ("normal", "subnormal"):
-                res["skipped"] += 1
+        if profile["mode_invariant"] and len(set(hw[i])) != 1:
+            res["mode_diff"] += 1
+
+        for mode, bit in profile["tb_modes"]:
+            cat, expect = ref.ieee_ref(a, b, f, mode)
+            if cat not in profile["output_cats"]:
+                res["skipped_cmp"] += 1
                 continue
-            for bit, mode in ref.MODES:
-                cat, expect = ref.ieee_ref(a, b, f, mode)
-                if cat not in ("normal", "subnormal", "zero"):
-                    res["skipped"] += 1
-                    continue
-                res["cat_tested"][(cat, mode)] += 1
-                if hw[i][bit] != expect:
-                    res["bad"] += 1
-                    res["cat_bad"][(cat, mode)] += 1
-                    if len(res["examples"]) < max_examples:
-                        res["examples"].append(
-                            example(f, a, b, mode, hw[i][bit], expect)
-                        )
+            res["tested"] += 1
+            res["per"][(cat, mode)] += 1
+            if hw[i][bit] != expect:
+                res["bad"] += 1
+                res["per_bad"][(cat, mode)] += 1
+                if len(res["examples"]) < max_examples:
+                    w = f["width"] // 4
+                    res["examples"].append(
+                        f"a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
+                        f"dut=0x{hw[i][bit]:0{w}x} ref=0x{expect:0{w}x} "
+                        f"({ref.raw_to_float(hw[i][bit], f):+.8g} vs "
+                        f"{ref.raw_to_float(expect, f):+.8g})"
+                    )
     return res
 
 
 def report(version, fmt_name, res):
+    skipped = res["skipped_vec"] + res["skipped_cmp"]
     if version == "v1":
         ok = res["bad"] == 0 and res["mode_diff"] == 0
         print(
             f"[v1] {fmt_name:4s}: vectors={res['vectors']:,} "
-            f"tested={res['tested']:,} skipped={res['skipped']:,} "
-            f"bad={res['bad']} mode_invariant={'yes' if res['mode_diff'] == 0 else 'no'} "
+            f"tested={res['tested']:,} skipped={skipped:,} "
+            f"bad={res['bad']} mode_invariant="
+            f"{'yes' if res['mode_diff'] == 0 else 'no'} "
             f"{'PASS' if ok else 'FAIL'}"
         )
     elif version == "v2":
         parts = " ".join(
-            f"{mode.upper()}:{res['mode_bad'][mode]}/{res['mode_tested'][mode]}"
+            f"{mode.upper()}:{res['per_bad'][('normal', mode)]}"
+            f"/{res['per'][('normal', mode)]}"
             for _, mode in ref.MODES
         )
         ok = res["bad"] == 0
         print(
             f"[v2] {fmt_name:4s}: vectors={res['vectors']:,} "
-            f"skipped={res['skipped']:,} {parts} {'PASS' if ok else 'FAIL'}"
+            f"skipped={skipped:,} {parts} {'PASS' if ok else 'FAIL'}"
         )
     else:
         parts = []
         for cat in ("normal", "subnormal", "zero"):
-            tested = sum(res["cat_tested"][(cat, mode)] for _, mode in ref.MODES)
-            bad = sum(res["cat_bad"][(cat, mode)] for _, mode in ref.MODES)
+            tested = sum(res["per"][(cat, mode)] for _, mode in ref.MODES)
+            bad = sum(res["per_bad"][(cat, mode)] for _, mode in ref.MODES)
             parts.append(f"{cat}:{bad}/{tested}")
         ok = res["bad"] == 0
         print(
             f"[v3] {fmt_name:4s}: vectors={res['vectors']:,} "
-            f"skipped={res['skipped']:,} " + " ".join(parts) + f" {'PASS' if ok else 'FAIL'}"
+            f"skipped={skipped:,} " + " ".join(parts) + f" {'PASS' if ok else 'FAIL'}"
         )
     for e in res["examples"]:
         print(f"    {e}")
@@ -370,9 +437,7 @@ def report(version, fmt_name, res):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--version", choices=["all", "v1", "v2", "v3"], default="all")
-    ap.add_argument(
-        "--format", choices=["all"] + list(ref.FMTS), default="all"
-    )
+    ap.add_argument("--format", choices=["all"] + list(ref.FMTS), default="all")
     ap.add_argument(
         "--random",
         type=int,
@@ -400,17 +465,14 @@ def main():
 
     failures = 0
     for version in versions:
+        profile = VERSIONS[version]
         for fmt_name in formats:
             f = ref.FMTS[fmt_name]
-            vecs = (
-                gen_normal(f, rng, args.random)
-                if version in ("v1", "v2")
-                else gen_v3(f, rng, args.random)
-            )
-            hw, work = run_dut(version, fmt_name, vecs)
-            res = evaluate(version, fmt_name, vecs, hw, args.max_examples)
+            vecs = gen_vectors(version, f, rng, args.random)
+            hw = run_dut(version, fmt_name, vecs)
+            res = evaluate(profile, f, vecs, hw, args.max_examples)
             report(version, fmt_name, res)
-            if res["bad"] or (version == "v1" and res["mode_diff"]):
+            if res["bad"] or res["mode_diff"]:
                 failures += 1
 
     print(f"\nwork files: {WORK.relative_to(ROOT)}")
