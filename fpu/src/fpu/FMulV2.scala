@@ -71,7 +71,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   val allZero =
     !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
   val exactHalf =
-    guardBit && !roundBit && stickyBit // Exact half i.e. 0.5 LSB?
+    guardBit && !roundBit && !stickyBit // Exact half i.e. 0.5 LSB?
   val lessThanHalf = !guardBit // Less than half?
 
   // Now, compute rounding correctly
