@@ -14,8 +14,8 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
 
   // Recover actual exp
   // e.g. fp32: bias = 127
-  val expAUnbiased = expA - fmt.bias.U
-  val expBUnbiased = expB - fmt.bias.U
+  val expAUnbiased = expA.asSInt - fmt.bias.S
+  val expBUnbiased = expB.asSInt - fmt.bias.S
 
   // Recover leading one
   // e.g. fp32: man += 1 << 23
@@ -36,7 +36,7 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
   val mulAdj = Mux(carry, mul >> 1, mul)
-  val expMulAdj = Mux(carry, expMul + 1.U, expMul)
+  val expMulAdj = Mux(carry, expMul + 1.S, expMul)
 
   // Round towards zero: simply drop lower bits and drop leading one
   // e.g. compute 1.1 * 1.0 and mBits = 2, then manAActual = 0b110, manBActual = 0b100,
@@ -47,6 +47,6 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   val resSig = signA ^ signB
 
   // Convert back
-  val resExp = expMulAdj + fmt.bias.U
-  io.res := fmt.compose(resSig, resExp, resMan)
+  val resExp = expMulAdj + fmt.bias.S
+  io.res := fmt.compose(resSig, resExp.asUInt, resMan)
 }

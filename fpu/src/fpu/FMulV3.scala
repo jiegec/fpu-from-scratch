@@ -28,20 +28,20 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val expAUnbiased =
     Mux(
       isZeroA || isSubnormalA,
-      1.U(fmt.eBits.W) - fmt.bias.U,
-      expA - fmt.bias.U
+      1.S(fmt.eBits.W) - fmt.bias.S,
+      expA.asSInt - fmt.bias.S
     )
   val expBUnbiased =
     Mux(
       isZeroB || isSubnormalB,
-      1.U(fmt.eBits.W) - fmt.bias.U,
-      expB - fmt.bias.U
+      1.S(fmt.eBits.W) - fmt.bias.S,
+      expB.asSInt - fmt.bias.S
     )
 
   // Normalize if subnormal: find leading one in subnormal, shift it left
   // The leading one can reside in any bit of manAActual[mBits-1:0]
   // The highest bit wins, maximally shift left by mBits bits when manAActual != 0
-  def normalizeSubnormal(man: UInt, exp: UInt): (UInt, UInt) = {
+  def normalizeSubnormal(man: UInt, exp: SInt): (UInt, SInt) = {
     val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
     for (i <- 0 until fmt.mBits) {
       when(man(i) === 1.U) {
@@ -53,14 +53,16 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
     // Found bit, now normalize
     val resMan = (man << manLeftShift)(fmt.mBits, 0)
-    val resExp = exp - manLeftShift
+    // Avoid underflow, e.g. fp32, exp = 1 - 127 = -126, manLeftShift = 22,
+    // then resExp = -126 - 22, need one extra bit to store
+    val resExp = exp -& manLeftShift.asSInt
     (resMan, resExp)
   }
 
   val (manANormal, expANormal) = normalizeSubnormal(manA, expAUnbiased)
   val (manBNormal, expBNormal) = normalizeSubnormal(manB, expBUnbiased)
 
-  // Recover leading one if normal, otherwise normalize subnormal
+  // Recover leading one if normal, otherwise use normalized subnormal
   // e.g. fp32: man += 1 << 23
   val manAActual =
     Mux(isZeroA || isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
@@ -79,7 +81,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
   val mulAdj = Mux(carry, mul >> 1, mul)
-  val expMulAdj = Mux(carry, expMul + 1.U, expMul)
+  val expMulAdj = Mux(carry, expMul + 1.S, expMul)
   // Drop leading one and low bits, take mid mBits bits
   val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
 
@@ -153,11 +155,12 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val carryAfterPlus = resManAfterPlus(fmt.mBits)
 
   // Exponent and mantissa must be adjusted: if carryAfterPlus == 1, exp ++, man = 0
-  val expMulAdjAfterPlus = Mux(carryAfterPlus, expMulAdj + 1.U, expMulAdj)
+  val expMulAdjAfterPlus = Mux(carryAfterPlus, expMulAdj + 1.S, expMulAdj)
   val resManFinal = Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
 
   // Convert back
-  val resExp = expMulAdjAfterPlus + fmt.bias.U
+  val resExp = expMulAdjAfterPlus + fmt.bias.S
 
-  io.res := fmt.compose(resSig, resExp, resManFinal)
+  // Truncate exp, assuming it is within range now
+  io.res := fmt.compose(resSig, resExp.asUInt(fmt.eBits - 1, 0), resManFinal)
 }
