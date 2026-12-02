@@ -35,7 +35,7 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   // then mulAdj = 0b10010, expMulAdj = 1
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
-  val mulAdj = Mux(carry, mul >> 1, mul)
+  val mulAdj = Mux(carry, mul(fmt.mBits * 2, 1), mul)
   val expMulAdj = Mux(carry, expMul + 1.S, expMul)
 
   // Round towards zero: simply drop lower bits and drop leading one

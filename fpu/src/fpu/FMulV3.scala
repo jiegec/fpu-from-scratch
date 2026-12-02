@@ -80,10 +80,13 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   // 10.01 becomes 1.001
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
-  val mulAdj = Mux(carry, mul >> 1, mul)
+  val mulAdj = Mux(carry, mul(fmt.mBits * 2, 1), mul)
   val expMulAdj = Mux(carry, expMul + 1.S, expMul)
   // Drop leading one and low bits, take mid mBits bits
   val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
+
+  // Handle output subnormal case: if expMulAdj < 1 - bias, the output may be subnormal
+  val outputSubnormal = expMulAdj < (1 - fmt.bias).S
 
   // Compute sign
   val resSig = signA ^ signB

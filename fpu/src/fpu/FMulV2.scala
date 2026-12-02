@@ -37,7 +37,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   // 10.01 becomes 1.001
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
-  val mulAdj = Mux(carry, mul >> 1, mul)
+  val mulAdj = Mux(carry, mul(fmt.mBits * 2, 1), mul)
   val expMulAdj = Mux(carry, expMul + 1.S, expMul)
   // Drop leading one and low bits, take mid mBits bits
   val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
@@ -48,14 +48,20 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   // Compute rounding first, before we adjust exponent and mantissa again:
   // when rounding, the +1 to mantissa can make exp +1;
   // also consider the one bit which might be shifted out in adjustment above
-  val droppedBits = mulAdj(fmt.mBits - 1, 0)
-  val extraLowBit = Mux(carry, mul(0), 0.U)
+  // Guard, round, sticky
+  // Guard: 1/2 LSB
+  val guardBit = Mux(carry, mulAdj(fmt.mBits), mulAdj(fmt.mBits - 1))
+  // Round: 1/4 LSB
+  val roundBit = Mux(carry, mulAdj(fmt.mBits - 1), mulAdj(fmt.mBits - 2))
+  // Sticky: OR-reduce of the rest bits
+  val stickyBit =
+    Mux(carry, mulAdj(fmt.mBits - 2, 0), mulAdj(fmt.mBits - 3, 0)).orR
+
   val allZero =
-    droppedBits === 0.U && extraLowBit === 0.U // Are dropped bits all zero?
+    !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
   val exactHalf =
-    droppedBits === (1 << (fmt.mBits - 1)).U && extraLowBit === 0.U // Exact half i.e. 0.5 LSB?
-  val lessThanHalf =
-    droppedBits(fmt.mBits - 1) === 0.U // Less than half?
+    guardBit && !roundBit && stickyBit // Exact half i.e. 0.5 LSB?
+  val lessThanHalf = !guardBit // Less than half?
 
   // Now, compute rounding correctly
   val plusOne = Wire(Bool())
