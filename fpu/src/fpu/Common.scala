@@ -37,6 +37,18 @@ final case class FloatFmt(
     (sign, exp, man)
   }
 
+  /** Classify floating point number from (sign, exp, man) */
+  def classify(sign: UInt, exp: UInt, man: UInt): (Bool, Bool, Bool, Bool) = {
+    assert(sign.getWidth == 1)
+    assert(exp.getWidth == eBits)
+    assert(man.getWidth == mBits)
+    val isZero = exp === 0.U && man === 0.U
+    val isSubnormal = exp === 0.U && man =/= 0.U
+    val isInf = exp === ((1 << eBits) - 1).U && man === 0.U
+    val isNaN = exp === ((1 << eBits) - 1).U && man =/= 0.U
+    (isZero, isSubnormal, isInf, isNaN)
+  }
+
   /** Compose floating point number from (sign, exp, man) */
   def compose(sign: UInt, exp: UInt, man: UInt): UInt = {
     assert(sign.getWidth == 1)
