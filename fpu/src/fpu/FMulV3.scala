@@ -31,6 +31,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // Recover actual exp
       // e.g. fp32: bias = 127
       // Handle subnormal/zero: exp = 1 - bias
+      // range: [1 - bias, bias]
       val expAUnbiased =
         Mux(
           isZeroA || isSubnormalA,
@@ -62,6 +63,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         // Avoid underflow, e.g. fp32, exp = 1 - 127 = -126, manLeftShift = 23,
         // then resExp = -126 - 23, need one extra bit to store
         // .pad is required, to avoid subtracting a negative value
+        // range: [1 - bias - mBits, bias]
         val resExp = exp -& manLeftShift.pad(fmt.eBits + 1).asSInt
         (resMan, resExp)
       }
@@ -71,8 +73,10 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
       // Recover leading one if normal, otherwise use normalized subnormal
       // e.g. fp32: man += 1 << 23
+      // mBits+1 bits, with leading one
       val manAActual =
         Mux(isZeroA || isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
+      // range: [1 - bias - mBits, bias]
       val expAActual = Mux(isZeroA || isSubnormalA, expANormal, expAUnbiased)
       val manBActual =
         Mux(isZeroB || isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
@@ -92,6 +96,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // where bias = (1 << (eBits - 1)) - 1
       // e.g. fp32, minimum expMul is 2 * (1 - 127 - 23) = -298,
       // which needs 10 bits to store
+      // range: [2 - 2 * bias - 2 * mBits, 2 * bias]
       val expMul = step1.expAActual +& step1.expBActual
     }
   }
