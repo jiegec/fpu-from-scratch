@@ -182,8 +182,8 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
           // round & guard both goes into sticky, also bits from resManWithLeadingOne
           stickyBitAfterShift := step3.stickyBit | step3.roundBit | step3.guardBit | (Seq
             .tabulate(fmt.mBits + 1) { i =>
-              // consider which bit of resManAfterShift?
-              Mux(rightShift === (i + 3).S, resManWithLeadingOne(i), false.B)
+              // consider which bits of resManAfterShift should be OR-ed?
+              Mux(rightShift > (i + 2).S, resManWithLeadingOne(i), false.B)
             })
             .reduce(_ || _)
 
