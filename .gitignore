@@ -2,5 +2,6 @@
 .vscode/
 out/
 generated/
+__pycache__/
 .bsp
 .scalafmt.conf

@@ -57,7 +57,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
     // Avoid underflow, e.g. fp32, exp = 1 - 127 = -126, manLeftShift = 23,
     // then resExp = -126 - 23, need one extra bit to store
     // .pad is required, to avoid subtracting a negative value
-    val resExp = exp -& manLeftShift.pad(fmt.mBits + 1).asSInt
+    val resExp = exp -& manLeftShift.pad(fmt.eBits + 1).asSInt
     (resMan, resExp)
   }
 

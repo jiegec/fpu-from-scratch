@@ -1,0 +1,280 @@
+"""Exact IEEE-754 reference model for the FMul test scripts.
+
+The model works on integer significands and exponents (no floating-point
+arithmetic), so it is exact for all formats.  It supports:
+
+  * all four rounding modes (RNE, RTZ, RUP, RDN)
+  * normal and subnormal inputs
+  * normal, subnormal and zero results
+  * overflow (reported as a separate category)
+
+Categories returned by ieee_ref() are:
+  "nan", "inf", "zero", "normal", "subnormal", "overflow"
+"""
+
+import math
+
+# ---------------------------------------------------------------------------
+# Formats
+# ---------------------------------------------------------------------------
+FMTS = {
+    "fp32": dict(width=32, eBits=8, mBits=23),
+    "tf32": dict(width=32, eBits=8, mBits=10),
+    "fp16": dict(width=16, eBits=5, mBits=10),
+    "bf16": dict(width=16, eBits=8, mBits=7),
+}
+for _f in FMTS.values():
+    _f["bias"] = (1 << (_f["eBits"] - 1)) - 1
+    _f["pad"] = _f["width"] - 1 - _f["eBits"] - _f["mBits"]
+
+# ChiselEnum RoundingMode order: RNE=0, RTZ=1, RUP=2, RDN=3.
+MODES = [(0, "rne"), (1, "rz"), (2, "ru"), (3, "rd")]
+
+
+# ---------------------------------------------------------------------------
+# Raw bit-field helpers
+# ---------------------------------------------------------------------------
+def fields(raw, f):
+    maxe = (1 << f["eBits"]) - 1
+    sign = (raw >> (f["width"] - 1)) & 1
+    exp = (raw >> (f["mBits"] + f["pad"])) & maxe
+    man = (raw >> f["pad"]) & ((1 << f["mBits"]) - 1)
+    return sign, exp, man
+
+
+def encode(sign, exp, man, f):
+    return (
+        (sign << (f["width"] - 1))
+        | (exp << (f["mBits"] + f["pad"]))
+        | (man << f["pad"])
+    )
+
+
+def classify(raw, f):
+    maxe = (1 << f["eBits"]) - 1
+    sign, exp, man = fields(raw, f)
+    if exp == 0:
+        kind = "zero" if man == 0 else "subnormal"
+    elif exp == maxe:
+        kind = "inf" if man == 0 else "nan"
+    else:
+        kind = "normal"
+    return kind, sign, exp, man
+
+
+def is_nan(raw, f):
+    return classify(raw, f)[0] == "nan"
+
+
+def nan_bits(f):
+    return encode(0, (1 << f["eBits"]) - 1, 1 << (f["mBits"] - 1), f)
+
+
+def inf_bits(sign, f):
+    return encode(sign, (1 << f["eBits"]) - 1, 0, f)
+
+
+def zero_bits(sign, f):
+    return encode(sign, 0, 0, f)
+
+
+def raw_to_float(raw, f):
+    kind, sign, exp, man = classify(raw, f)
+    if kind == "nan":
+        return float("nan")
+    if kind == "inf":
+        return -math.inf if sign else math.inf
+    if kind == "zero":
+        return -0.0 if sign else 0.0
+    if kind == "normal":
+        m = (1 << f["mBits"]) | man
+        e = exp - f["bias"] - f["mBits"]
+    else:
+        m = man
+        e = 1 - f["bias"] - f["mBits"]
+    v = math.ldexp(float(m), e)
+    return -v if sign else v
+
+
+# ---------------------------------------------------------------------------
+# Exact rounding of a magnitude M * 2**E (M > 0) into the target format
+# ---------------------------------------------------------------------------
+def should_inc(mode, sign, rem, half, q):
+    if rem == 0:
+        return False
+    if mode == "rz":
+        return False
+    if mode == "ru":
+        return sign == 0
+    if mode == "rd":
+        return sign == 1
+    # RNE: round to nearest, ties to even
+    return rem > half or (rem == half and (q & 1) == 1)
+
+
+def round_mag(M, E, f, mode, sign):
+    """Return (status, magnitude_bits), status in {"ok", "overflow"}."""
+    mBits, eBits, bias = f["mBits"], f["eBits"], f["bias"]
+    eMin = 1 - bias
+    eMax = (1 << eBits) - 2 - bias
+    max_finite = (((1 << eBits) - 2) << mBits) | ((1 << mBits) - 1)
+
+    def overflow_bits():
+        if (
+            mode == "rne"
+            or (mode == "ru" and sign == 0)
+            or (mode == "rd" and sign == 1)
+        ):
+            return "overflow", (((1 << eBits) - 1) << mBits)
+        return "overflow", max_finite
+
+    if M == 0:
+        return "ok", 0
+
+    L = M.bit_length()
+    k = E + L - 1  # floor(log2(value))
+
+    if k > eMax:
+        return overflow_bits()
+
+    if k >= eMin:
+        p = mBits + 1
+        shift = L - p
+        if shift > 0:
+            q = M >> shift
+            rem = M & ((1 << shift) - 1)
+            half = 1 << (shift - 1)
+        else:
+            q = M << (-shift) if shift < 0 else M
+            rem = 0
+            half = 0
+        if should_inc(mode, sign, rem, half, q):
+            q += 1
+            if q == (1 << p):
+                q >>= 1
+                k += 1
+                if k > eMax:
+                    return overflow_bits()
+        return "ok", ((k + bias) << mBits) | (q - (1 << mBits))
+
+    # subnormal result: q = value / 2**(eMin - mBits)
+    E2 = E - eMin + mBits
+    if E2 >= 0:
+        q = M << E2
+        rem = 0
+        half = 0
+        shift = 0
+    else:
+        shift = -E2
+        q = M >> shift
+        rem = M & ((1 << shift) - 1)
+        half = 1 << (shift - 1)
+    if should_inc(mode, sign, rem, half, q):
+        q += 1
+    if q >= (1 << mBits):
+        # rounded up to the smallest normal
+        return "ok", (1 << mBits)
+    if q == 0:
+        return "ok", 0
+    return "ok", q
+
+
+# ---------------------------------------------------------------------------
+# Full IEEE reference for one (a, b) pair
+# ---------------------------------------------------------------------------
+def ieee_ref(ra, rb, f, mode):
+    ca = classify(ra, f)
+    cb = classify(rb, f)
+
+    if ca[0] == "nan" or cb[0] == "nan":
+        return "nan", nan_bits(f)
+    if ca[0] == "inf" and cb[0] == "inf":
+        return "inf", inf_bits(ca[1] ^ cb[1], f)
+    if ca[0] == "inf":
+        if cb[0] == "zero":
+            return "nan", nan_bits(f)
+        return "inf", inf_bits(ca[1] ^ cb[1], f)
+    if cb[0] == "inf":
+        if ca[0] == "zero":
+            return "nan", nan_bits(f)
+        return "inf", inf_bits(ca[1] ^ cb[1], f)
+    if ca[0] == "zero" or cb[0] == "zero":
+        return "zero", zero_bits(ca[1] ^ cb[1], f)
+
+    sign = ca[1] ^ cb[1]
+    if ca[0] == "normal":
+        Ma = (1 << f["mBits"]) | ca[3]
+        Ea = ca[2] - f["bias"] - f["mBits"]
+    else:
+        Ma = ca[3]
+        Ea = 1 - f["bias"] - f["mBits"]
+    if cb[0] == "normal":
+        Mb = (1 << f["mBits"]) | cb[3]
+        Eb = cb[2] - f["bias"] - f["mBits"]
+    else:
+        Mb = cb[3]
+        Eb = 1 - f["bias"] - f["mBits"]
+
+    status, mag = round_mag(Ma * Mb, Ea + Eb, f, mode, sign)
+    bits = (sign << (f["width"] - 1)) | (mag << f["pad"])
+    if status == "overflow":
+        return "overflow", bits
+    return classify(bits, f)[0], bits
+
+
+# ---------------------------------------------------------------------------
+# Helpers used by the vector generators
+# ---------------------------------------------------------------------------
+def finite_me(raw, f):
+    """(significand, exponent) for a finite non-zero value, else None."""
+    kind, sign, exp, man = classify(raw, f)
+    m, bias = f["mBits"], f["bias"]
+    if kind == "normal":
+        return (1 << m) | man, exp - bias - m
+    if kind == "subnormal":
+        return man, 1 - bias - m
+    return None
+
+
+def product_exponent(ra, rb, f):
+    """Exponent of the exact product, or None for special inputs."""
+    va = finite_me(ra, f)
+    vb = finite_me(rb, f)
+    if va is None or vb is None:
+        return None
+    M = va[0] * vb[0]
+    if M == 0:
+        return None
+    return va[1] + vb[1] + M.bit_length() - 1
+
+
+# ---------------------------------------------------------------------------
+# Self-test
+# ---------------------------------------------------------------------------
+def model_selftest():
+    fp32 = FMTS["fp32"]
+    fp16 = FMTS["fp16"]
+    m, bias = fp32["mBits"], fp32["bias"]
+    one = encode(0, bias, 0, fp32)
+    assert ieee_ref(one, one, fp32, "rz")[1] == one
+
+    # 1.5 * 1.5 = 2.25
+    a = encode(0, bias, 1 << (m - 1), fp32)
+    assert ieee_ref(a, a, fp32, "rz")[1] == encode(0, bias + 1, 1 << (m - 3), fp32)
+
+    # min normal * 0.5 -> fp32 subnormal 0x00400000
+    assert (
+        ieee_ref(encode(0, 1, 0, fp32), encode(0, bias - 1, 0, fp32), fp32, "rz")[1]
+        == 0x00400000
+    )
+
+    # exact tie: 1.5 * (1 + 3*2^-23); RNE -> even (0x3fc00004), RUP -> 0x3fc00005
+    tie_a = encode(0, bias, 0x400000, fp32)
+    tie_b = encode(0, bias, 3, fp32)
+    assert ieee_ref(tie_a, tie_b, fp32, "rne")[1] == 0x3FC00004
+    assert ieee_ref(tie_a, tie_b, fp32, "ru")[1] == 0x3FC00005
+
+    # fp16 smallest subnormal * 1.0
+    one16 = encode(0, fp16["bias"], 0, fp16)
+    assert ieee_ref(encode(0, 0, 1, fp16), one16, fp16, "rz")[1] == 0x0001
+    return True
