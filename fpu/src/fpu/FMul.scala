@@ -29,6 +29,11 @@ object FMul {
         Array("--target-dir", dir),
         Array("--disable-all-randomization")
       )
+      ChiselStage.emitSystemVerilogFile(
+        new FMulV3(fmt),
+        Array("--target-dir", dir),
+        Array("--disable-all-randomization")
+      )
       println(s"emitted $dir")
     }
   }
