@@ -90,6 +90,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Do the actual multiplication
+      // width: 2 * mBits + 2
       val mul = step1.manAActual * step1.manBActual
       // Use +& for one extra bit: expMul need eBits+2 bits:
       // minimum expMul is 2 * (1 - bias - mBits),
@@ -97,6 +98,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // e.g. fp32, minimum expMul is 2 * (1 - 127 - 23) = -298,
       // which needs 10 bits to store
       // range: [2 - 2 * bias - 2 * mBits, 2 * bias]
+      // width: mBits+2
       val expMul = step1.expAActual +& step1.expBActual
     }
   }
@@ -111,16 +113,29 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // Drop leading one and low bits, take mid mBits bits
       // split mul into two parts: result mantissa, and shifted bits (left padded)
       val resMan = Wire(UInt(fmt.mBits.W)) // without leading one
-      val shiftedBits = Wire(UInt((fmt.mBits + 1).W))
+      // range: [2 - 2 * bias - 2 * mBits, 2 * bias + 1]
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
+
+      // Guard, round, sticky
+      // Guard: 1/2 LSB
+      val guardBit = Wire(Bool())
+      // Round: 1/4 LSB
+      val roundBit = Wire(Bool())
+      // Sticky: OR-reduce of the rest bits
+      val stickyBit = Wire(Bool())
+
       when(carry) {
         // carry == 1
         resMan := step2.mul(fmt.mBits * 2, fmt.mBits + 1)
-        shiftedBits := step2.mul(fmt.mBits, 0)
+        guardBit := step2.mul(fmt.mBits)
+        roundBit := step2.mul(fmt.mBits - 1)
+        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
         expMulAdj := step2.expMul + 1.S
       }.otherwise {
         resMan := step2.mul(fmt.mBits * 2 - 1, fmt.mBits)
-        shiftedBits := Cat(step2.mul(fmt.mBits - 1, 0), 0.U(1.W))
+        guardBit := step2.mul(fmt.mBits - 1)
+        roundBit := step2.mul(fmt.mBits - 2)
+        stickyBit := step2.mul(fmt.mBits - 3, 0).orR
         expMulAdj := step2.expMul
       }
     }
@@ -134,40 +149,67 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // expMulAdj >= 2 * (1 - bias - mBits)
       // shift amount <= (1 - bias) - 2 * (1 - bbias - mBits) = 2 * mBits + bias - 1
       // it is possible that all bits are shifted away!
-      // we need to prepare whole 2*mBits+1 bits for shiftedBitsAfterShift
-      // Compute new: result mantissa, and shifted bits (left padded)
+      // Compute new mantissa, and guard/round/sticky bits
       val resManAfterShift = Wire(UInt(fmt.mBits.W))
-      val shiftedBitsAfterShift = Wire(UInt((2 * fmt.mBits + 1).W))
+
+      // Do we need to shift for subnormal?
       val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
-      val expMulAdjAfterShift = Wire(SInt(fmt.eBits.W))
-      val stickyShifted = WireInit(false.B)
+      // range: [1 - bias, 2 * bias + 1]
+      val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
+
+      // Guard, round, sticky
+      // Guard: 1/2 LSB
+      val guardBitAfterShift = Wire(Bool())
+      // Round: 1/4 LSB
+      val roundBitAfterShift = Wire(Bool())
+      // Sticky: OR-reduce of the rest bits
+      val stickyBitAfterShift = Wire(Bool())
+
       when(outputSubnormal) {
         val rightShift = (1 - fmt.bias).S - step3.expMulAdj
+        // width: mBits+1 bits
         val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
-        val combine =
-          Cat(
-            resManWithLeadingOne,
-            step3.shiftedBits,
-            0.U(fmt.mBits.W)
-          ) // left padded
-        shiftedBitsAfterShift := combine >> rightShift.asUInt
-        // handle the bits shifted out
-        when(rightShift.asUInt >= combine.getWidth.U) {
-          // whole combine
-          stickyShifted := combine.orR
+        when(rightShift === 1.S) {
+          // right shift by 1, then:
+          // round goes into sticky
+          // guard becomes round
+          stickyBitAfterShift := step3.stickyBit | step3.roundBit
+          roundBitAfterShift := step3.guardBit
+          guardBitAfterShift := resManWithLeadingOne(0)
         }.otherwise {
-          // partial combine
-          stickyShifted := (combine & ((1.U << rightShift.asUInt) - 1.U)).orR
+          // otherwise
+          // round & guard both goes into sticky, also bits from resManWithLeadingOne
+          stickyBitAfterShift := step3.stickyBit | step3.roundBit | step3.guardBit | (Seq
+            .tabulate(fmt.mBits + 1) { i =>
+              // consider which bit of resManAfterShift?
+              Mux(rightShift === (i + 3).S, resManWithLeadingOne(i), false.B)
+            })
+            .reduce(_ || _)
+
+          // round comes from which bit of resManAfterShift?
+          roundBitAfterShift := false.B
+          for (i <- 0 until (fmt.mBits + 1)) {
+            when(rightShift === (i + 2).S) {
+              roundBitAfterShift := resManWithLeadingOne(i)
+            }
+          }
+
+          // guard comes from which bit of resManAfterShift?
+          guardBitAfterShift := false.B
+          for (i <- 0 until (fmt.mBits + 1)) {
+            when(rightShift === (i + 1).S) {
+              guardBitAfterShift := resManWithLeadingOne(i)
+            }
+          }
         }
         expMulAdjAfterShift := (0 - fmt.bias).S // exp = 0 for subnormal
       }.otherwise {
         // do nothing
         resManAfterShift := step3.resMan
-        shiftedBitsAfterShift := Cat(
-          step3.shiftedBits,
-          0.U(fmt.mBits.W)
-        ) // left pad
+        guardBitAfterShift := step3.guardBit
+        roundBitAfterShift := step3.roundBit
+        stickyBitAfterShift := step3.stickyBit
         expMulAdjAfterShift := step3.expMulAdj
       }
     }
@@ -179,22 +221,12 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // when rounding, the +1 to mantissa can make exp +1;
       // also consider the one bit which might be shifted out due to carry and one or more bits shifted out due to subnoral
       // Guard, round, sticky
-      // Guard: 1/2 LSB
-      val guardBit = step4.shiftedBitsAfterShift(2 * fmt.mBits)
-      // Round: 1/4 LSB
-      val roundBit =
-        step4.shiftedBitsAfterShift(2 * fmt.mBits - 1)
-      // Sticky: OR-reduce of the rest bits
-      val stickyBit =
-        step4
-          .shiftedBitsAfterShift(2 * fmt.mBits - 2, 0)
-          .orR || step4.stickyShifted
       val allZero =
-        !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
+        !step4.guardBitAfterShift && !step4.roundBitAfterShift && !step4.stickyBitAfterShift // Are dropped bits all zero?
       val exactHalf =
-        guardBit && !roundBit && !stickyBit // Exact half i.e. 0.5 LSB?
+        step4.guardBitAfterShift && !step4.roundBitAfterShift && !step4.stickyBitAfterShift // Exact half i.e. 0.5 LSB?
       val lessThanHalf =
-        !guardBit // Less than half?
+        !step4.guardBitAfterShift // Less than half?
 
       // Now, compute rounding correctly
       val plusOne = Wire(Bool())
