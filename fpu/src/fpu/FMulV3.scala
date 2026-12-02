@@ -9,7 +9,8 @@ import chisel3.util._
   * V3 vs V2: support subnormal numbers
   *
   * What to consider: recognize subnormal numbers and do not add leading one if
-  * so, count leading zeros and re-normalize
+  * so, count leading zeros and re-normalize, beware that subnormal may become
+  * normal after rounding
   */
 class FMulV3(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -53,8 +54,8 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
     // Found bit, now normalize
     val resMan = (man << manLeftShift)(fmt.mBits, 0)
-    // Avoid underflow, e.g. fp32, exp = 1 - 127 = -126, manLeftShift = 22,
-    // then resExp = -126 - 22, need one extra bit to store
+    // Avoid underflow, e.g. fp32, exp = 1 - 127 = -126, manLeftShift = 23,
+    // then resExp = -126 - 23, need one extra bit to store
     val resExp = exp -& manLeftShift.asSInt
     (resMan, resExp)
   }
@@ -80,28 +81,72 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   // 10.01 becomes 1.001
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
-  val mulAdj = Mux(carry, mul(fmt.mBits * 2, 1), mul)
-  val expMulAdj = Mux(carry, expMul + 1.S, expMul)
   // Drop leading one and low bits, take mid mBits bits
-  val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
+  // split mul into two parts: result mantissa, and shifted bits (left padded)
+  val resMan = Wire(UInt(fmt.mBits.W))
+  val shiftedBits = Wire(UInt((fmt.mBits + 1).W))
+  val expMulAdj = Wire(SInt((fmt.eBits + 1).W))
+  when(carry) {
+    // carry == 1
+    resMan := mul(fmt.mBits * 2, fmt.mBits + 1)
+    shiftedBits := mul(fmt.mBits, 0)
+    expMulAdj := expMul + 1.S
+  }.otherwise {
+    resMan := mul(fmt.mBits * 2 - 1, fmt.mBits)
+    shiftedBits := Cat(mul(fmt.mBits - 1, 0), 0.U(1.W))
+    expMulAdj := expMul
+  }
 
   // Handle output subnormal case: if expMulAdj < 1 - bias, the output may be subnormal
+  // Then, we need to shift right by 1 - bias - expMulAdj
+  // expAUnbiased >= 1 - bias - mBits
+  // expMulAdj >= 2 * (1 - bias - mBits)
+  // shift amount <= (1 - bias) - 2 * (1 - bbias - mBits) = 2 * mBits + bias - 1
+  // it is possible that all bits are shifted away!
+  // we need to prepare whole 2*mBits+1 bits for shiftedBitsAfterShift
+  // Compute new: result mantissa, and shifted bits (left padded)
+  val resManAfterShift = Wire(UInt(fmt.mBits.W))
+  val shiftedBitsAfterShift = Wire(UInt((2 * fmt.mBits + 1).W))
   val outputSubnormal = expMulAdj < (1 - fmt.bias).S
+  val expMulAdjAfterShift = Wire(SInt((fmt.eBits + 1).W))
+  when(outputSubnormal) {
+    val rightShift = (1 - fmt.bias).S - expMulAdj
+    resManAfterShift := resMan >> rightShift.asUInt
+    val combine =
+      Cat(resMan, shiftedBits, 0.U((fmt.mBits + 1).U)) // left padded
+    shiftedBitsAfterShift := combine >> rightShift.asUInt
+    expMulAdjAfterShift := (0 - fmt.bias).S // exp = 0 for subnormal
+  }.otherwise {
+    // do nothing
+    resManAfterShift := resMan
+    shiftedBitsAfterShift := Cat(
+      shiftedBits,
+      0.U((fmt.mBits + 1).W)
+    ) // left pad
+    expMulAdjAfterShift := expMulAdj
+  }
 
   // Compute sign
   val resSig = signA ^ signB
 
   // Compute rounding first, before we adjust exponent and mantissa again:
   // when rounding, the +1 to mantissa can make exp +1;
-  // also consider the one bit which might be shifted out in adjustment above
-  val droppedBits = mulAdj(fmt.mBits - 1, 0)
-  val extraLowBit = Mux(carry, mul(0), 0.U)
+  // also consider the one bit which might be shifted out due to carry and one or more bits shifted out due to subnoral
+  // Guard, round, sticky
+  // Guard: 1/2 LSB
+  val guardBit = shiftedBitsAfterShift(2 * fmt.mBits)
+  // Round: 1/4 LSB
+  val roundBit =
+    shiftedBitsAfterShift(2 * fmt.mBits - 1)
+  // Sticky: OR-reduce of the rest bits
+  val stickyBit =
+    shiftedBitsAfterShift(2 * fmt.mBits - 2, 0).orR
   val allZero =
-    droppedBits === 0.U && extraLowBit === 0.U // Are dropped bits all zero?
+    !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
   val exactHalf =
-    droppedBits === (1 << (fmt.mBits - 1)).U && extraLowBit === 0.U // Exact half i.e. 0.5 LSB?
+    guardBit && !roundBit && stickyBit // Exact half i.e. 0.5 LSB?
   val lessThanHalf =
-    droppedBits(fmt.mBits - 1) === 0.U // Less than half?
+    !guardBit // Less than half?
 
   // Now, compute rounding correctly
   val plusOne = Wire(Bool())
@@ -154,11 +199,13 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
   // Now, add one, which might carry (e.g. 11...11 + 1 = 10...00),
   // use +& for extended width
-  val resManAfterPlus = Mux(plusOne, resMan +& 1.U, resMan)
+  val resManAfterPlus = Mux(plusOne, resManAfterShift +& 1.U, resManAfterShift)
   val carryAfterPlus = resManAfterPlus(fmt.mBits)
 
   // Exponent and mantissa must be adjusted: if carryAfterPlus == 1, exp ++, man = 0
-  val expMulAdjAfterPlus = Mux(carryAfterPlus, expMulAdj + 1.S, expMulAdj)
+  // It also works if subnormal is rounded to normal (1.0)
+  val expMulAdjAfterPlus =
+    Mux(carryAfterPlus, expMulAdjAfterShift + 1.S, expMulAdjAfterShift)
   val resManFinal = Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
 
   // Convert back

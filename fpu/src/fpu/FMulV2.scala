@@ -37,10 +37,21 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   // 10.01 becomes 1.001
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
-  val mulAdj = Mux(carry, mul(fmt.mBits * 2, 1), mul)
-  val expMulAdj = Mux(carry, expMul + 1.S, expMul)
   // Drop leading one and low bits, take mid mBits bits
-  val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
+  // split mul into two parts: result mantissa, and shifted bits (left padded)
+  val resMan = Wire(UInt(fmt.mBits.W))
+  val shiftedBits = Wire(UInt((fmt.mBits + 1).W))
+  val expMulAdj = Wire(SInt(fmt.eBits.W))
+  when(carry) {
+    // carry == 1
+    resMan := mul(fmt.mBits * 2, fmt.mBits + 1)
+    shiftedBits := mul(fmt.mBits, 0)
+    expMulAdj := expMul + 1.S
+  }.otherwise {
+    resMan := mul(fmt.mBits * 2 - 1, fmt.mBits)
+    shiftedBits := Cat(mul(fmt.mBits - 1, 0), 0.U(1.W))
+    expMulAdj := expMul
+  }
 
   // Compute sign
   val resSig = signA ^ signB
@@ -50,12 +61,12 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   // also consider the one bit which might be shifted out in adjustment above
   // Guard, round, sticky
   // Guard: 1/2 LSB
-  val guardBit = Mux(carry, mulAdj(fmt.mBits), mulAdj(fmt.mBits - 1))
+  val guardBit = shiftedBits(fmt.mBits)
   // Round: 1/4 LSB
-  val roundBit = Mux(carry, mulAdj(fmt.mBits - 1), mulAdj(fmt.mBits - 2))
+  val roundBit = shiftedBits(fmt.mBits - 1)
   // Sticky: OR-reduce of the rest bits
   val stickyBit =
-    Mux(carry, mulAdj(fmt.mBits - 2, 0), mulAdj(fmt.mBits - 3, 0)).orR
+    shiftedBits(fmt.mBits - 2).orR
 
   val allZero =
     !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
