@@ -17,7 +17,7 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
 
       // Recover actual exp
       // e.g. fp32: bias = 127
-      // range: [1 - bias, bias]
+      // range: [1 - bias, bias] for normal
       val expAUnbiased = expA.asSInt - fmt.bias.S
       val expBUnbiased = expB.asSInt - fmt.bias.S
 
@@ -60,6 +60,7 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
         step2.mul(fmt.mBits * 2, 0)
       )
       // range: [2 - 2 * bias, 2 * bias + 1]
+      // ignore underflow/overflow for now
       val expMulAdj = Mux(carry, step2.expMul + 1.S, step2.expMul)
 
       // Round towards zero: simply drop lower bits and drop leading one
