@@ -229,8 +229,7 @@ def gen_subnormal(f, rng):
     min_sub = enc(0, 0, 1)
     two_sub = enc(0, 0, 2)
     max_sub = enc(0, 0, (1 << m) - 1)
-    half_exp = enc(0, bias - 1, 0)
-    quarter_exp = enc(0, bias - 2, 0)
+    eighth = enc(0, bias - 3, 0)
 
     cases = [
         (min_sub, one),  # exact subnormal
@@ -249,22 +248,36 @@ def gen_subnormal(f, rng):
         (two_sub, one_ulp),
         (max_sub, half),  # subnormal / normal boundary
         (max_sub, quarter),
+        (max_sub, eighth),  # right shift with a non-zero fraction
+        (min_norm, quarter),
         (max_sub, one),
         (max_sub, two),
         (max_sub, max_sub),  # zero
         (min_norm, just_below_one),  # exact subnormal, rounds to min normal
         (min_norm, half),
-        (min_norm, min_norm),  # zero
+        (min_norm, min_norm),  # zero for RNE/RTZ/RDN; min subnormal for RUP
         (min_norm, min_sub),
         (min_norm, two),
+        (min_sub, two_sub),  # extreme underflow, rightShift > mBits
         (maxf, two),  # overflow (skipped)
     ]
 
-    # min_sub * 2^k across subnormal and normal results
-    for k in sorted({0, 1, 2, m // 2, bias - 1, bias, bias + 1, maxn - bias}):
+    # Output-subnormal GRS coverage.
+    # min_sub * 2^k has rightShift = mBits - k, so k = 0..mBits covers
+    # rightShift = mBits..0, including 1, 2, 3 and 4.
+    for k in range(m + 1):
+        cases.append((min_sub, enc(0, bias + k, 0)))
+
+    # A few larger exponents, giving normal results near 2^eMin.
+    for k in (bias - 1, bias, bias + 1, maxn - bias):
         e = bias + k
         if 1 <= e <= maxn:
             cases.append((min_sub, enc(0, e, 0)))
+
+    # min_sub * subnormal(2^j) gives rightShift > mBits; the j = 0 / j = m-1
+    # points are the smallest and largest subnormal multipliers.
+    for j in range(m):
+        cases.append((min_sub, enc(0, 0, 1 << j)))
 
     for a, b in cases:
         add_signed(vecs, f, a, b)
