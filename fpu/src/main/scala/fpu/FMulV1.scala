@@ -1,0 +1,50 @@
+package fpu
+
+import chisel3._
+import chisel3.util._
+
+/** FMul V1: only support normal numbers, round towards zero, ignore overflow
+  */
+class FMulV1(val fmt: FloatFmt) extends RawModule {
+  val io = IO(new FMulIO(fmt))
+
+  // Decompose input
+  val (signA, expA, manA) = fmt.decompose(io.a)
+  val (signB, expB, manB) = fmt.decompose(io.b)
+
+  // Recover actual exp
+  // e.g. fp32: bias = 127
+  val expAUnbiased = expA - fmt.bias.U
+  val expBUnbiased = expB - fmt.bias.U
+
+  // Recover leading one
+  // e.g. fp32: man += 1 << 23
+  val manAActual = manA + (1 << fmt.mBits).U
+  val manBActual = manB + (1 << fmt.mBits).U
+
+  // Do the actual multiplication
+  val mul = manAActual * manBActual
+  val expMul = expAUnbiased + expBUnbiased
+
+  // Adjust exponent and mantissa
+  // Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted,
+  // 10.01 becomes 1.001, it's save to do so due to rounding towards zero,
+  // e.g. if mBits == 2, then manAActual = 0b110,
+  // manBActual = 0b110, mul = 0b110 * 0b110 = 0b100100, expMul = 0,
+  // the carry is mul & 0b100000 != 0,
+  // then mulAdj = 0b10010, expMulAdj = 1
+  // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
+  val carry = mul(fmt.mBits * 2 + 1)
+  val mulAdj = Mux(carry, mul >> 1, mul)
+  val expMulAdj = Mux(carry, expMul + 1.U, expMul)
+
+  // Convert back to fp
+  val resSig = signA ^ signB
+  val resExp = expMulAdj + fmt.bias.U
+  // Round towards zero: simply drop lower bits and drop leading one
+  // e.g. compute 1.1 * 1.0 and mBits = 2, then manAActual = 0b110, manBActual = 0b100,
+  // then mul = 0b11000, expMul = 0, the mantissa should be (mul >> 2) & 0b11
+  val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
+
+  io.res := fmt.compose(resSig, resExp, resMan)
+}
