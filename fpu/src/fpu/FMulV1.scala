@@ -38,13 +38,15 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   val mulAdj = Mux(carry, mul >> 1, mul)
   val expMulAdj = Mux(carry, expMul + 1.U, expMul)
 
-  // Convert back to fp
-  val resSig = signA ^ signB
-  val resExp = expMulAdj + fmt.bias.U
   // Round towards zero: simply drop lower bits and drop leading one
   // e.g. compute 1.1 * 1.0 and mBits = 2, then manAActual = 0b110, manBActual = 0b100,
   // then mul = 0b11000, expMul = 0, the mantissa should be (mul >> 2) & 0b11
   val resMan = mulAdj(fmt.mBits * 2 - 1, fmt.mBits)
 
+  // Compute sign
+  val resSig = signA ^ signB
+
+  // Convert back
+  val resExp = expMulAdj + fmt.bias.U
   io.res := fmt.compose(resSig, resExp, resMan)
 }
