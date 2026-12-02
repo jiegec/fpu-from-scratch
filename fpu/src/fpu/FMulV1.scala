@@ -63,11 +63,11 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
   val step4 = prefix("step4") {
     new {
       // Compute sign
-      val resSig = step1.signA ^ step1.signB
+      val resSign = step1.signA ^ step1.signB
 
       // Convert back
       val resExp = step3.expMulAdj + fmt.bias.S
-      io.res := fmt.compose(resSig, resExp.asUInt, step3.resMan)
+      io.res := fmt.compose(resSign, resExp.asUInt, step3.resMan)
     }
   }
 }
