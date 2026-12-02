@@ -37,8 +37,8 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   // 10.01 becomes 1.001
   // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
   val carry = mul(fmt.mBits * 2 + 1)
-  // Drop leading one and low bits, take mid mBits bits
-  // split mul into two parts: result mantissa, and shifted bits (left padded)
+  // Split mul into two parts: result mantissa (without leading one),
+  // and shifted bits (left padded)
   val resMan = Wire(UInt(fmt.mBits.W))
   val shiftedBits = Wire(UInt((fmt.mBits + 1).W))
   val expMulAdj = Wire(SInt(fmt.eBits.W))
@@ -49,7 +49,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
     expMulAdj := expMul + 1.S
   }.otherwise {
     resMan := mul(fmt.mBits * 2 - 1, fmt.mBits)
-    shiftedBits := Cat(mul(fmt.mBits - 1, 0), 0.U(1.W)) // left pad
+    shiftedBits := Cat(mul(fmt.mBits - 1, 0), 0.U(1.W)) // left align
     expMulAdj := expMul
   }
 

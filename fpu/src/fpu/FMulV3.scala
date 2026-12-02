@@ -89,7 +89,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val carry = mul(fmt.mBits * 2 + 1)
   // Drop leading one and low bits, take mid mBits bits
   // split mul into two parts: result mantissa, and shifted bits (left padded)
-  val resMan = Wire(UInt(fmt.mBits.W))
+  val resMan = Wire(UInt(fmt.mBits.W)) // without leading one
   val shiftedBits = Wire(UInt((fmt.mBits + 1).W))
   val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
   when(carry) {
@@ -115,6 +115,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val shiftedBitsAfterShift = Wire(UInt((2 * fmt.mBits + 1).W))
   val outputSubnormal = expMulAdj < (1 - fmt.bias).S
   val expMulAdjAfterShift = Wire(SInt(fmt.eBits.W))
+  val stickyShifted = WireInit(false.B)
   when(outputSubnormal) {
     val rightShift = (1 - fmt.bias).S - expMulAdj
     val resManWithLeadingOne = resMan + (1 << fmt.mBits).U
@@ -126,6 +127,14 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         0.U(fmt.mBits.W)
       ) // left padded
     shiftedBitsAfterShift := combine >> rightShift.asUInt
+    // handle the bits shifted out
+    when(rightShift.asUInt >= combine.getWidth.U) {
+      // whole combine
+      stickyShifted := combine.orR
+    }.otherwise {
+      // partial combine
+      stickyShifted := (combine & ((1.U << rightShift.asUInt) - 1.U)).orR
+    }
     expMulAdjAfterShift := (0 - fmt.bias).S // exp = 0 for subnormal
   }.otherwise {
     // do nothing
@@ -151,7 +160,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
     shiftedBitsAfterShift(2 * fmt.mBits - 1)
   // Sticky: OR-reduce of the rest bits
   val stickyBit =
-    shiftedBitsAfterShift(2 * fmt.mBits - 2, 0).orR
+    shiftedBitsAfterShift(2 * fmt.mBits - 2, 0).orR || stickyShifted
   val allZero =
     !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
   val exactHalf =
