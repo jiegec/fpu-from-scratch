@@ -56,7 +56,8 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
     val resMan = (man << manLeftShift)(fmt.mBits, 0)
     // Avoid underflow, e.g. fp32, exp = 1 - 127 = -126, manLeftShift = 23,
     // then resExp = -126 - 23, need one extra bit to store
-    val resExp = exp -& manLeftShift.asSInt
+    // .pad is required, to avoid subtracting a negative value
+    val resExp = exp -& manLeftShift.pad(fmt.mBits + 1).asSInt
     (resMan, resExp)
   }
 
@@ -74,7 +75,12 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
   // Do the actual multiplication
   val mul = manAActual * manBActual
-  val expMul = expAActual + expBActual
+  // Use +& for one extra bit: expMul need eBits+2 bits:
+  // minimum expMul is 2 * (1 - bias - mBits),
+  // where bias = (1 << (eBits - 1)) - 1
+  // e.g. fp32, minimum expMul is 2 * (1 - 127 - 23) = -298,
+  // which needs 10 bits to store
+  val expMul = expAActual +& expBActual
 
   // Handle the carry into MSB, here are two cases:
   // Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted,
@@ -85,7 +91,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   // split mul into two parts: result mantissa, and shifted bits (left padded)
   val resMan = Wire(UInt(fmt.mBits.W))
   val shiftedBits = Wire(UInt((fmt.mBits + 1).W))
-  val expMulAdj = Wire(SInt((fmt.eBits + 1).W))
+  val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
   when(carry) {
     // carry == 1
     resMan := mul(fmt.mBits * 2, fmt.mBits + 1)
@@ -108,12 +114,17 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val resManAfterShift = Wire(UInt(fmt.mBits.W))
   val shiftedBitsAfterShift = Wire(UInt((2 * fmt.mBits + 1).W))
   val outputSubnormal = expMulAdj < (1 - fmt.bias).S
-  val expMulAdjAfterShift = Wire(SInt((fmt.eBits + 1).W))
+  val expMulAdjAfterShift = Wire(SInt(fmt.eBits.W))
   when(outputSubnormal) {
     val rightShift = (1 - fmt.bias).S - expMulAdj
-    resManAfterShift := resMan >> rightShift.asUInt
+    val resManWithLeadingOne = resMan + (1 << fmt.mBits).U
+    resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
     val combine =
-      Cat(resMan, shiftedBits, 0.U((fmt.mBits + 1).U)) // left padded
+      Cat(
+        resManWithLeadingOne,
+        shiftedBits,
+        0.U(fmt.mBits.W)
+      ) // left padded
     shiftedBitsAfterShift := combine >> rightShift.asUInt
     expMulAdjAfterShift := (0 - fmt.bias).S // exp = 0 for subnormal
   }.otherwise {
@@ -121,7 +132,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
     resManAfterShift := resMan
     shiftedBitsAfterShift := Cat(
       shiftedBits,
-      0.U((fmt.mBits + 1).W)
+      0.U(fmt.mBits.W)
     ) // left pad
     expMulAdjAfterShift := expMulAdj
   }
@@ -183,7 +194,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         plusOne := false.B
       }.elsewhen(exactHalf) {
         // Case 2: exact half, ties to even
-        when(resMan(0) === 0.U) {
+        when(resManAfterShift(0) === 0.U) {
           // Already even, good
           plusOne := false.B
         }.otherwise {
