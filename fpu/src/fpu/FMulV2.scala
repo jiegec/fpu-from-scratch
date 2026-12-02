@@ -49,7 +49,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
     expMulAdj := expMul + 1.S
   }.otherwise {
     resMan := mul(fmt.mBits * 2 - 1, fmt.mBits)
-    shiftedBits := Cat(mul(fmt.mBits - 1, 0), 0.U(1.W))
+    shiftedBits := Cat(mul(fmt.mBits - 1, 0), 0.U(1.W)) // left pad
     expMulAdj := expMul
   }
 
@@ -66,7 +66,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
   val roundBit = shiftedBits(fmt.mBits - 1)
   // Sticky: OR-reduce of the rest bits
   val stickyBit =
-    shiftedBits(fmt.mBits - 2).orR
+    shiftedBits(fmt.mBits - 2, 0).orR
 
   val allZero =
     !guardBit && !roundBit && !stickyBit // Are dropped bits all zero?
