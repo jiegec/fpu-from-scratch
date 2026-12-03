@@ -65,8 +65,9 @@ VERSIONS = {
         module="FMulV4",
         tb_modes=[(mode, bit) for bit, mode in ref.MODES],
         input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
-        # V4 handles special operands; finite overflow is still out of scope.
-        output_cats={"normal", "subnormal", "zero", "inf", "nan"},
+        output_cats={
+            "normal", "subnormal", "zero", "inf", "nan", "overflow"
+        },
         normal_only=False,
         mode_invariant=False,
     ),
@@ -473,7 +474,7 @@ def report(version, fmt_name, res):
     else:
         cats = ["normal", "subnormal", "zero"]
         if version == "v4":
-            cats += ["inf", "nan"]
+            cats += ["inf", "nan", "overflow"]
         parts = []
         for cat in cats:
             tested = sum(res["per"][(cat, mode)] for _, mode in ref.MODES)
