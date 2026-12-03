@@ -92,6 +92,8 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
         resExp.asUInt(fmt.eBits - 1, 0),
         step3.resMan
       )
+
+      io.flags := FloatFlags.unimplemented
     }
   }
 }

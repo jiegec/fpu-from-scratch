@@ -140,3 +140,23 @@ object FloatFmt {
   /** Formats emitted by the FMul generator. */
   val allFmts = Seq(fp32, tf32, fp16, bf16)
 }
+
+class FloatFlags extends Bundle {
+  val invalid = Bool()
+  val divide_by_zero = Bool()
+  val overflow = Bool()
+  val underflow = Bool()
+  val inexact = Bool()
+}
+
+object FloatFlags {
+  def unimplemented: FloatFlags = {
+    val res = Wire(new FloatFlags)
+    res.invalid := false.B
+    res.divide_by_zero := false.B
+    res.overflow := false.B
+    res.underflow := false.B
+    res.inexact := false.B
+    res
+  }
+}
