@@ -1,7 +1,8 @@
-// Testbench for the combinational FMul V1/V2/V3.
+// Testbench for the combinational FMul V1/V2/V3/V4.
 //
 // Reads one "a b" hex pair per line from vec.hex, drives all five
 // roundingMode encodings, and writes five results per vector to res.hex.
+// io_tininessMode is tied to after-rounding; flags are left unobserved here.
 //
 // The DUT module name and data width are selected at compile time:
 //   iverilog -g2012 -DDUT_MODULE=FMulV3 -DWIDTH=32 ...
@@ -21,7 +22,13 @@ module tb_fmul;
   reg  [W-1:0] a;
   reg  [W-1:0] b;
   reg  [2:0]   rm;
+  reg          tininess;
   wire [W-1:0] res;
+  wire         flag_invalid;
+  wire         flag_divide_by_zero;
+  wire         flag_overflow;
+  wire         flag_underflow;
+  wire         flag_inexact;
 
   integer      fin;
   integer      fout;
@@ -33,7 +40,13 @@ module tb_fmul;
       .io_a(a),
       .io_b(b),
       .io_roundingMode(rm),
-      .io_res(res)
+      .io_tininessMode(tininess),
+      .io_res(res),
+      .io_flags_invalid(flag_invalid),
+      .io_flags_divide_by_zero(flag_divide_by_zero),
+      .io_flags_overflow(flag_overflow),
+      .io_flags_underflow(flag_underflow),
+      .io_flags_inexact(flag_inexact)
   );
 
   initial begin
@@ -48,6 +61,7 @@ module tb_fmul;
       $finish;
     end
 
+    tininess = 1'b1;  // after rounding
     while (!$feof(fin)) begin
       r = $fscanf(fin, "%h %h", va, vb);
       if (r == 2) begin

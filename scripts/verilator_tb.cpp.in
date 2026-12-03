@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <string>
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
@@ -11,11 +12,12 @@ int main(int argc, char** argv) {
   int rm_count = 5;
   if (argc > 1) rm_start = std::atoi(argv[1]);
   if (argc > 2) rm_count = std::atoi(argv[2]);
+  std::string vec_path = argc > 3 ? argv[3] : "vec.bin";
+  std::string res_path = argc > 4 ? argv[4] : "res.bin";
+  int write_flags = argc > 5 ? std::atoi(argv[5]) : 0;
+  int tininess = argc > 6 ? std::atoi(argv[6]) : 1;
+  dut->io_tininessMode = tininess;
 
-  std::string vec_path = "vec.bin";
-  std::string res_path = "res.bin";
-  if (argc > 3) vec_path = argv[3];
-  if (argc > 4) res_path = argv[4];
   std::ifstream fin(vec_path, std::ios::binary);
   std::ofstream fout(res_path, std::ios::binary);
   uint32_t a, b;
@@ -28,6 +30,14 @@ int main(int argc, char** argv) {
       dut->eval();
       uint32_t r = static_cast<uint32_t>(dut->io_res);
       fout.write(reinterpret_cast<const char*>(&r), sizeof(r));
+      if (write_flags) {
+        uint32_t f = (static_cast<uint32_t>(dut->io_flags_invalid) << 4)
+                   | (static_cast<uint32_t>(dut->io_flags_divide_by_zero) << 3)
+                   | (static_cast<uint32_t>(dut->io_flags_overflow) << 2)
+                   | (static_cast<uint32_t>(dut->io_flags_underflow) << 1)
+                   | static_cast<uint32_t>(dut->io_flags_inexact);
+        fout.write(reinterpret_cast<const char*>(&f), sizeof(f));
+      }
     }
   }
   dut->final();

@@ -14,7 +14,8 @@ Domains:
   v3: normal/subnormal inputs, normal/subnormal/zero results, all five modes
       (overflow results and zero/inf/NaN inputs are skipped)
   v4: all inputs and results, including overflow and special values; NaNs are
-      compared as "is NaN", ignoring payload and sign
+      compared as "is NaN", ignoring payload and sign.  Under Verilator the
+      five exception flags are compared against TestFloat too.
 
 Examples:
   scripts/build_testfloat.sh
@@ -71,7 +72,7 @@ def find_binary(path):
     return binary
 
 
-def generate(binary, fmt_name, mode, n, seed, level):
+def generate(binary, fmt_name, mode, n, seed, level, tininess):
     tf_fmt = TF_FORMATS[fmt_name]
     cmd = [
         str(binary),
@@ -83,6 +84,7 @@ def generate(binary, fmt_name, mode, n, seed, level):
         str(seed),
         "-level",
         str(level),
+        f"-tininess{tininess}",
         f"{tf_fmt}_mul",
     ]
     cp = subprocess.run(cmd, text=True, capture_output=True)
@@ -162,9 +164,9 @@ def example(f, a, b, mode, dut, expect, flags):
 
 
 def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
-             data_tag=None):
+             data_tag=None, tininess="after", compare_flags=False):
     f = ref.FMTS[fmt_name]
-    rows = generate(binary, fmt_name, mode, n, seed, level)
+    rows = generate(binary, fmt_name, mode, n, seed, level, tininess)
     if version == "v4":
         # V4 covers every input class and every result category.
         kept = rows
@@ -172,15 +174,18 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
         kept = [r for r in rows if in_domain(version, f, *r)]
     vecs = [(a, b) for a, b, _, _ in kept]
     single_mode = base.SIMULATOR == "verilator"
+    use_flags = single_mode and compare_flags
     if single_mode:
         hw = base.run_dut(
             version, fmt_name, vecs, rm_start=bit, rm_count=1,
-            data_tag=data_tag,
+            data_tag=data_tag, show_flags=use_flags,
+            tininess=1 if tininess == "after" else 0,
         )
     else:
         hw = base.run_dut(version, fmt_name, vecs, data_tag=data_tag)
 
     bad = 0
+    flag_bad = 0
     mode_diff = 0
     examples = []
     for i, (a, b, z, flags) in enumerate(kept):
@@ -191,11 +196,23 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
             bad += 1
             if len(examples) < max_examples:
                 examples.append(example(f, a, b, mode, got, z, flags))
+        if use_flags:
+            got_flags = hw[i][1]
+            expected_flags = flags & 0x1f
+            if got_flags != expected_flags:
+                flag_bad += 1
+                if len(examples) < max_examples:
+                    examples.append(
+                        f"flags a=0x{a:0{f['width']//4}x} "
+                        f"b=0x{b:0{f['width']//4}x} {mode}: "
+                        f"dut=0x{got_flags:02x} ref=0x{expected_flags:02x}"
+                    )
 
     return dict(
         generated=len(rows),
         kept=len(kept),
         bad=bad,
+        flag_bad=flag_bad,
         mode_diff=mode_diff,
         examples=examples,
     )
@@ -218,6 +235,10 @@ def main():
     )
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--level", type=int, choices=[1, 2], default=1)
+    ap.add_argument(
+        "--tininess", choices=["before", "after"], default="after",
+        help="underflow tininess mode (default: after)",
+    )
     ap.add_argument("--binary", default=None)
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--max-examples", type=int, default=5)
@@ -248,10 +269,12 @@ def main():
         profile = base.VERSIONS[version]
         lines = []
         ok = True
+        compare_flags = version == "v4" and base.SIMULATOR == "verilator"
         if version == "v1":
             res = run_mode(
                 binary, version, fmt_name, "rz", 1,
                 args.vectors, args.seed, args.level, args.max_examples,
+                tininess=args.tininess, compare_flags=compare_flags,
             )
             mode_inv = "yes" if res["mode_diff"] == 0 else "no"
             ok = res["bad"] == 0 and res["mode_diff"] == 0
@@ -269,10 +292,13 @@ def main():
             res = run_mode(
                 binary, version, fmt_name, mode, bit,
                 args.vectors, args.seed, args.level, args.max_examples,
+                tininess=args.tininess, compare_flags=compare_flags,
             )
             parts.append(f"{mode.upper()}:{res['bad']}/{res['kept']}")
+            if compare_flags:
+                parts.append(f"FLAGS:{res['flag_bad']}")
             lines.extend(f"    {e}" for e in res["examples"])
-            if res["bad"]:
+            if res["bad"] or res["flag_bad"]:
                 ok = False
         lines.append(
             f"[testfloat {version}] {fmt_name:4s}: "

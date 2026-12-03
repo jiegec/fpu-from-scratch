@@ -360,7 +360,8 @@ BUILD_LOCKS = {}
 
 
 def run_dut_verilator(
-    module, dut, work, width, vecs, rm_start=0, rm_count=5, data=None
+    module, dut, work, width, vecs, rm_start=0, rm_count=5, data=None,
+    show_flags=False, tininess=1
 ):
     """Fast combinational simulation via Verilator."""
     if shutil.which("verilator") is None:
@@ -401,7 +402,8 @@ def run_dut_verilator(
                 raise SystemExit(f"verilator failed for {module}/{width}")
     sp = subprocess.run(
         [str(exe), str(rm_start), str(rm_count),
-         str(data / "vec.bin"), str(data / "res.bin")],
+         str(data / "vec.bin"), str(data / "res.bin"),
+         "1" if show_flags else "0", str(tininess)],
         cwd=data, text=True, capture_output=True
     )
     if sp.returncode != 0:
@@ -409,7 +411,8 @@ def run_dut_verilator(
         print(sp.stderr)
         raise SystemExit(f"verilator sim failed for {module}/{width}")
     result = array("I")
-    want = rm_count * len(vecs)
+    stride = 2 if show_flags else 1
+    want = rm_count * stride * len(vecs)
     with open(data / "res.bin", "rb") as fh:
         try:
             result.fromfile(fh, want)
@@ -420,12 +423,13 @@ def run_dut_verilator(
             f"{module}/{width}: got {len(result)} results for {len(vecs)} vectors"
         )
     return [
-        result[rm_count * i : rm_count * i + rm_count].tolist()
+        result[rm_count * stride * i : rm_count * stride * (i + 1)].tolist()
         for i in range(len(vecs))
     ]
 
 
-def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None):
+def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
+            show_flags=False, tininess=1):
     f = ref.FMTS[fmt_name]
     if SIMULATOR == "verilator":
         if shutil.which("verilator") is None:
@@ -444,7 +448,8 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None):
     data = work if data_tag is None else work / data_tag
     if SIMULATOR == "verilator":
         return run_dut_verilator(
-            module, dut, work, f["width"], vecs, rm_start, rm_count, data
+            module, dut, work, f["width"], vecs, rm_start, rm_count, data,
+            show_flags, tininess
         )
     data.mkdir(parents=True, exist_ok=True)
     hexw = f["width"] // 4
