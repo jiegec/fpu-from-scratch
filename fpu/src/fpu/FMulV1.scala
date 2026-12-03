@@ -19,10 +19,10 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
       val (signB, expB, manB) = fmt.decompose(io.b)
 
       // Convert the biased exponent field to an unbiased exponent.
-      // expAUnbiased/expBUnbiased: SInt(eBits), range [eMin, eMax] =
+      // expAActual/expBActual: SInt(eBits), range [eMin, eMax] =
       // [1 - bias, bias] for normal inputs.  For fp32: 8 bits, [-126, 127].
-      val expAUnbiased = expA.asSInt - fmt.bias.S
-      val expBUnbiased = expB.asSInt - fmt.bias.S
+      val expAActual = expA.asSInt - fmt.bias.S
+      val expBActual = expB.asSInt - fmt.bias.S
 
       // Restore the implicit leading one.  manAActual is mBits + 1 bits and
       // lies in [2^mBits, 2^(mBits + 1)).
@@ -42,7 +42,8 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
       // Add the unbiased exponents.  +& preserves the carry.
       // expMul: eBits + 1 signed bits, range [2*eMin, 2*eMax]
       // = [2 - 2*bias, 2*bias] (fp32: 9 bits, [-252, 254]).
-      val expMul = step1.expAUnbiased +& step1.expBUnbiased
+      val expMul = Wire(SInt((fmt.eBits + 1).W))
+      expMul := step1.expAActual +& step1.expBActual
     }
   }
 

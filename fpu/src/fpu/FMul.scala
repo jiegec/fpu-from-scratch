@@ -42,7 +42,8 @@ object FMul {
       fmt => new FMulV1(fmt),
       fmt => new FMulV2(fmt),
       fmt => new FMulV3(fmt),
-      fmt => new FMulV4(fmt)
+      fmt => new FMulV4(fmt),
+      fmt => new FMulV5(fmt)
     )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/

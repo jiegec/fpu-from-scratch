@@ -1,4 +1,4 @@
-// Testbench for the combinational FMul V1/V2/V3/V4.
+// Testbench for the combinational FMul V1/V2/V3/V4/V5.
 //
 // Reads one "a b" hex pair per line from vec.hex, drives all five
 // roundingMode encodings, and writes five results per vector to res.hex.

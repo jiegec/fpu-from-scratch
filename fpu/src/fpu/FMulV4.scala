@@ -7,14 +7,9 @@ import chisel3.experimental.prefix
 /** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with five
   * rounding modes.
   *
-  * V4 adds zero/infinity/NaN handling, overflow rounding, and IEEE-754
-  * exception flags to V3. NaNs are canonicalized to a positive quiet NaN;
-  * payloads and signs are ignored. Tininess is selected by io.tininessMode.
-  *
-  * Flags: invalid -- sNaN input, or 0 * infinity overflow -- rounded exponent
-  * exceeds eMax underflow -- tiny (per io.tininessMode) and inexact inexact --
-  * a discarded bit is non-zero, or overflow divide_by_zero -- always false for
-  * multiplication
+  * V4 adds zero/infinity/NaN handling and overflow rounding to V3.  NaNs are
+  * canonicalized to a positive quiet NaN; payloads and signs are ignored.
+  * Exception flags are not computed.
   */
 class FMulV4(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -90,8 +85,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // Result sign.
       val resSign = signA ^ signB
 
-      // Start with all flags clear.  The finite path in step6 sets
-      // overflow/underflow/inexact; the special-value mux may set invalid.
+      // V4 does not implement exception flags; keep the shared interface at 0.
       io.flags := FloatFlags.zero
     }
   }
@@ -169,10 +163,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
-      // Set for every exact product below 2^eMin.  This is the
-      // tininess-before-rounding candidate consumed in step6.
-      val tinyAfterShift = WireDefault(false.B)
-
       // True when the exact product is below 2^eMin.  Rounding may still
       // produce the smallest normal.
       val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
@@ -184,10 +174,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         // resManWithLeadingOne: mBits + 1 bits.
         val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
-
-        // The exact product is below 2^eMin; rounding may still promote it
-        // to the smallest normal.
-        tinyAfterShift := true.B
 
         // round = mantissa bit (rightShift - 1).
         roundBitAfterShift := false.B
@@ -307,91 +293,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // resManFinal: mBits; overflow uses all ones for maxFinite.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
-      // Tininess after rounding.
-      //
-      // IEEE 754 detects tininess after rounding at the destination
-      // precision but with an unbounded exponent.  That is not the same as
-      // rounding on the subnormal grid used by step4, so recompute from
-      // step3.  Only expMulAdj == eMin - 1 with an all-ones resMan can carry
-      // into 2.0 and become the smallest normal; all other exponents decide
-      // tininess by themselves.
-      val tinyAfterRound = Wire(Bool())
-      when(step3.expMulAdj < (fmt.eMin - 1).S) {
-        // Strictly below half the smallest normal: always tiny.
-        tinyAfterRound := true.B
-      }.elsewhen(step3.expMulAdj > (fmt.eMin - 1).S) {
-        // At or above the smallest normal: never tiny.
-        tinyAfterRound := false.B
-      }.otherwise {
-        // expMulAdj == eMin - 1: only an all-ones significand can carry.
-        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
-          // Recompute the increment from step3 RS at normal precision.
-          // This is the rounding that can cross into the smallest normal.
-
-          // All dropped bits are zero.
-          val allZeroForTiny =
-            !step3.roundBit && !step3.stickyBit
-          // Exactly 1/2 LSB.
-          val exactHalfForTiny =
-            step3.roundBit && !step3.stickyBit
-          // Below 1/2 LSB.
-          val lessThanHalfForTiny = !step3.roundBit
-          val plusOneForTiny = Wire(Bool())
-          when(io.roundingMode === RoundingMode.RDN) {
-            // Toward negative infinity.
-            when(step1.resSign === 0.U) {
-              // Positive result: truncate.
-              plusOneForTiny := false.B
-            }.otherwise {
-              // Negative result: increment if any dropped bit is set.
-              plusOneForTiny := !allZeroForTiny
-            }
-          }.elsewhen(io.roundingMode === RoundingMode.RUP) {
-            // Toward positive infinity.
-            when(step1.resSign === 0.U) {
-              // Positive result: increment if any dropped bit is set.
-              plusOneForTiny := !allZeroForTiny
-            }.otherwise {
-              // Negative result: truncate.
-              plusOneForTiny := false.B
-            }
-          }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
-            // Toward zero: truncate.
-            plusOneForTiny := false.B
-          }.elsewhen(io.roundingMode === RoundingMode.RNA) {
-            // Round to nearest, ties away from zero: increment at or above half.
-            when(lessThanHalfForTiny) {
-              plusOneForTiny := false.B
-            }.otherwise {
-              plusOneForTiny := true.B
-            }
-          }.otherwise {
-            // Round to nearest, ties to even.
-            // Case 1: below half: truncate.
-            when(lessThanHalfForTiny) {
-              plusOneForTiny := false.B
-            }.elsewhen(exactHalfForTiny) {
-              // Case 2: exact half: keep even, increment if odd.
-              // LSB must be odd here: mantissa is all ones.
-              // LSB odd: increment.
-              plusOneForTiny := true.B
-            }.otherwise {
-              // Case 3: above half: increment.
-              plusOneForTiny := true.B
-            }
-          }
-
-          // Increment => carry to 2.0, i.e. the smallest normal, so not
-          // tiny.  No increment => the unbounded result is still below the
-          // smallest normal, so tiny.
-          tinyAfterRound := !plusOneForTiny
-        }.otherwise {
-          // No carry is possible, so the unbounded result remains below the
-          // smallest normal.
-          tinyAfterRound := true.B
-        }
-      }
-
       // resExp: UInt(eBits).  In the normal/subnormal path this is the
       // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
       // with the infinity exponent.
@@ -406,7 +307,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       when(expMulAdjAfterPlus > fmt.eMax.S) {
-        io.flags.overflow := true.B
 
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
@@ -464,8 +364,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
-          // invalid operation for 0 * inf or sNaN
-          io.flags.invalid := step1.isInfB || step1.isSNaNB
         }.otherwise {
           // otherwise, result is zero
           finalSign := step1.resSign
@@ -479,8 +377,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
-          // Invalid for inf * 0 or when B is an sNaN.
-          io.flags.invalid := step1.isZeroB || step1.isSNaNB
         }.otherwise {
           // otherwise, result is inf
           finalSign := step1.resSign
@@ -493,8 +389,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
-        // Invalid when A or B is an sNaN.
-        io.flags.invalid := step1.isSNaNA || step1.isSNaNB
       }.otherwise {
         // if A is normal/subnormal
         when(step1.isZeroB) {
@@ -512,22 +406,11 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
-          // Invalid when B is an sNaN.
-          io.flags.invalid := step1.isSNaNB
         }.otherwise {
           // if B is normal/subnormal
           finalSign := step1.resSign
           finalExp := resExp
           finalMan := resManFinal
-          // Inexact when any bit was discarded, or on overflow.
-          io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
-          // IEEE 754 raises underflow only for a tiny result that is also
-          // inexact; an exact subnormal has no underflow.
-          when(io.tininessMode === TininessMode.Before) {
-            io.flags.underflow := step4.tinyAfterShift && io.flags.inexact
-          }.otherwise {
-            io.flags.underflow := tinyAfterRound && io.flags.inexact
-          }
         }
       }
       io.res := fmt.compose(

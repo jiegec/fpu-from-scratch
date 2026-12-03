@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run FMul V1/V2/V3/V4 against Berkeley TestFloat vectors.
+"""Run FMul V1/V2/V3/V4/V5 against Berkeley TestFloat vectors.
 
 TestFloat's `testfloat_gen` produces f16/f32 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
@@ -14,8 +14,9 @@ Domains:
   v3: normal/subnormal inputs, normal/subnormal/zero results, all five modes
       (overflow results and zero/inf/NaN inputs are skipped)
   v4: all inputs and results, including overflow and special values; NaNs are
-      compared as "is NaN", ignoring payload and sign.  Under Verilator the
-      five exception flags are compared against TestFloat too.
+      compared as "is NaN", ignoring payload and sign.
+  v5: same result domain as v4; under Verilator, the five exception flags are
+      compared against TestFloat too.
 
 Examples:
   scripts/build_testfloat.sh
@@ -127,8 +128,8 @@ def in_domain(version, f, a, b, z, flags):
             return False
         return kz == "normal"
 
-    if version == "v4":
-        # V4 handles every input class and every result category.
+    if version in ("v4", "v5"):
+        # V4/V5 handle every input class and every result category.
         return True
 
     # v3: normal/subnormal operands, no overflow; zero/subnormal results ok
@@ -147,10 +148,10 @@ def is_nan_bits(raw, f):
 
 
 def same_result(version, f, got, expect):
-    """V4 canonicalizes NaNs, so compare only NaN-ness for NaN results."""
+    """V4/V5 canonicalize NaNs, so compare only NaN-ness for NaN results."""
     if got == expect:
         return True
-    if version == "v4" and is_nan_bits(expect, f):
+    if version in ("v4", "v5") and is_nan_bits(expect, f):
         return is_nan_bits(got, f)
     return False
 
@@ -167,8 +168,8 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
              data_tag=None, tininess="after", compare_flags=False):
     f = ref.FMTS[fmt_name]
     rows = generate(binary, fmt_name, mode, n, seed, level, tininess)
-    if version == "v4":
-        # V4 covers every input class and every result category.
+    if version in ("v4", "v5"):
+        # V4/V5 cover every input class and every result category.
         kept = rows
     else:
         kept = [r for r in rows if in_domain(version, f, *r)]
@@ -220,7 +221,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4"], default="all")
+    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5"], default="all")
     ap.add_argument(
         "--format",
         choices=["all", "fp32", "fp16"],
@@ -262,14 +263,14 @@ def main():
     # keep TestFloat work files separate from check_fmul.py
     base.WORK = ROOT / "out" / "testfloat"
 
-    versions = ["v1", "v2", "v3", "v4"] if args.version == "all" else [args.version]
+    versions = ["v1", "v2", "v3", "v4", "v5"] if args.version == "all" else [args.version]
     formats = ["fp32", "fp16"] if args.format == "all" else [args.format]
 
     def run_pair(version, fmt_name):
         profile = base.VERSIONS[version]
         lines = []
         ok = True
-        compare_flags = version == "v4" and base.SIMULATOR == "verilator"
+        compare_flags = version == "v5" and base.SIMULATOR == "verilator"
         if version == "v1":
             res = run_mode(
                 binary, version, fmt_name, "rz", 1,
