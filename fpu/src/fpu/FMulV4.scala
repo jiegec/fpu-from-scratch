@@ -377,7 +377,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           // if B is NaN, result is qNaN
           finalSign := false.B
           finalExp := fmt.expQNaN
-          finalMan := fmt.expQNaN
+          finalMan := fmt.manQNaN
         }.otherwise {
           // if B is normal/subnormal
           finalSign := step1.resSign
