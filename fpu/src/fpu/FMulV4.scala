@@ -171,7 +171,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
 
       // Set when the leading one is shifted past mBits; this is consumed by
       // the tininess logic in step6.
-      val underflowAfterShift = WireDefault(false.B)
+      val tinyAfterShift = WireDefault(false.B)
 
       // True when the exact product is below 2^eMin.  Rounding may still
       // produce the smallest normal.
@@ -186,7 +186,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
 
         // Tininess-before-rounding candidate: report underflow if within subnormal range.
-        underflowAfterShift := true.B
+        tinyAfterShift := true.B
 
         // round = mantissa bit (rightShift - 1).
         roundBitAfterShift := false.B
@@ -311,13 +311,13 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // smallest normal instead of a subnormal and underflow should not be reported.
       // Beware: the rounding is computed as if the subnormal is normal, i.e. the precision has one extra bit.
       // So, we need to re-round based on values from step3 instead of step4
-      val underflowAfterRound = Wire(Bool())
+      val tinyAfterRound = Wire(Bool())
       // Case 1: strictly smaller than 2^(eMin - 1), always underflow
       when(step3.expMulAdj < (fmt.eMin - 1).S) {
-        underflowAfterRound := true.B
+        tinyAfterRound := true.B
       }.elsewhen(step3.expMulAdj > (fmt.eMin - 1).S) {
         // Case 2: strictly larger than 2^(eMin - 1), never underflow
-        underflowAfterRound := false.B
+        tinyAfterRound := false.B
       }.otherwise {
         // Case 3: exp is eMin - 1, check mantissa
         when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
@@ -325,64 +325,64 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           // This time, we need to round again, according to round/sticky bits from step3
 
           // All dropped bits are zero.
-          val allZeroForUnderflow =
+          val allZeroForTiny =
             !step3.roundBit && !step3.stickyBit
           // Exactly 1/2 LSB.
-          val exactHalfForUnderflow =
+          val exactHalfForTiny =
             step3.roundBit && !step3.stickyBit
           // Below 1/2 LSB.
-          val lessThanHalfForUnderflow = !step3.roundBit
-          val plusOneForUnderflow = Wire(Bool())
+          val lessThanHalfForTiny = !step3.roundBit
+          val plusOneForTiny = Wire(Bool())
           when(io.roundingMode === RoundingMode.RDN) {
             // Toward negative infinity.
             when(step1.resSign === 0.U) {
               // Positive result: truncate.
-              plusOneForUnderflow := false.B
+              plusOneForTiny := false.B
             }.otherwise {
               // Negative result: increment if any dropped bit is set.
-              plusOneForUnderflow := !allZeroForUnderflow
+              plusOneForTiny := !allZeroForTiny
             }
           }.elsewhen(io.roundingMode === RoundingMode.RUP) {
             // Toward positive infinity.
             when(step1.resSign === 0.U) {
               // Positive result: increment if any dropped bit is set.
-              plusOneForUnderflow := !allZeroForUnderflow
+              plusOneForTiny := !allZeroForTiny
             }.otherwise {
               // Negative result: truncate.
-              plusOneForUnderflow := false.B
+              plusOneForTiny := false.B
             }
           }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
             // Toward zero: truncate.
-            plusOneForUnderflow := false.B
+            plusOneForTiny := false.B
           }.elsewhen(io.roundingMode === RoundingMode.RNA) {
             // Round to nearest, ties away from zero: increment at or above half.
-            when(lessThanHalfForUnderflow) {
-              plusOneForUnderflow := false.B
+            when(lessThanHalfForTiny) {
+              plusOneForTiny := false.B
             }.otherwise {
-              plusOneForUnderflow := true.B
+              plusOneForTiny := true.B
             }
           }.otherwise {
             // Round to nearest, ties to even.
             // Case 1: below half: truncate.
-            when(lessThanHalfForUnderflow) {
-              plusOneForUnderflow := false.B
-            }.elsewhen(exactHalfForUnderflow) {
+            when(lessThanHalfForTiny) {
+              plusOneForTiny := false.B
+            }.elsewhen(exactHalfForTiny) {
               // Case 2: exact half: keep even, increment if odd.
               // LSB must be odd here: mantissa is all ones.
               // LSB odd: increment.
-              plusOneForUnderflow := true.B
+              plusOneForTiny := true.B
             }.otherwise {
               // Case 3: above half: increment.
-              plusOneForUnderflow := true.B
+              plusOneForTiny := true.B
             }
           }
 
-          // If plusOneForUnderflow, it is rounded to the smallest normal, so no overflow
+          // If plusOneForTiny, it is rounded to the smallest normal, so no overflow
           // Otherwise, it is underflow.
-          underflowAfterRound := !plusOneForUnderflow
+          tinyAfterRound := !plusOneForTiny
         }.otherwise {
           // Case 3b: mantissa is not all zero, always underflow
-          underflowAfterRound := true.B
+          tinyAfterRound := true.B
         }
       }
 
@@ -518,9 +518,9 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           // Report underflow according to the selected tininess mode.
           // According to the standard, do not raise underflow if exact.
           when(io.tininessMode === TininessMode.Before) {
-            io.flags.underflow := step4.underflowAfterShift && io.flags.inexact
+            io.flags.underflow := step4.tinyAfterShift && io.flags.inexact
           }.otherwise {
-            io.flags.underflow := underflowAfterRound && io.flags.inexact
+            io.flags.underflow := tinyAfterRound && io.flags.inexact
           }
         }
       }
