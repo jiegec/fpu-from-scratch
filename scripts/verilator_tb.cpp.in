@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   V@MODULE@* dut = new V@MODULE@;
   int rm_start = 0;
-  int rm_count = 4;
+  int rm_count = 5;
   if (argc > 1) rm_start = std::atoi(argv[1]);
   if (argc > 2) rm_count = std::atoi(argv[2]);
 

@@ -1,7 +1,7 @@
 // Testbench for the combinational FMul V1/V2/V3.
 //
-// Reads one "a b" hex pair per line from vec.hex, drives all four
-// roundingMode encodings, and writes four results per vector to res.hex.
+// Reads one "a b" hex pair per line from vec.hex, drives all five
+// roundingMode encodings, and writes five results per vector to res.hex.
 //
 // The DUT module name and data width are selected at compile time:
 //   iverilog -g2012 -DDUT_MODULE=FMulV3 -DWIDTH=32 ...
@@ -20,7 +20,7 @@ module tb_fmul;
 
   reg  [W-1:0] a;
   reg  [W-1:0] b;
-  reg  [1:0]   rm;
+  reg  [2:0]   rm;
   wire [W-1:0] res;
 
   integer      fin;
@@ -54,16 +54,19 @@ module tb_fmul;
         a = va;
         b = vb;
 
-        rm = 2'd0;  // RNE
+        rm = 3'd0;  // RNE
         #1;
         $fdisplay(fout, "%h", res);
-        rm = 2'd1;  // RTZ
+        rm = 3'd1;  // RTZ
         #1;
         $fdisplay(fout, "%h", res);
-        rm = 2'd2;  // RUP
+        rm = 3'd2;  // RUP
         #1;
         $fdisplay(fout, "%h", res);
-        rm = 2'd3;  // RDN
+        rm = 3'd3;  // RDN
+        #1;
+        $fdisplay(fout, "%h", res);
+        rm = 3'd4;  // RNA
         #1;
         $fdisplay(fout, "%h", res);
       end

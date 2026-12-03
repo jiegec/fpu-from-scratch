@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with all four
+/** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with five
   * rounding modes.
   *
   * Compared with V3, V4 adds zero/infinity/NaN handling and overflow rounding.
@@ -237,6 +237,13 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
         // Toward zero: truncate.
         plusOne := false.B
+      }.elsewhen(io.roundingMode === RoundingMode.RNA) {
+        // Round to nearest, ties away from zero: increment at or above half.
+        when(lessThanHalf) {
+          plusOne := false.B
+        }.otherwise {
+          plusOne := true.B
+        }
       }.otherwise {
         // Round to nearest, ties to even.
         // Case 1: below half: truncate.
@@ -291,6 +298,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // Handle exponent overflow.  Select infinity or the largest finite
       // value from the rounding mode and result sign:
       //   RNE: infinity
+      //   RNA: infinity
       //   RUP: +infinity, -maxFinite
       //   RDN: +maxFinite, -infinity
       //   RTZ: maxFinite
@@ -324,7 +332,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           resExp := fmt.expMaxFinite
           resManFinal := fmt.manMaxFinite
         }.otherwise {
-          // Round to nearest, ties to even: infinity.
+          // RNE/RNA: infinity.
           resExp := fmt.expInf
           resManFinal := fmt.manInf
         }

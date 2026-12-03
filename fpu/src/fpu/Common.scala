@@ -16,6 +16,9 @@ object RoundingMode extends ChiselEnum {
 
   /** Round toward negative infinity. */
   val RDN = Value
+
+  /** Round to nearest, ties away from zero. */
+  val RNA = Value
 }
 
 /** Parameters and bit-level helpers for a binary floating-point format.

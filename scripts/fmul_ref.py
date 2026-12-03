@@ -3,7 +3,7 @@
 The model works on integer mantissas and exponents (no floating-point
 arithmetic), so it is exact for all formats.  It supports:
 
-  * all four rounding modes (RNE, RTZ, RUP, RDN)
+  * all five rounding modes (RNE, RTZ, RUP, RDN)
   * normal and subnormal inputs
   * normal, subnormal and zero results
   * overflow (reported as a separate category)
@@ -28,7 +28,7 @@ for _f in FMTS.values():
     _f["pad"] = _f["width"] - 1 - _f["eBits"] - _f["mBits"]
 
 # ChiselEnum RoundingMode order: RNE=0, RTZ=1, RUP=2, RDN=3.
-MODES = [(0, "rne"), (1, "rz"), (2, "ru"), (3, "rd")]
+MODES = [(0, "rne"), (1, "rz"), (2, "ru"), (3, "rd"), (4, "rna")]
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +108,9 @@ def should_inc(mode, sign, rem, half, q):
         return sign == 0
     if mode == "rd":
         return sign == 1
+    if mode == "rna":
+        # Round to nearest, ties away from zero.
+        return rem >= half
     # RNE: round to nearest, ties to even
     return rem > half or (rem == half and (q & 1) == 1)
 
@@ -121,7 +124,7 @@ def round_mag(M, E, f, mode, sign):
 
     def overflow_bits():
         if (
-            mode == "rne"
+            mode in ("rne", "rna")
             or (mode == "ru" and sign == 0)
             or (mode == "rd" and sign == 1)
         ):

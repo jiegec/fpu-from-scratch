@@ -4,11 +4,11 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V2: normal operands and normal results only, with all four rounding
+/** FMul V2: normal operands and normal results only, with five rounding
   * modes.
   *
   * Compared with V1, V2 adds round/sticky (RS) bits and supports
-  * RNE, RUP, and RDN in addition to RTZ.  Overflow is ignored.
+  * RNE, RUP, RDN, and RNA in addition to RTZ.  Overflow is ignored.
   *
   * Values below half truncate, exact halves use ties-to-even for RNE, and
   * values above half increment the truncated mantissa.  The increment may
@@ -124,6 +124,13 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
         // Toward zero: truncate.
         plusOne := false.B
+      }.elsewhen(io.roundingMode === RoundingMode.RNA) {
+        // Round to nearest, ties away from zero: increment at or above half.
+        when(lessThanHalf) {
+          plusOne := false.B
+        }.otherwise {
+          plusOne := true.B
+        }
       }.otherwise {
         // Round to nearest, ties to even.
         // Case 1: below half: truncate.

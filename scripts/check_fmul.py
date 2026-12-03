@@ -5,8 +5,8 @@ One vector generator and one evaluator are shared by all versions; the
 per-version differences are described by VERSIONS below:
 
     v1: normal inputs, normal outputs, RTZ only (roundingMode is ignored)
-    v2: normal inputs, normal outputs, all four rounding modes
-    v3: normal/subnormal inputs, normal/subnormal/zero outputs, all four modes
+    v2: normal inputs, normal outputs, all five rounding modes
+    v3: normal/subnormal inputs, normal/subnormal/zero outputs, all five modes
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/tb_fmul.sv) and compared bit-for-bit against the exact reference
@@ -360,7 +360,7 @@ BUILD_LOCKS = {}
 
 
 def run_dut_verilator(
-    module, dut, work, width, vecs, rm_start=0, rm_count=4, data=None
+    module, dut, work, width, vecs, rm_start=0, rm_count=5, data=None
 ):
     """Fast combinational simulation via Verilator."""
     if shutil.which("verilator") is None:
@@ -425,7 +425,7 @@ def run_dut_verilator(
     ]
 
 
-def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=4, data_tag=None):
+def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None):
     f = ref.FMTS[fmt_name]
     if SIMULATOR == "verilator":
         if shutil.which("verilator") is None:
@@ -476,11 +476,11 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=4, data_tag=None):
         raise SystemExit(f"simulation failed for {version}/{fmt_name}")
 
     result = [int(x, 16) for x in (data / "res.hex").read_text().split()]
-    if len(result) != 4 * len(vecs):
+    if len(result) != 5 * len(vecs):
         raise SystemExit(
             f"{version}/{fmt_name}: got {len(result)} results for {len(vecs)} vectors"
         )
-    return [result[4 * i : 4 * i + 4] for i in range(len(vecs))]
+    return [result[5 * i : 5 * i + 5] for i in range(len(vecs))]
 
 
 # ---------------------------------------------------------------------------

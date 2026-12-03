@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V3: normal and subnormal operands, with all four rounding modes.
+/** FMul V3: normal and subnormal operands, with five rounding modes.
   *
   * Compared with V2, V3 normalizes subnormal inputs and handles subnormal
   * outputs. Results may be normal, subnormal, or zero; overflow is ignored.
@@ -241,6 +241,13 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
         // Toward zero: truncate.
         plusOne := false.B
+      }.elsewhen(io.roundingMode === RoundingMode.RNA) {
+        // Round to nearest, ties away from zero: increment at or above half.
+        when(lessThanHalf) {
+          plusOne := false.B
+        }.otherwise {
+          plusOne := true.B
+        }
       }.otherwise {
         // Round to nearest, ties to even.
         // Case 1: below half: truncate.

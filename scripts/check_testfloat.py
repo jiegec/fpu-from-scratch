@@ -10,8 +10,8 @@ bf16/tf32 remain covered by scripts/check_fmul.py.
 
 Domains:
   v1: normal inputs/results, RTZ
-  v2: normal inputs/results, all four rounding modes
-  v3: normal/subnormal inputs, normal/subnormal/zero results, all four modes
+  v2: normal inputs/results, all five rounding modes
+  v3: normal/subnormal inputs, normal/subnormal/zero results, all five modes
       (overflow results and zero/inf/NaN inputs are skipped)
   v4: all inputs and results, including overflow and special values; NaNs are
       compared as "is NaN", ignoring payload and sign
@@ -45,7 +45,13 @@ DEFAULT_BIN = (
     / "testfloat_gen"
 )
 TF_FORMATS = {"fp32": "f32", "fp16": "f16"}
-TF_ROUND = {"rne": "near_even", "rz": "minMag", "ru": "max", "rd": "min"}
+TF_ROUND = {
+    "rne": "near_even",
+    "rz": "minMag",
+    "ru": "max",
+    "rd": "min",
+    "rna": "near_maxMag",
+}
 FLAG_OVERFLOW = 0x04
 
 
