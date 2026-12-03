@@ -5,30 +5,49 @@ import chisel3.util._
 
 object RoundingMode extends ChiselEnum {
 
-  /** Round to Nearest, ties to Even */
+  /** Round to nearest, ties to even. */
   val RNE = Value
 
-  /** Round Toward Zero */
+  /** Round toward zero (truncate). */
   val RTZ = Value
 
-  /** Round up */
+  /** Round toward positive infinity. */
   val RUP = Value
 
-  /** Round down */
+  /** Round toward negative infinity. */
   val RDN = Value
 }
 
+/** Parameters and bit-level helpers for a binary floating-point format.
+  *
+  * @param name  short format name, such as "fp32"
+  * @param width total number of bits, including any padding
+  * @param eBits number of exponent bits
+  * @param mBits number of trailing mantissa bits
+  *
+  * The width checks below use Scala `assert`, so they run at elaboration time
+  * and do not generate hardware assertions.
+  */
 final case class FloatFmt(
     name: String,
     width: Int,
     eBits: Int,
     mBits: Int
 ) {
+  /** Exponent bias. */
   def bias: Int = (1 << (eBits - 1)) - 1
-  def eMin: Int = 1 - bias
-  def eMax: Int = (1 << eBits) - 2 - bias
 
-  /** Decompose floating point number into (sign, exp, man) */
+  /** Smallest unbiased exponent of a normal number. */
+  def eMin: Int = 1 - bias
+
+  /** Largest unbiased exponent of a normal number. */
+  def eMax: Int = bias
+
+  /** Split a raw bit pattern into (sign, exponent, mantissa).
+    *
+    * The fields are 1, eBits, and mBits bits wide.  Any low padding bits
+    * (13 bits for tf32) are discarded.
+    */
   def decompose(raw: UInt): (UInt, UInt, UInt) = {
     assert(raw.getWidth == width)
     val sign = raw(width - 1)
@@ -37,9 +56,11 @@ final case class FloatFmt(
     (sign, exp, man)
   }
 
-  /** Classify floating point number from (sign, exp, man) */
-  def classify(sign: UInt, exp: UInt, man: UInt): (Bool, Bool, Bool, Bool) = {
-    assert(sign.getWidth == 1)
+  /** Classify a value from its (exponent, mantissa) fields.
+    *
+    * @return (isZero, isSubnormal, isInf, isNaN)
+    */
+  def classify(exp: UInt, man: UInt): (Bool, Bool, Bool, Bool) = {
     assert(exp.getWidth == eBits)
     assert(man.getWidth == mBits)
     val isZero = exp === 0.U && man === 0.U
@@ -49,7 +70,10 @@ final case class FloatFmt(
     (isZero, isSubnormal, isInf, isNaN)
   }
 
-  /** Compose floating point number from (sign, exp, man) */
+  /** Pack (sign, exponent, mantissa) into a raw bit pattern.
+    *
+    * Any low padding bits are set to zero (13 bits for tf32).
+    */
   def compose(sign: UInt, exp: UInt, man: UInt): UInt = {
     assert(sign.getWidth == 1)
     assert(exp.getWidth == eBits)
@@ -63,5 +87,7 @@ object FloatFmt {
   val tf32 = FloatFmt("tf32", 32, 8, 10)
   val fp16 = FloatFmt("fp16", 16, 5, 10)
   val bf16 = FloatFmt("bf16", 16, 8, 7)
+
+  /** Formats emitted by the FMul generator. */
   val allFmts = Seq(fp32, tf32, fp16, bf16)
 }

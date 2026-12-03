@@ -4,85 +4,77 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V2: only support normal numbers, support four rounding modes, ignore
-  * overflow.
+/** FMul V2: normal operands and normal results only, with all four rounding
+  * modes.
   *
-  * V2 vs V1: support all four rounding modes instead of RTZ
+  * Compared with V1, V2 adds RNE, RUP, and RDN. Overflow is ignored.
   *
-  * What to consider: find the shifted bits, see if [0, 1/2), {1/2} or [1/2, 1),
-  * plus one when necessary, handle mantissa carry due to plus one
+  * Rounding uses guard/round/sticky bits: values below half truncate, exact
+  * halves use ties-to-even for RNE, and values above half increment the
+  * truncated mantissa. The increment may carry into the exponent.
   */
 class FMulV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
 
   val step1 = prefix("step1") {
     new {
-      // Decompose input
+      // Split the operands into sign, exponent, and mantissa.
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Recover actual exp
-      // e.g. fp32: bias = 127
-      // range: [1 - bias, bias] for normal
+      // Convert the biased exponent field to an unbiased exponent.
+      // For normal values this is in [1 - bias, bias].
       val expAUnbiased = expA.asSInt - fmt.bias.S
       val expBUnbiased = expB.asSInt - fmt.bias.S
 
-      // Recover leading one
-      // e.g. fp32: man += 1 << 23
-      // width: mBits + 1, with leading one
+      // Restore the implicit leading one.  The result is mBits + 1 bits wide.
       val manAActual = manA + (1 << fmt.mBits).U
       val manBActual = manB + (1 << fmt.mBits).U
 
-      // Compute sign
+      // Result sign.
       val resSign = signA ^ signB
     }
   }
 
   val step2 = prefix("step2") {
     new {
-      // Do the actual multiplication
-      // width: 2 * mBits + 2
+      // Multiply the mantissas; the product is 2 * mBits + 2 bits wide.
       val mul = step1.manAActual * step1.manBActual
+      // Add the unbiased exponents.  +& preserves the carry.
       // range: [2 - 2 * bias, 2 * bias]
-      val expMul = step1.expAUnbiased + step1.expBUnbiased
+      val expMul = step1.expAUnbiased +& step1.expBUnbiased
     }
   }
 
   val step3 = prefix("step3") {
     new {
-      // Handle the carry into MSB, here are two cases:
-      // Case 1: carry == 1, e.g. 1.1 * 1.1 = 10.01, the exponent must be adjusted,
-      // 10.01 becomes 1.001
-      // Case 2: carry == 0, e.g. 1.1 * 1.0 = 1.1, the exponent remains
+      // Normalize the product into [1, 2) and extract the result mantissa and
+      // the guard/round/sticky bits.
       val carry = step2.mul(fmt.mBits * 2 + 1)
+      // Result mantissa without the implicit leading one.
       val resMan = Wire(UInt(fmt.mBits.W))
+      // Product exponent after normalization.
       // range: [2 - 2 * bias, 2 * bias + 1]
-      // ignore underflow/overflow for now
-      val expMulAdj = Wire(SInt(fmt.eBits.W))
+      val expMulAdj = Wire(SInt((fmt.eBits + 1).W))
 
-      // Guard, round, sticky
-      // Guard: 1/2 LSB
+      // GRS: guard is 1/2 LSB, round is 1/4 LSB, sticky is the OR of the rest.
       val guardBit = Wire(Bool())
-      // Round: 1/4 LSB
       val roundBit = Wire(Bool())
-      // Sticky: OR-reduce of the rest bits
       val stickyBit = Wire(Bool())
 
       when(carry) {
-        // carry == 1, the mantissa part is [mBits * 2 : mBits + 1]
+        // Product in [2, 4): drop the leading one and keep the next mBits.
         resMan := step2.mul(fmt.mBits * 2, fmt.mBits + 1)
         guardBit := step2.mul(fmt.mBits)
         roundBit := step2.mul(fmt.mBits - 1)
-        stickyBit :=
-          step2.mul(fmt.mBits - 2, 0).orR
+        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
         expMulAdj := step2.expMul + 1.S
       }.otherwise {
-        // carry == 0, the mantissa part is [mBits * 2 - 1 : mBits]
+        // Product in [1, 2): keep the leading one and the next mBits.
         resMan := step2.mul(fmt.mBits * 2 - 1, fmt.mBits)
         guardBit := step2.mul(fmt.mBits - 1)
         roundBit := step2.mul(fmt.mBits - 2)
-        stickyBit :=
-          step2.mul(fmt.mBits - 3, 0).orR
+        stickyBit := step2.mul(fmt.mBits - 3, 0).orR
         expMulAdj := step2.expMul
       }
     }
@@ -90,59 +82,60 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
 
   val step4 = prefix("step4") {
     new {
-      // Compute rounding first, before we adjust exponent and mantissa again:
-      // when rounding, the +1 to mantissa can make exp +1;
-      // also consider the one bit which might be shifted out in adjustment above
-      val allZero =
-        !step3.guardBit && !step3.roundBit && !step3.stickyBit // Are dropped bits all zero?
-      val exactHalf =
-        step3.guardBit && !step3.roundBit && !step3.stickyBit // Exact half i.e. 0.5 LSB?
-      val lessThanHalf = !step3.guardBit // Less than half?
+      // Decide whether to increment the truncated mantissa.  The increment can
+      // carry into the exponent; the bit shifted out during normalization is
+      // already included in GRS above.
+      // All dropped bits are zero.
+      val allZero = !step3.guardBit && !step3.roundBit && !step3.stickyBit
+      // Exactly 1/2 LSB.
+      val exactHalf = step3.guardBit && !step3.roundBit && !step3.stickyBit
+      // Below 1/2 LSB.
+      val lessThanHalf = !step3.guardBit
 
-      // Now, compute if we need to plus one
+      // Rounding increment.
       val plusOne = Wire(Bool())
       plusOne := DontCare
       switch(io.roundingMode) {
         is(RoundingMode.RDN) {
-          // Round down
+          // Toward negative infinity.
           when(step1.resSign === 0.U) {
-            // Result is positive, round down means truncate
+            // Positive result: truncate.
             plusOne := false.B
           }.otherwise {
-            // Result is negative, +1 if dropped bits not zero
+            // Negative result: increment if any dropped bit is set.
             plusOne := !allZero
           }
         }
         is(RoundingMode.RUP) {
-          // Round up
+          // Toward positive infinity.
           when(step1.resSign === 0.U) {
-            // Result is positive, +1 if dropped bits not zero
+            // Positive result: increment if any dropped bit is set.
             plusOne := !allZero
           }.otherwise {
-            // Result is negative, round up means truncate
+            // Negative result: truncate.
             plusOne := false.B
           }
         }
         is(RoundingMode.RTZ) {
-          // Round to zero, simply truncate
+          // Toward zero: truncate.
           plusOne := false.B
         }
         is(RoundingMode.RNE) {
-          // Round to Nearest, ties to Even
-          // Case 1: less than half, truncate
+          // Round to nearest, ties to even.
+          // Case 1: below half: truncate.
           when(lessThanHalf) {
             plusOne := false.B
           }.elsewhen(exactHalf) {
-            // Case 2: exact half, ties to even
+            // Case 2: exact half: keep even, increment if odd.
             when(step3.resMan(0) === 0.U) {
-              // Already even, good
+              // LSB even: keep the truncated result.
               plusOne := false.B
             }.otherwise {
-              // Odd, +1
+              // LSB odd: increment.
               plusOne := true.B
             }
           }.otherwise {
-            // Case 3: more than half, +1
+            // Case 3: above half: increment.
             plusOne := true.B
           }
         }
@@ -152,22 +145,25 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
 
   val step5 = prefix("step5") {
     new {
-      // Now, add one, which might overflow (e.g. 11...11 + 1 = 10...00),
-      // use +& for extended width
+      // Add the rounding increment; this may carry out of the mantissa.
       val resManAfterPlus =
         Mux(step4.plusOne, step3.resMan +& 1.U, step3.resMan)
       val carryAfterPlus = resManAfterPlus(fmt.mBits)
 
-      // Exponent and mantissa must be adjusted: if carryAfterPlus == 1, exp ++, man = 0
+      // On carry, increment the exponent and clear the mantissa.
       val expMulAdjAfterPlus =
         Mux(carryAfterPlus, step3.expMulAdj + 1.S, step3.expMulAdj)
       val resManFinal =
         Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
 
-      // Convert back
+      // Add the bias and pack the result.
       val resExp = expMulAdjAfterPlus + fmt.bias.S
 
-      io.res := fmt.compose(step1.resSign, resExp.asUInt, resManFinal)
+      io.res := fmt.compose(
+        step1.resSign,
+        resExp.asUInt(fmt.eBits - 1, 0),
+        resManFinal
+      )
     }
   }
 }
