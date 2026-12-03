@@ -441,10 +441,11 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           // Inexact when the round/sticky bits are non-zero, or overflow.
           io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
           // Report underflow according to the selected tininess mode.
+          // According to the standard, do not raise underflow if exact.
           when(io.tininessMode === TininessMode.Before) {
-            io.flags.underflow := step4.underflowAfterShift
+            io.flags.underflow := step4.underflowAfterShift && io.flags.inexact
           }.otherwise {
-            io.flags.underflow := underflowAfterRound
+            io.flags.underflow := underflowAfterRound && io.flags.inexact
           }
         }
       }
