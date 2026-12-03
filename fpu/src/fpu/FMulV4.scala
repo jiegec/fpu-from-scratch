@@ -280,12 +280,13 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           step4.expMulAdjAfterShift + 1.S,
           step4.expMulAdjAfterShift
         )
+      // resManFinal: mBits; overflow uses all ones for maxFinite.
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+
       // resExp: UInt(eBits).  In the normal/subnormal path this is the
       // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
       // with the infinity exponent.
       val resExp = Wire(UInt(fmt.eBits.W))
-      // resManFinal: mBits; overflow uses all ones for maxFinite.
-      val resManFinal = Wire(UInt(fmt.mBits.W))
 
       // Handle exponent overflow.  Select infinity or the largest finite
       // value from the rounding mode and result sign:
