@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V1: normal operands and normal results only, with RTZ.
+/** FMul V1: normal operands and normal results only.
   *
   * Implements round-toward-zero (RTZ); the `roundingMode` input is ignored.
   * Overflow is not detected or saturated.

@@ -30,7 +30,7 @@ object FMul {
     new File(out).mkdirs()
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/
-      var dir = s"$out/sv/${fmt.name}"
+      val dir = s"$out/sv/${fmt.name}"
       ChiselStage.emitSystemVerilogFile(
         new FMulV1(fmt),
         Array("--target-dir", dir),

@@ -7,8 +7,8 @@ import chisel3.experimental.prefix
 /** FMul V2: normal operands and normal results only, with all four rounding
   * modes.
   *
-  * Compared with V1, V2 adds guard/round/sticky (GRS) bits to supports RNE,
-  * RUP, and RDN in addition to RTZ.  Overflow is ignored.
+  * Compared with V1, V2 adds guard/round/sticky (GRS) bits and supports
+  * RNE, RUP, and RDN in addition to RTZ.  Overflow is ignored.
   *
   * Values below half truncate, exact halves use ties-to-even for RNE, and
   * values above half increment the truncated mantissa.  The increment may
@@ -66,10 +66,10 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       // GRS: guard is 1/2 LSB, round is 1/4 LSB, sticky is the OR of the rest.
       // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
       //             guard = mul[mBits], round = mul[mBits-1],
-      //             sticky = |mul[mBits-2 : 0].
+      //             sticky = mul[mBits-2 : 0].orR.
       // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
       //             guard = mul[mBits-1], round = mul[mBits-2],
-      //             sticky = |mul[mBits-3 : 0].
+      //             sticky = mul[mBits-3 : 0].orR.
       val guardBit = Wire(Bool())
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())

@@ -49,8 +49,8 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         )
 
       // Normalize a subnormal mantissa: shift it left until its highest set
-      // bit reaches bit mBits.  manLeftShift is UInt(log2Ceil(mBits + 1)),
-      // range [0, mBits] (fp32: 5 bits, [0, 23]).
+      // bit reaches bit mBits.  manLeftShift has log2Ceil(mBits + 1) bits;
+      // the logic assigns 0..mBits (fp32: 5 bits, values 0..23).
       def normalizeSubnormal(man: UInt, exp: SInt): (UInt, SInt) = {
         val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
         for (i <- 0 until fmt.mBits) {
@@ -126,10 +126,10 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // GRS: guard is 1/2 LSB, round is 1/4 LSB, sticky is the OR of the rest.
       // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
       //             guard = mul[mBits], round = mul[mBits-1],
-      //             sticky = |mul[mBits-2 : 0].
+      //             sticky = mul[mBits-2 : 0].orR.
       // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
       //             guard = mul[mBits-1], round = mul[mBits-2],
-      //             sticky = |mul[mBits-3 : 0].
+      //             sticky = mul[mBits-3 : 0].orR.
       val guardBit = Wire(Bool())
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())

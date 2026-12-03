@@ -37,9 +37,9 @@ object RoundingMode extends ChiselEnum {
   *
   * A normal value has a biased exponent in [1, 2^eBits - 2] and an implicit
   * leading one.  Subnormals and zero have biased exponent 0; a subnormal uses
-  * unbiased exponent eMin.  In the comments below, "mantissa" means the mBits
-  * trailing fraction bits; including the implicit leading one, the mantissa is
-  * mBits + 1 bits wide.
+  * unbiased exponent eMin.  The mantissa field is mBits bits wide; after
+  * restoring the implicit leading one, the multiplier operates on mBits + 1
+  * bits.
   *
   * The width checks below use Scala `assert`, so they run at elaboration time
   * and do not generate hardware assertions.
