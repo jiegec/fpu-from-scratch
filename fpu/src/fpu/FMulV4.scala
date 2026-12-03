@@ -310,6 +310,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // ([0, 255]).
       val resExp = Wire(UInt(fmt.eBits.W))
 
+      // Handle exponent overflow.
       when(expMulAdjAfterPlus > fmt.eMax.S) {
         // Overflow to infinity
         resExp := fmt.expInf
@@ -323,9 +324,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           resManAfterPlus(fmt.mBits - 1, 0)
         )
       }
-
-      // Handle exponent overflow.
-      val overflow = step4.expMulAdjAfterShift
 
       // Handle cases for zero, infinity or NaN
       val finalSign = Wire(Bool())
