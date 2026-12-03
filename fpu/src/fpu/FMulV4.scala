@@ -152,9 +152,9 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
       // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
       // shifted out.
-      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
-      // Supported results: expMulAdjAfterShift in [-bias, eMax]
-      // (fp32: [-127, 127]).
+      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 2).
+      // Supported results: expMulAdjAfterShift in [-bias, 2*eMax+1]
+      // (fp32: [-127, 253]).
       val resManAfterShift = Wire(UInt(fmt.mBits.W))
       val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
       val guardBitAfterShift = Wire(Bool())
@@ -303,14 +303,29 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           step4.expMulAdjAfterShift + 1.S,
           step4.expMulAdjAfterShift
         )
-      val resManFinal =
-        Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
+      val resManFinal = Wire(UInt(fmt.mBits.W))
 
       // Add the bias and pack the result.
-      // resExp: SInt(eBits + 1); supported values are [0, 2*bias] for fp32
-      // ([0, 254]).  Keep the low eBits bits as the exponent field;
-      // out-of-range results (overflow) are ignored.
-      val resExp = expMulAdjAfterPlus + fmt.bias.S
+      // resExp: UInt(eBits); supported values are [0, 2*bias+1] for fp32
+      // ([0, 255]).
+      val resExp = Wire(UInt(fmt.eBits.W))
+
+      when(expMulAdjAfterPlus > fmt.eMax.S) {
+        // Overflow to infinity
+        resExp := fmt.expInf
+        resManFinal := fmt.manInf
+      }.otherwise {
+        // Add the bias
+        resExp := (expMulAdjAfterPlus + fmt.bias.S).asUInt
+        resManFinal := Mux(
+          carryAfterPlus,
+          0.U,
+          resManAfterPlus(fmt.mBits - 1, 0)
+        )
+      }
+
+      // Handle exponent overflow.
+      val overflow = step4.expMulAdjAfterShift
 
       // Handle cases for zero, infinity or NaN
       val finalSign = Wire(Bool())
@@ -359,7 +374,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           // if B is infinity, result is infinity
           finalSign := step1.resSign
           finalExp := fmt.expInf
-          finalMan := fmt.expInf
+          finalMan := fmt.manInf
         }.elsewhen(step1.isNaNB) {
           // if B is NaN, result is qNaN
           finalSign := false.B
@@ -368,7 +383,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         }.otherwise {
           // if B is normal/subnormal
           finalSign := step1.resSign
-          finalExp := resExp.asUInt
+          finalExp := resExp
           finalMan := resManFinal
         }
       }
