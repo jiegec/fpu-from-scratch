@@ -339,7 +339,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           // Toward zero: maxFinite.
           resExp := fmt.expMaxFinite
           resManFinal := fmt.manMaxFinite
-        }.elsewhen(io.roundingMode === RoundingMode.RNE) {
+        }.otherwise {
           // Round to nearest, ties to even: infinity.
           resExp := fmt.expInf
           resManFinal := fmt.manInf
