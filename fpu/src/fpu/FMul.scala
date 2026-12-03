@@ -50,7 +50,7 @@ object FMul {
     assert(sign.getWidth == 1)
     // Categorize the dropped remainder once for all rounding modes.
     // Discarded bits are non-zero.
-    val nonZero = !roundBit && !stickyBit
+    val nonZero = roundBit || stickyBit
     // Exactly 1/2 LSB.
     val exactHalf = roundBit && !stickyBit
     // Below 1/2 LSB.
