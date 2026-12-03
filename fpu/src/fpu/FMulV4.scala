@@ -350,9 +350,27 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         finalMan := fmt.manQNaN
       }.otherwise {
         // if A is normal/subnormal
-        finalSign := step1.resSign
-        finalExp := resExp
-        finalMan := resManFinal
+        when(step1.isZeroB) {
+          // if B is zero, result is zero
+          finalSign := step1.resSign
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.elsewhen(step1.isInfB) {
+          // if B is infinity, result is infinity
+          finalSign := step1.resSign
+          finalExp := fmt.expInf
+          finalMan := fmt.expInf
+        }.elsewhen(step1.isNaNB) {
+          // if B is NaN, result is qNaN
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.expQNaN
+        }.otherwise {
+          // if B is normal/subnormal
+          finalSign := step1.resSign
+          finalExp := resExp.asUInt
+          finalMan := resManFinal
+        }
       }
       io.res := fmt.compose(
         finalSign,

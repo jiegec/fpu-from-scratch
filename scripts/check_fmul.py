@@ -61,6 +61,15 @@ VERSIONS = {
         normal_only=False,
         mode_invariant=False,
     ),
+    "v4": dict(
+        module="FMulV4",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
+        # V4 handles special operands; finite overflow is still out of scope.
+        output_cats={"normal", "subnormal", "zero", "inf", "nan"},
+        normal_only=False,
+        mode_invariant=False,
+    ),
 }
 
 
@@ -284,10 +293,40 @@ def gen_subnormal(f, rng):
     return vecs
 
 
+def gen_special(f):
+    """Zero, infinity, NaN, and normal/subnormal corner values, all pairs."""
+    m, bias = f["mBits"], f["bias"]
+    maxe = (1 << f["eBits"]) - 1
+    maxn = maxe - 1
+
+    def enc(sign, exp, man):
+        return ref.encode(sign, exp, man, f)
+
+    vals = [
+        enc(0, 0, 0),  # zero
+        enc(0, maxe, 0),  # infinity
+        ref.nan_bits(f),  # canonical qNaN
+        enc(0, maxe, 1),  # signaling NaN
+        enc(0, 1, 0),  # min normal
+        enc(0, maxn, (1 << m) - 1),  # max normal
+        enc(0, 0, 1),  # min subnormal
+        enc(0, 0, (1 << m) - 1),  # max subnormal
+        enc(0, bias, 0),  # 1.0
+        enc(0, bias, 1),  # 1 + ulp
+    ]
+    vecs = []
+    for a in vals:
+        for b in vals:
+            add_signed(vecs, f, a, b)
+    return vecs
+
+
 def gen_vectors(version, f, rng, n_random):
     vecs = gen_common(f, rng, n_random)
-    if version == "v3":
+    if version in ("v3", "v4"):
         vecs.extend(gen_subnormal(f, rng))
+    if version == "v4":
+        vecs.extend(gen_special(f))
     # remove duplicates while keeping order
     return list(dict.fromkeys(vecs))
 
@@ -432,14 +471,17 @@ def report(version, fmt_name, res):
             f"skipped={skipped:,} {parts} {'PASS' if ok else 'FAIL'}"
         )
     else:
+        cats = ["normal", "subnormal", "zero"]
+        if version == "v4":
+            cats += ["inf", "nan"]
         parts = []
-        for cat in ("normal", "subnormal", "zero"):
+        for cat in cats:
             tested = sum(res["per"][(cat, mode)] for _, mode in ref.MODES)
             bad = sum(res["per_bad"][(cat, mode)] for _, mode in ref.MODES)
             parts.append(f"{cat}:{bad}/{tested}")
         ok = res["bad"] == 0
         print(
-            f"[v3] {fmt_name:4s}: vectors={res['vectors']:,} "
+            f"[{version}] {fmt_name:4s}: vectors={res['vectors']:,} "
             f"skipped={skipped:,} " + " ".join(parts) + f" {'PASS' if ok else 'FAIL'}"
         )
     for e in res["examples"]:
@@ -449,7 +491,7 @@ def report(version, fmt_name, res):
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3"], default="all")
+    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4"], default="all")
     ap.add_argument("--format", choices=["all"] + list(ref.FMTS), default="all")
     ap.add_argument(
         "--random",
@@ -472,7 +514,7 @@ def main():
     ref.model_selftest()
     print("reference model self-test: OK")
 
-    versions = ["v1", "v2", "v3"] if args.version == "all" else [args.version]
+    versions = ["v1", "v2", "v3", "v4"] if args.version == "all" else [args.version]
     formats = list(ref.FMTS) if args.format == "all" else [args.format]
     rng = random.Random(args.seed)
 
