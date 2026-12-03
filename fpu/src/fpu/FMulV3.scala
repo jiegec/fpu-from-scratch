@@ -12,8 +12,8 @@ import chisel3.experimental.prefix
   *
   * A subnormal input has no implicit leading one, so its mantissa is shifted
   * left until the highest set bit reaches bit mBits. A subnormal output
-  * requires a right shift and new round/sticky bits; rounding can promote
-  * the result to the smallest normal.
+  * requires a right shift and new round/sticky bits; rounding can promote the
+  * result to the smallest normal.
   */
 class FMulV3(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -293,10 +293,19 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // out-of-range results (overflow) are ignored.
       val resExp = expMulAdjAfterPlus + fmt.bias.S
 
+      // Compute the final result.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+
+      finalSign := step1.resSign
+      finalExp := resExp.asUInt(fmt.eBits - 1, 0)
+      finalMan := resManFinal
       io.res := fmt.compose(
-        step1.resSign,
-        resExp.asUInt(fmt.eBits - 1, 0),
-        resManFinal
+        finalSign,
+        finalExp,
+        finalMan
       )
     }
   }
