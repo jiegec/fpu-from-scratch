@@ -118,30 +118,27 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // subnormal inputs extend the low end to 2*(eMin - mBits).
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
 
-      // GRS: guard is 1/2 LSB, round is 1/4 LSB, sticky is the OR of the rest.
+      // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
+      // OR of all remaining discarded bits.  This is sufficient for
+      // RTZ/RUP/RDN/RNE.
       // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
-      //             guard = mul[mBits], round = mul[mBits-1],
-      //             sticky = mul[mBits-2 : 0].orR.
+      //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
       // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
-      //             guard = mul[mBits-1], round = mul[mBits-2],
-      //             sticky = mul[mBits-3 : 0].orR.
-      val guardBit = Wire(Bool())
+      //             round = mul[mBits-1], sticky = mul[mBits-2 : 0].orR.
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())
 
       when(carry) {
         // Product in [2, 4): drop the leading one and keep the next mBits.
         resMan := step2.mul(fmt.mBits * 2, fmt.mBits + 1)
-        guardBit := step2.mul(fmt.mBits)
-        roundBit := step2.mul(fmt.mBits - 1)
-        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
+        roundBit := step2.mul(fmt.mBits)
+        stickyBit := step2.mul(fmt.mBits - 1, 0).orR
         expMulAdj := step2.expMul + 1.S
       }.otherwise {
         // Product in [1, 2): keep the leading one and the next mBits.
         resMan := step2.mul(fmt.mBits * 2 - 1, fmt.mBits)
-        guardBit := step2.mul(fmt.mBits - 1)
-        roundBit := step2.mul(fmt.mBits - 2)
-        stickyBit := step2.mul(fmt.mBits - 3, 0).orR
+        roundBit := step2.mul(fmt.mBits - 1)
+        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
         expMulAdj := step2.expMul
       }
     }
@@ -150,17 +147,16 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
   val step4 = prefix("step4") {
     new {
       // If the exact product is below the normal range, right-shift the
-      // mantissa and derive new GRS bits.
+      // mantissa and derive new RS bits.
       //
       // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
       // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
       // shifted out.
-      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 2).
-      // Supported results: expMulAdjAfterShift in [-bias, 2*eMax+1]
-      // (fp32: [-127, 253]).
+      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
+      // Supported results: expMulAdjAfterShift in [-bias, eMax]
+      // (fp32: [-127, 127]).
       val resManAfterShift = Wire(UInt(fmt.mBits.W))
       val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
-      val guardBitAfterShift = Wire(Bool())
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
@@ -171,48 +167,32 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         // rightShift: SInt(eBits + 2), range [1, 2*mBits + bias - 1]
         // (fp32: [1, 172]).
         val rightShift = (1 - fmt.bias).S - step3.expMulAdj
-        // Include the implicit leading one; it can become guard or sticky.
+        // Include the implicit leading one; it can become round or sticky.
         // resManWithLeadingOne: mBits + 1 bits.
         val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
-        when(rightShift === 1.S) {
-          // Shift by one: the dropped mantissa bit becomes guard, the old
-          // guard becomes round, and the old round/sticky become sticky.
-          stickyBitAfterShift := step3.stickyBit | step3.roundBit
-          roundBitAfterShift := step3.guardBit
-          guardBitAfterShift := resManWithLeadingOne(0)
-        }.otherwise {
-          // rightShift >= 2: the new guard and round come from the mantissa,
-          // and every mantissa bit below the new round bit is sticky.
-          stickyBitAfterShift := step3.stickyBit | step3.roundBit | step3.guardBit | (Seq
-            .tabulate(fmt.mBits + 1) { i =>
-              // OR all mantissa bits with index < rightShift - 2.
-              Mux(rightShift > (i + 2).S, resManWithLeadingOne(i), false.B)
-            })
-            .reduce(_ || _)
 
-          // round = mantissa bit (rightShift - 2).
-          roundBitAfterShift := false.B
-          for (i <- 0 until (fmt.mBits + 1)) {
-            when(rightShift === (i + 2).S) {
-              roundBitAfterShift := resManWithLeadingOne(i)
-            }
-          }
-
-          // guard = mantissa bit (rightShift - 1).
-          guardBitAfterShift := false.B
-          for (i <- 0 until (fmt.mBits + 1)) {
-            when(rightShift === (i + 1).S) {
-              guardBitAfterShift := resManWithLeadingOne(i)
-            }
+        // round = mantissa bit (rightShift - 1).
+        roundBitAfterShift := false.B
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(rightShift === (i + 1).S) {
+            roundBitAfterShift := resManWithLeadingOne(i)
           }
         }
+
+        // sticky = old round/sticky | all mantissa bits below round
+        // (index < rightShift - 1).
+        stickyBitAfterShift := step3.stickyBit | step3.roundBit | (Seq
+          .tabulate(fmt.mBits + 1) { i =>
+            Mux(rightShift > (i + 1).S, resManWithLeadingOne(i), false.B)
+          })
+          .reduce(_ || _)
+
         // A subnormal result uses unbiased exponent -bias (biased field 0).
         expMulAdjAfterShift := (0 - fmt.bias).S
       }.otherwise {
-        // Normal result: keep the product and its GRS.
+        // Normal result: keep the product and its RS.
         resManAfterShift := step3.resMan
-        guardBitAfterShift := step3.guardBit
         roundBitAfterShift := step3.roundBit
         stickyBitAfterShift := step3.stickyBit
         expMulAdjAfterShift := step3.expMulAdj
@@ -224,15 +204,15 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
     new {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; the bits shifted out by the subnormal
-      // adjustment are already reflected in the GRS bits.
+      // adjustment are already reflected in the RS bits.
       // All dropped bits are zero.
       val allZero =
-        !step4.guardBitAfterShift && !step4.roundBitAfterShift && !step4.stickyBitAfterShift
+        !step4.roundBitAfterShift && !step4.stickyBitAfterShift
       // Exactly 1/2 LSB.
       val exactHalf =
-        step4.guardBitAfterShift && !step4.roundBitAfterShift && !step4.stickyBitAfterShift
+        step4.roundBitAfterShift && !step4.stickyBitAfterShift
       // Below 1/2 LSB.
-      val lessThanHalf = !step4.guardBitAfterShift
+      val lessThanHalf = !step4.roundBitAfterShift
 
       // Rounding increment.
       val plusOne = Wire(Bool())

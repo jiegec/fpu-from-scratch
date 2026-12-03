@@ -7,7 +7,7 @@ import chisel3.experimental.prefix
 /** FMul V2: normal operands and normal results only, with all four rounding
   * modes.
   *
-  * Compared with V1, V2 adds guard/round/sticky (GRS) bits and supports
+  * Compared with V1, V2 adds round/sticky (RS) bits and supports
   * RNE, RUP, and RDN in addition to RTZ.  Overflow is ignored.
   *
   * Values below half truncate, exact halves use ties-to-even for RNE, and
@@ -54,8 +54,8 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
 
   val step3 = prefix("step3") {
     new {
-      // Normalize the product into [1, 2) and extract the result mantissa and
-      // GRS bits.  carry = mul[2*mBits + 1] is set when the product is in
+      // Normalize the product into [1, 2) and extract the result mantissa
+      // and RS bits.  carry = mul[2*mBits + 1] is set when the product is in
       // [2, 4).
       val carry = step2.mul(fmt.mBits * 2 + 1)
       // resMan: mBits, without the implicit leading one.
@@ -63,30 +63,27 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       // expMulAdj: SInt(eBits + 2); normal inputs use [2*eMin, 2*eMax+1].
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
 
-      // GRS: guard is 1/2 LSB, round is 1/4 LSB, sticky is the OR of the rest.
+      // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
+      // OR of all remaining discarded bits.  This is sufficient for
+      // RTZ/RUP/RDN/RNE.
       // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
-      //             guard = mul[mBits], round = mul[mBits-1],
-      //             sticky = mul[mBits-2 : 0].orR.
+      //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
       // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
-      //             guard = mul[mBits-1], round = mul[mBits-2],
-      //             sticky = mul[mBits-3 : 0].orR.
-      val guardBit = Wire(Bool())
+      //             round = mul[mBits-1], sticky = mul[mBits-2 : 0].orR.
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())
 
       when(carry) {
         // Product in [2, 4): drop the leading one and keep the next mBits.
         resMan := step2.mul(fmt.mBits * 2, fmt.mBits + 1)
-        guardBit := step2.mul(fmt.mBits)
-        roundBit := step2.mul(fmt.mBits - 1)
-        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
+        roundBit := step2.mul(fmt.mBits)
+        stickyBit := step2.mul(fmt.mBits - 1, 0).orR
         expMulAdj := step2.expMul + 1.S
       }.otherwise {
         // Product in [1, 2): keep the leading one and the next mBits.
         resMan := step2.mul(fmt.mBits * 2 - 1, fmt.mBits)
-        guardBit := step2.mul(fmt.mBits - 1)
-        roundBit := step2.mul(fmt.mBits - 2)
-        stickyBit := step2.mul(fmt.mBits - 3, 0).orR
+        roundBit := step2.mul(fmt.mBits - 1)
+        stickyBit := step2.mul(fmt.mBits - 2, 0).orR
         expMulAdj := step2.expMul
       }
     }
@@ -96,15 +93,13 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
     new {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; the bit shifted out during normalization is
-      // already included in GRS above.
+      // already included in the RS bits above.
       // All dropped bits are zero.
-      val allZero =
-        !step3.guardBit && !step3.roundBit && !step3.stickyBit
+      val allZero = !step3.roundBit && !step3.stickyBit
       // Exactly 1/2 LSB.
-      val exactHalf =
-        step3.guardBit && !step3.roundBit && !step3.stickyBit
+      val exactHalf = step3.roundBit && !step3.stickyBit
       // Below 1/2 LSB.
-      val lessThanHalf = !step3.guardBit
+      val lessThanHalf = !step3.roundBit
 
       // Rounding increment.
       val plusOne = Wire(Bool())
