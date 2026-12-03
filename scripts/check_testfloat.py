@@ -193,10 +193,15 @@ def main():
     ap.add_argument("--binary", default=None)
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--max-examples", type=int, default=5)
+    ap.add_argument(
+        "--sim", choices=["auto", "iverilog", "verilator"], default="auto"
+    )
     args = ap.parse_args()
 
     if args.build:
         build_testfloat()
+    base.SIMULATOR = base.choose_simulator(args.sim)
+    print(f"simulator: {base.SIMULATOR}")
     binary = find_binary(args.binary)
 
     # keep TestFloat work files separate from check_fmul.py

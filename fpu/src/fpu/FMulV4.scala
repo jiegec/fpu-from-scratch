@@ -4,12 +4,12 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with all
-  * four rounding modes.
+/** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with all four
+  * rounding modes.
   *
-  * Compared with V3, V4 adds zero/infinity/NaN handling and overflow
-  * rounding.  NaNs are canonicalized to a positive quiet NaN; payloads and
-  * signs are ignored.  Exception flags are not implemented yet.
+  * Compared with V3, V4 adds zero/infinity/NaN handling and overflow rounding.
+  * NaNs are canonicalized to a positive quiet NaN; payloads and signs are
+  * ignored. Exception flags are not implemented yet.
   */
 class FMulV4(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))

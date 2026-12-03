@@ -1,0 +1,28 @@
+#include "V@MODULE@.h"
+#include "verilated.h"
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <string>
+
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+  V@MODULE@* dut = new V@MODULE@;
+  std::ifstream fin("vec.hex");
+  std::ofstream fout("res.hex");
+  std::string sa, sb;
+  while (fin >> sa >> sb) {
+    uint32_t a = std::stoul(sa, nullptr, 16);
+    uint32_t b = std::stoul(sb, nullptr, 16);
+    dut->io_a = a;
+    dut->io_b = b;
+    for (int rm = 0; rm < 4; ++rm) {
+      dut->io_roundingMode = rm;
+      dut->eval();
+      fout << std::hex << dut->io_res << "\n";
+    }
+  }
+  dut->final();
+  delete dut;
+  return 0;
+}

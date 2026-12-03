@@ -33,6 +33,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 TB = HERE / "tb_fmul.sv"
 WORK = ROOT / "out" / "fmul_tests"
+SIMULATOR = "iverilog"
+
+
+def choose_simulator(requested):
+    if requested == "auto":
+        return "verilator" if shutil.which("verilator") else "iverilog"
+    return requested
 
 # Per-version test domain.  "tb_modes" maps each reference rounding mode to the
 # result slot produced by tb_fmul.sv (which always drives rm = 0..3).
@@ -344,9 +351,49 @@ def build_rtl():
         raise SystemExit("RTL build failed")
 
 
+def run_dut_verilator(module, dut, work, width, vecs):
+    """Fast combinational simulation via Verilator."""
+    if shutil.which("verilator") is None:
+        raise SystemExit("verilator not found")
+    work.mkdir(parents=True, exist_ok=True)
+    hexw = width // 4
+    with open(work / "vec.hex", "w") as fh:
+        for a, b in vecs:
+            fh.write(f"{a:0{hexw}x} {b:0{hexw}x}\n")
+
+    cpp = work / "sim.cpp"
+    tmpl = (HERE / "verilator_tb.cpp.in").read_text()
+    cpp.write_text(tmpl.replace("@MODULE@", module))
+    obj = work / "obj_dir"
+    cmd = [
+        "verilator", "--cc", "--exe", "--build", "--top-module", module,
+        "-Mdir", str(obj), "-o", "sim", str(cpp), str(dut),
+        "-CFLAGS", "-O3", "-Wno-fatal",
+    ]
+    cp = subprocess.run(cmd, cwd=work, text=True, capture_output=True)
+    if cp.returncode != 0:
+        print(cp.stdout)
+        print(cp.stderr)
+        raise SystemExit(f"verilator failed for {module}/{width}")
+    sp = subprocess.run([str(obj / "sim")], cwd=work, text=True, capture_output=True)
+    if sp.returncode != 0:
+        print(sp.stdout)
+        print(sp.stderr)
+        raise SystemExit(f"verilator sim failed for {module}/{width}")
+    result = [int(x, 16) for x in (work / "res.hex").read_text().split()]
+    if len(result) != 4 * len(vecs):
+        raise SystemExit(
+            f"{module}/{width}: got {len(result)} results for {len(vecs)} vectors"
+        )
+    return [result[4 * i : 4 * i + 4] for i in range(len(vecs))]
+
+
 def run_dut(version, fmt_name, vecs):
     f = ref.FMTS[fmt_name]
-    if shutil.which("iverilog") is None:
+    if SIMULATOR == "verilator":
+        if shutil.which("verilator") is None:
+            raise SystemExit("verilator not found")
+    elif shutil.which("iverilog") is None:
         raise SystemExit("iverilog not found (install Icarus Verilog)")
 
     module = VERSIONS[version]["module"]
@@ -357,6 +404,8 @@ def run_dut(version, fmt_name, vecs):
         )
 
     work = WORK / version / fmt_name
+    if SIMULATOR == "verilator":
+        return run_dut_verilator(module, dut, work, f["width"], vecs)
     work.mkdir(parents=True, exist_ok=True)
     hexw = f["width"] // 4
     with open(work / "vec.hex", "w") as fh:
@@ -503,6 +552,9 @@ def main():
     ap.add_argument("--seed", type=int, default=20261202)
     ap.add_argument("--max-examples", type=int, default=5)
     ap.add_argument(
+        "--sim", choices=["auto", "iverilog", "verilator"], default="auto"
+    )
+    ap.add_argument(
         "--build",
         action="store_true",
         help="run `mill --no-daemon fpu.run` before testing",
@@ -512,6 +564,9 @@ def main():
     if args.build:
         build_rtl()
 
+    global SIMULATOR
+    SIMULATOR = choose_simulator(args.sim)
+    print(f"simulator: {SIMULATOR}")
     ref.model_selftest()
     print("reference model self-test: OK")
 
