@@ -309,7 +309,82 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // Tininess-after-rounding candidate: if rounding increments the significand,
       // the result may be the
       // smallest normal instead of a subnormal and underflow should not be reported.
-      val underflowAfterRound = step4.outputSubnormal && !carryAfterPlus
+      // Beware: the rounding is computed as if the subnormal is normal, i.e. the precision has one extra bit.
+      // So, we need to re-round based on values from step3 instead of step4
+      val underflowAfterRound = Wire(Bool())
+      // Case 1: strictly smaller than 2^(eMin - 1), always underflow
+      when(step3.expMulAdj < (fmt.eMin - 1).S) {
+        underflowAfterRound := true.B
+      }.elsewhen(step3.expMulAdj > (fmt.eMin - 1).S) {
+        // Case 2: strictly larger than 2^(eMin - 1), never underflow
+        underflowAfterRound := false.B
+      }.otherwise {
+        // Case 3: exp is eMin - 1, check mantissa
+        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
+          // Case 3a: mantissa is all zeros, possibly round up to smallest normal number
+          // This time, we need to round again, according to round/sticky bits from step3
+
+          // All dropped bits are zero.
+          val allZeroForUnderflow =
+            !step3.roundBit && !step3.stickyBit
+          // Exactly 1/2 LSB.
+          val exactHalfForUnderflow =
+            step3.roundBit && !step3.stickyBit
+          // Below 1/2 LSB.
+          val lessThanHalfForUnderflow = !step3.roundBit
+          val plusOneForUnderflow = Wire(Bool())
+          when(io.roundingMode === RoundingMode.RDN) {
+            // Toward negative infinity.
+            when(step1.resSign === 0.U) {
+              // Positive result: truncate.
+              plusOneForUnderflow := false.B
+            }.otherwise {
+              // Negative result: increment if any dropped bit is set.
+              plusOneForUnderflow := !allZeroForUnderflow
+            }
+          }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+            // Toward positive infinity.
+            when(step1.resSign === 0.U) {
+              // Positive result: increment if any dropped bit is set.
+              plusOneForUnderflow := !allZeroForUnderflow
+            }.otherwise {
+              // Negative result: truncate.
+              plusOneForUnderflow := false.B
+            }
+          }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+            // Toward zero: truncate.
+            plusOneForUnderflow := false.B
+          }.elsewhen(io.roundingMode === RoundingMode.RNA) {
+            // Round to nearest, ties away from zero: increment at or above half.
+            when(lessThanHalfForUnderflow) {
+              plusOneForUnderflow := false.B
+            }.otherwise {
+              plusOneForUnderflow := true.B
+            }
+          }.otherwise {
+            // Round to nearest, ties to even.
+            // Case 1: below half: truncate.
+            when(lessThanHalfForUnderflow) {
+              plusOneForUnderflow := false.B
+            }.elsewhen(exactHalfForUnderflow) {
+              // Case 2: exact half: keep even, increment if odd.
+              // LSB must be odd here: mantissa is all ones.
+              // LSB odd: increment.
+              plusOneForUnderflow := true.B
+            }.otherwise {
+              // Case 3: above half: increment.
+              plusOneForUnderflow := true.B
+            }
+          }
+
+          // If plusOneForUnderflow, it is rounded to the smallest normal, so no overflow
+          // Otherwise, it is underflow.
+          underflowAfterRound := !plusOneForUnderflow
+        }.otherwise {
+          // Case 3b: mantissa is not all zero, always underflow
+          underflowAfterRound := true.B
+        }
+      }
 
       // resExp: UInt(eBits).  In the normal/subnormal path this is the
       // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
