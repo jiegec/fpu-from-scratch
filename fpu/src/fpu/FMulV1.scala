@@ -40,8 +40,8 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
       // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
       // Add the unbiased exponents.  +& preserves the carry.
-      // expMul: eBits + 1 signed bits, range [2*eMin, 2*eMax]
-      // = [2 - 2*bias, 2*bias] (fp32: 9 bits, [-252, 254]).
+      // expMul: eBits + 1 signed bits; normal inputs use
+      // [2*eMin, 2*eMax] (fp32: 9 bits, [-252, 254]).
       val expMul = Wire(SInt((fmt.eBits + 1).W))
       expMul := step1.expAActual +& step1.expBActual
     }

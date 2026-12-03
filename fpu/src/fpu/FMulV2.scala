@@ -4,15 +4,14 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V2: normal operands and normal results only, with five rounding
-  * modes.
+/** FMul V2: normal operands and normal results only, with five rounding modes.
   *
-  * Compared with V1, V2 adds round/sticky (RS) bits and supports
-  * RNE, RUP, RDN, and RNA in addition to RTZ.  Overflow is ignored.
+  * Compared with V1, V2 adds round/sticky (RS) bits and supports RNE, RUP, RDN,
+  * and RNA in addition to RTZ. Overflow is ignored.
   *
   * Values below half truncate, exact halves use ties-to-even for RNE, and
-  * values above half increment the truncated mantissa.  The increment may
-  * carry into the exponent.
+  * values above half increment the truncated mantissa. The increment may carry
+  * into the exponent.
   */
 class FMulV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -45,9 +44,9 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
       // Add the unbiased exponents.  +& preserves the carry.
-      // expMul: eBits + 2 signed bits; normal inputs use
-      // [2*eMin, 2*eMax].
-      val expMul = Wire(SInt((fmt.eBits + 2).W))
+      // expMul: eBits + 1 signed bits; normal inputs use
+      // [2*eMin, 2*eMax] (fp32: 9 bits, [-252, 254]).
+      val expMul = Wire(SInt((fmt.eBits + 1).W))
       expMul := step1.expAActual +& step1.expBActual
     }
   }
@@ -60,8 +59,8 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       val carry = step2.mul(fmt.mBits * 2 + 1)
       // resMan: mBits, without the implicit leading one.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // expMulAdj: SInt(eBits + 2); normal inputs use [2*eMin, 2*eMax+1].
-      val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
+      // expMulAdj: SInt(eBits + 1); normal inputs use [2*eMin, 2*eMax+1].
+      val expMulAdj = Wire(SInt((fmt.eBits + 1).W))
 
       // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
       // OR of all remaining discarded bits.  This is sufficient for
