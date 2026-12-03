@@ -25,9 +25,9 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       val (signB, expB, manB) = fmt.decompose(io.b)
 
       // Classify the operands.  The Inf/NaN flags are not used yet.
-      val (isZeroA, isSubnormalA, isInfA, isNaNA) =
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
         fmt.classify(expA, manA)
-      val (isZeroB, isSubnormalB, isInfB, isNaNB) =
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
         fmt.classify(expB, manB)
 
       // Convert the exponent field to an unbiased exponent.  Subnormals use
@@ -315,7 +315,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         finalMan
       )
 
-      io.flags := FloatFlags.unimplemented
+      io.flags := FloatFlags.zero
     }
   }
 }

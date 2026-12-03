@@ -83,16 +83,18 @@ final case class FloatFmt(
   /** Classify a value from its (exponent, mantissa) fields.
     *
     * @return
-    *   (isZero, isSubnormal, isInf, isNaN)
+    *   (isZero, isSubnormal, isInf, isNaN, isQNaN, isSNaN)
     */
-  def classify(exp: UInt, man: UInt): (Bool, Bool, Bool, Bool) = {
+  def classify(exp: UInt, man: UInt): (Bool, Bool, Bool, Bool, Bool, Bool) = {
     assert(exp.getWidth == eBits)
     assert(man.getWidth == mBits)
     val isZero = exp === 0.U && man === 0.U
     val isSubnormal = exp === 0.U && man =/= 0.U
     val isInf = exp === ((1 << eBits) - 1).U && man === 0.U
     val isNaN = exp === ((1 << eBits) - 1).U && man =/= 0.U
-    (isZero, isSubnormal, isInf, isNaN)
+    val isQNaN = isNaN && man(mBits - 1) === 1.U
+    val isSNaN = isNaN && man(mBits - 1) === 0.U
+    (isZero, isSubnormal, isInf, isNaN, isQNaN, isSNaN)
   }
 
   /** Pack (sign, exponent, mantissa) into a raw bit pattern.
@@ -150,7 +152,7 @@ class FloatFlags extends Bundle {
 }
 
 object FloatFlags {
-  def unimplemented: FloatFlags = {
+  def zero: FloatFlags = {
     val res = Wire(new FloatFlags)
     res.invalid := false.B
     res.divide_by_zero := false.B
@@ -159,4 +161,13 @@ object FloatFlags {
     res.inexact := false.B
     res
   }
+}
+
+object TininessMode extends ChiselEnum {
+
+  /** Detect tininess before rounding. */
+  val Before = Value
+
+  /** Detect tininess after rounding. */
+  val After = Value
 }

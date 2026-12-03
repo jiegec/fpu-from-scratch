@@ -21,9 +21,9 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val (signB, expB, manB) = fmt.decompose(io.b)
 
       // Classify the operands; special values are selected in step 6.
-      val (isZeroA, isSubnormalA, isInfA, isNaNA) =
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
         fmt.classify(expA, manA)
-      val (isZeroB, isSubnormalB, isInfB, isNaNB) =
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
         fmt.classify(expB, manB)
 
       // Convert the exponent field to an unbiased exponent.  Subnormals use
@@ -84,6 +84,9 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
 
       // Result sign.
       val resSign = signA ^ signB
+
+      // Assign zero to flags, override below
+      io.flags := FloatFlags.zero
     }
   }
 
@@ -160,6 +163,9 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
+      // Underflow upon shift
+      val underflowAfterShift = WireDefault(false.B)
+
       // True when the exact product is below 2^eMin.  Rounding may still
       // produce the smallest normal.
       val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
@@ -171,6 +177,14 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         // resManWithLeadingOne: mBits + 1 bits.
         val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
+
+        // Detect underflow here, if tininess mode is before rounding
+        // If the leading one is shifted away, underflow
+        when(
+          rightShift > fmt.mBits.S
+        ) {
+          underflowAfterShift := true.B
+        }
 
         // round = mantissa bit (rightShift - 1).
         roundBitAfterShift := false.B
@@ -290,6 +304,16 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // resManFinal: mBits; overflow uses all ones for maxFinite.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
+      // Detect underflow here, if tininess mode is after rounding
+      // If the leading one is shifted away, but we plus one in rounding,
+      // The result is the smallest subnormal number and do not signal underflow
+      val underflowAfterRound = WireDefault(false.B)
+      when(
+        step4.underflowAfterShift && !step5.plusOne
+      ) {
+        underflowAfterRound := true.B
+      }
+
       // resExp: UInt(eBits).  In the normal/subnormal path this is the
       // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
       // with the infinity exponent.
@@ -304,6 +328,9 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       when(expMulAdjAfterPlus > fmt.eMax.S) {
+        io.flags.overflow := true.B
+        io.flags.inexact := true.B
+
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
           // Toward negative infinity.
@@ -360,6 +387,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
+          // invalid operation for 0 * inf or sNaN
+          io.flags.invalid := step1.isInfB || step1.isSNaNB
         }.otherwise {
           // otherwise, result is zero
           finalSign := step1.resSign
@@ -373,6 +402,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
+          // invalid operation for inf * 0 or sNaN
+          io.flags.invalid := step1.isZeroB || step1.isSNaNB
         }.otherwise {
           // otherwise, result is inf
           finalSign := step1.resSign
@@ -385,6 +416,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
+        // invalid operation for sNaN
+        io.flags.invalid := step1.isSNaNA
       }.otherwise {
         // if A is normal/subnormal
         when(step1.isZeroB) {
@@ -402,11 +435,21 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
+          // invalid operation for sNaN
+          io.flags.invalid := step1.isSNaNB
         }.otherwise {
           // if B is normal/subnormal
           finalSign := step1.resSign
           finalExp := resExp
           finalMan := resManFinal
+          // inexact when round/sticky bits are not zero
+          io.flags.inexact := step3.roundBit || step3.stickyBit
+          // report underflow according to tininess mode
+          when(io.tininessMode === TininessMode.Before) {
+            io.flags.underflow := step4.underflowAfterShift
+          }.otherwise {
+            io.flags.underflow := underflowAfterRound
+          }
         }
       }
       io.res := fmt.compose(
@@ -414,8 +457,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         finalExp,
         finalMan
       )
-
-      io.flags := FloatFlags.unimplemented
     }
   }
 }

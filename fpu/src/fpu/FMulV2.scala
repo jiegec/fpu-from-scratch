@@ -188,7 +188,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
         resManFinal
       )
 
-      io.flags := FloatFlags.unimplemented
+      io.flags := FloatFlags.zero
     }
   }
 }
