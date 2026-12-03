@@ -33,6 +33,8 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // Convert the exponent field to an unbiased exponent.  Subnormals use
       // eMin = 1 - bias.  Zero is currently routed through the subnormal path,
       // but zero inputs are not supported yet.
+      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
+      // [eMin, eMax].
       val expAUnbiased =
         Mux(
           isZeroA || isSubnormalA,
@@ -47,7 +49,8 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         )
 
       // Normalize a subnormal mantissa: shift it left until its highest set
-      // bit reaches bit mBits.  The shift is at most mBits when man != 0.
+      // bit reaches bit mBits.  manLeftShift is UInt(log2Ceil(mBits + 1)),
+      // range [0, mBits] (fp32: 5 bits, [0, 23]).
       def normalizeSubnormal(man: UInt, exp: SInt): (UInt, SInt) = {
         val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
         for (i <- 0 until fmt.mBits) {
@@ -59,12 +62,13 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         }
 
         // Normalize the mantissa and adjust the exponent.
+        // resMan: mBits; resExp: SInt(eBits + 2), range
+        // [eMin - mBits, eMax] (fp32: 10 bits, [-149, 127]).
         val resMan = (man << manLeftShift)(fmt.mBits, 0)
         // The smallest fp32 subnormal has exponent 1 - bias - mBits, so the
-        // result needs eBits + 1 signed bits.  Zero-extend the shift before
-        // converting to SInt; otherwise a shift with the top bit set would be
-        // interpreted as negative.
-        // Range: [1 - bias - mBits, bias].
+        // result can be that low.  It fits in eBits + 1 signed bits; `-&`
+        // keeps eBits + 2 bits.  Zero-extend the shift before converting to
+        // SInt; otherwise a shift with the top bit set would be negative.
         val resExp = exp -& manLeftShift.pad(fmt.eBits + 1).asSInt
         (resMan, resExp)
       }
@@ -73,10 +77,11 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       val (manBNormal, expBNormal) = normalizeSubnormal(manB, expBUnbiased)
 
       // Use the normalized subnormal mantissa, or restore the implicit leading
-      // one for normal inputs.  The result is mBits + 1 bits wide.
+      // one for normal inputs.  manAActual is mBits + 1 bits.
+      // expAActual is SInt(eBits + 2); normal inputs are in [eMin, eMax],
+      // subnormals in [eMin - mBits, eMin].
       val manAActual =
         Mux(isZeroA || isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
-      // Range: [1 - bias - mBits, bias].
       val expAActual = Mux(isZeroA || isSubnormalA, expANormal, expAUnbiased)
       val manBActual =
         Mux(isZeroB || isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
@@ -89,27 +94,42 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Multiply the mantissas; the product is 2 * mBits + 2 bits wide.
+      // Multiply the mantissas (including the hidden one).  mul is 2*mBits + 2
+      // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
       // Unbiased product exponent.  The smallest subnormal input is
       // 2^(1 - bias - mBits), so the product exponent can be as low as
-      // 2 * (1 - bias - mBits).  eBits + 2 signed bits are required; for fp32
-      // the minimum is -298, which fits in 10 bits.
-      val expMul = step1.expAActual +& step1.expBActual
+      // 2 * (1 - bias - mBits).  It fits in eBits + 2 signed bits; for fp32
+      // the minimum is -298 (10 bits).  Normal inputs use [2*eMin, 2*eMax];
+      // subnormal inputs extend the low end to 2*(eMin - mBits).
+      val expMul = Wire(SInt((fmt.eBits + 2).W))
+      expMul := step1.expAActual +& step1.expBActual
     }
   }
 
   val step3 = prefix("step3") {
     new {
-      // Normalize the product into [1, 2).  carry == 1 means the product is in
-      // [2, 4).
+      // Normalize the product into [1, 2).
+      // If the product is in [2, 4), carry is set: shift right by one and
+      // increment the exponent.  If it is in [1, 2), the exponent remains.
+      //
+      // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
+      // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
+      // expMulAdj = expMul + 1.
       val carry = step2.mul(fmt.mBits * 2 + 1)
-      // Result mantissa without the implicit leading one.
+      // resMan: mBits, without the implicit leading one.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // Product exponent after normalization.
+      // expMulAdj: SInt(eBits + 2).  Normal inputs use [2*eMin, 2*eMax+1];
+      // subnormal inputs extend the low end to 2*(eMin - mBits).
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
 
       // GRS: guard is 1/2 LSB, round is 1/4 LSB, sticky is the OR of the rest.
+      // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
+      //             guard = mul[mBits], round = mul[mBits-1],
+      //             sticky = |mul[mBits-2 : 0].
+      // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
+      //             guard = mul[mBits-1], round = mul[mBits-2],
+      //             sticky = |mul[mBits-3 : 0].
       val guardBit = Wire(Bool())
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())
@@ -135,50 +155,48 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
   val step4 = prefix("step4") {
     new {
       // If the exact product is below the normal range, right-shift the
-      // significand and derive new GRS bits.
+      // mantissa and derive new GRS bits.
       //
       // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
-      // the shift is at most 2 * mBits + bias - 1; all significand bits may be
+      // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
       // shifted out.
+      // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
+      // Supported results: expMulAdjAfterShift in [-bias, eMax]
+      // (fp32: [-127, 127]).
       val resManAfterShift = Wire(UInt(fmt.mBits.W))
-
-      // True when the exact product is below 2^eMin.  Rounding may still
-      // produce the smallest normal.
-      val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
-      // Exponent after the subnormal adjustment.
-      // Range: [1 - bias, 2 * bias + 1].
       val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
-
-      // GRS after the shift.
-      // Guard: 1/2 LSB; round: 1/4 LSB; sticky: OR of the rest.
       val guardBitAfterShift = Wire(Bool())
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
+      // True when the exact product is below 2^eMin.  Rounding may still
+      // produce the smallest normal.
+      val outputSubnormal = step3.expMulAdj < (1 - fmt.bias).S
       when(outputSubnormal) {
+        // rightShift: SInt(eBits + 2), range [1, 2*mBits + bias - 1]
+        // (fp32: [1, 172]).
         val rightShift = (1 - fmt.bias).S - step3.expMulAdj
         // Include the implicit leading one; it can become guard or sticky.
-        // Width: mBits+1 bits.
+        // resManWithLeadingOne: mBits + 1 bits.
         val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
         when(rightShift === 1.S) {
-          // Shift by one: the dropped significand bit becomes guard, the old
+          // Shift by one: the dropped mantissa bit becomes guard, the old
           // guard becomes round, and the old round/sticky become sticky.
           stickyBitAfterShift := step3.stickyBit | step3.roundBit
           roundBitAfterShift := step3.guardBit
           guardBitAfterShift := resManWithLeadingOne(0)
         }.otherwise {
-          // rightShift >= 2: the new guard and round come from the
-          // significand, and every significand bit below the new round bit is
-          // sticky.
+          // rightShift >= 2: the new guard and round come from the mantissa,
+          // and every mantissa bit below the new round bit is sticky.
           stickyBitAfterShift := step3.stickyBit | step3.roundBit | step3.guardBit | (Seq
             .tabulate(fmt.mBits + 1) { i =>
-              // OR all significand bits with index < rightShift - 2.
+              // OR all mantissa bits with index < rightShift - 2.
               Mux(rightShift > (i + 2).S, resManWithLeadingOne(i), false.B)
             })
             .reduce(_ || _)
 
-          // round = significand bit (rightShift - 2).
+          // round = mantissa bit (rightShift - 2).
           roundBitAfterShift := false.B
           for (i <- 0 until (fmt.mBits + 1)) {
             when(rightShift === (i + 2).S) {
@@ -186,7 +204,7 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
             }
           }
 
-          // guard = significand bit (rightShift - 1).
+          // guard = mantissa bit (rightShift - 1).
           guardBitAfterShift := false.B
           for (i <- 0 until (fmt.mBits + 1)) {
             when(rightShift === (i + 1).S) {
@@ -274,7 +292,9 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
 
   val step6 = prefix("step6") {
     new {
-      // Add the rounding increment; it may carry out of the mantissa.
+      // Add the rounding increment; it may carry out of the mantissa
+      // (e.g. 11...11 + 1 = 10...00).  Use +& for the extra carry bit.
+      // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
       val resManAfterPlus =
         Mux(
           step5.plusOne,
@@ -295,10 +315,11 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
         Mux(carryAfterPlus, 0.U, resManAfterPlus(fmt.mBits - 1, 0))
 
       // Add the bias and pack the result.
+      // resExp: SInt(eBits + 1); supported values are [0, 2*bias] for fp32
+      // ([0, 254]).  Keep the low eBits bits as the exponent field;
+      // out-of-range results (overflow) are ignored.
       val resExp = expMulAdjAfterPlus + fmt.bias.S
 
-      // Keep only the eBits exponent field; out-of-range results (overflow)
-      // are not handled by V3.
       io.res := fmt.compose(
         step1.resSign,
         resExp.asUInt(fmt.eBits - 1, 0),

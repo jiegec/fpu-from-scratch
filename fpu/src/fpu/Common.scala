@@ -25,6 +25,22 @@ object RoundingMode extends ChiselEnum {
   * @param eBits number of exponent bits
   * @param mBits number of trailing mantissa bits
   *
+  * Format summary (pad = width - 1 - eBits - mBits):
+  *
+  * {{{
+  * format  width  eBits  mBits  pad  bias  eMin  eMax
+  * fp32    32     8      23     0    127   -126  127
+  * tf32    32     8      10     13   127   -126  127
+  * fp16    16     5      10     0    15    -14   15
+  * bf16    16     8      7      0    127   -126  127
+  * }}}
+  *
+  * A normal value has a biased exponent in [1, 2^eBits - 2] and an implicit
+  * leading one.  Subnormals and zero have biased exponent 0; a subnormal uses
+  * unbiased exponent eMin.  In the comments below, "mantissa" means the mBits
+  * trailing fraction bits; including the implicit leading one, the mantissa is
+  * mBits + 1 bits wide.
+  *
   * The width checks below use Scala `assert`, so they run at elaboration time
   * and do not generate hardware assertions.
   */

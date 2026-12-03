@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V1: normal operands and normal results only.
+/** FMul V1: normal operands and normal results only, with RTZ.
   *
   * Implements round-toward-zero (RTZ); the `roundingMode` input is ignored.
   * Overflow is not detected or saturated.
@@ -19,11 +19,13 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
       val (signB, expB, manB) = fmt.decompose(io.b)
 
       // Convert the biased exponent field to an unbiased exponent.
-      // For normal values this is in [1 - bias, bias].
+      // expAUnbiased/expBUnbiased: SInt(eBits), range [eMin, eMax] =
+      // [1 - bias, bias] for normal inputs.  For fp32: 8 bits, [-126, 127].
       val expAUnbiased = expA.asSInt - fmt.bias.S
       val expBUnbiased = expB.asSInt - fmt.bias.S
 
-      // Restore the implicit leading one.  The result is mBits + 1 bits wide.
+      // Restore the implicit leading one.  manAActual is mBits + 1 bits and
+      // lies in [2^mBits, 2^(mBits + 1)).
       val manAActual = manA + (1 << fmt.mBits).U
       val manBActual = manB + (1 << fmt.mBits).U
 
@@ -34,11 +36,12 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Multiply the (mBits + 1)-bit mantissas.  The product is 2 * mBits + 2
-      // bits wide.
+      // Multiply the mantissas (including the hidden one).  mul is 2*mBits + 2
+      // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
       // Add the unbiased exponents.  +& preserves the carry.
-      // range: [2 - 2 * bias, 2 * bias]
+      // expMul: eBits + 1 signed bits, range [2*eMin, 2*eMax]
+      // = [2 - 2*bias, 2*bias] (fp32: 9 bits, [-252, 254]).
       val expMul = step1.expAUnbiased +& step1.expBUnbiased
     }
   }
@@ -54,18 +57,20 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
       // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
       // mulAdj = mul[5:1] = 0b10010, expMulAdj = expMul + 1.
       val carry = step2.mul(fmt.mBits * 2 + 1)
-      // Keep the leading one and the mBits result bits (2 * mBits + 1 bits).
+      // mulAdj: 2*mBits + 1 bits, including the leading one.  It is
+      // mul[2*mBits + 1 : 1] when carry == 1 and mul[2*mBits : 0] otherwise.
       val mulAdj = Mux(
         carry,
         step2.mul(fmt.mBits * 2 + 1, 1),
         step2.mul(fmt.mBits * 2, 0)
       )
-      // The exponent before normalization is in [2 - 2 * bias, 2 * bias];
-      // the carry adds one.  Underflow/overflow are ignored.
+      // expMulAdj: eBits + 1 signed bits; range [2*eMin, 2*eMax + 1]
+      // = [2 - 2*bias, 2*bias + 1] (fp32: [-252, 255]).
+      // Underflow/overflow are ignored.
       val expMulAdj = Mux(carry, step2.expMul + 1.S, step2.expMul)
 
-      // Round toward zero: drop the leading one and all bits below the result
-      // mantissa.
+      // RTZ: drop the leading one and all bits below the result mantissa.
+      // resMan is mBits, mulAdj[2*mBits - 1 : mBits].
       //
       // Example with mBits = 2: 1.1b * 1.0b = 1.1b.
       // mul = 0b11000, so resMan = mulAdj[3:2] = 0b10.
@@ -75,13 +80,15 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
 
   val step4 = prefix("step4") {
     new {
-      // Add the bias and pack the result.  For a normal result the biased
-      // exponent is in [1, 2 * bias]; out-of-range results are not handled.
+      // Add the bias and pack the result.  resExp is eBits + 1 signed bits;
+      // for a normal result the biased exponent is in [1, 2*bias]
+      // (fp32: [1, 254]).
       val resExp = step3.expMulAdj + fmt.bias.S
 
       io.res := fmt.compose(
         step1.resSign,
-        // Keep only the eBits exponent field; ignore out-of-range values.
+        // Keep the low eBits bits as the exponent field; results outside the
+        // normal range are not handled here.
         resExp.asUInt(fmt.eBits - 1, 0),
         step3.resMan
       )

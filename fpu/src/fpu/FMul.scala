@@ -16,7 +16,7 @@ class FMulIO(val fmt: FloatFmt) extends Bundle {
   /** Raw bits of the second operand. */
   val b = Input(UInt(fmt.width.W))
 
-  /** Rounding mode. */
+  /** Rounding mode input. */
   val roundingMode = Input(RoundingMode())
 
   /** Raw bits of the result. */

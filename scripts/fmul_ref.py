@@ -1,6 +1,6 @@
 """Exact IEEE-754 reference model for the FMul test scripts.
 
-The model works on integer significands and exponents (no floating-point
+The model works on integer mantissas and exponents (no floating-point
 arithmetic), so it is exact for all formats.  It supports:
 
   * all four rounding modes (RNE, RTZ, RUP, RDN)
@@ -226,7 +226,7 @@ def ieee_ref(ra, rb, f, mode):
 # Helpers used by the vector generators
 # ---------------------------------------------------------------------------
 def finite_me(raw, f):
-    """(significand, exponent) for a finite non-zero value, else None."""
+    """(mantissa, exponent) for a finite non-zero value, else None."""
     kind, sign, exp, man = classify(raw, f)
     m, bias = f["mBits"], f["bias"]
     if kind == "normal":
