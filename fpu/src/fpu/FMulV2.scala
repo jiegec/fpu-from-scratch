@@ -93,62 +93,13 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; the bit shifted out during normalization is
       // already included in the RS bits above.
-      // All dropped bits are zero.
-      val allZero = !step3.roundBit && !step3.stickyBit
-      // Exactly 1/2 LSB.
-      val exactHalf = step3.roundBit && !step3.stickyBit
-      // Below 1/2 LSB.
-      val lessThanHalf = !step3.roundBit
-
-      // Rounding increment.
-      val plusOne = Wire(Bool())
-      when(io.roundingMode === RoundingMode.RDN) {
-        // Toward negative infinity.
-        when(step1.resSign === 0.U) {
-          // Positive result: truncate.
-          plusOne := false.B
-        }.otherwise {
-          // Negative result: increment if any dropped bit is set.
-          plusOne := !allZero
-        }
-      }.elsewhen(io.roundingMode === RoundingMode.RUP) {
-        // Toward positive infinity.
-        when(step1.resSign === 0.U) {
-          // Positive result: increment if any dropped bit is set.
-          plusOne := !allZero
-        }.otherwise {
-          // Negative result: truncate.
-          plusOne := false.B
-        }
-      }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
-        // Toward zero: truncate.
-        plusOne := false.B
-      }.elsewhen(io.roundingMode === RoundingMode.RNA) {
-        // Round to nearest, ties away from zero: increment at or above half.
-        when(lessThanHalf) {
-          plusOne := false.B
-        }.otherwise {
-          plusOne := true.B
-        }
-      }.otherwise {
-        // Round to nearest, ties to even.
-        // Case 1: below half: truncate.
-        when(lessThanHalf) {
-          plusOne := false.B
-        }.elsewhen(exactHalf) {
-          // Case 2: exact half: keep even, increment if odd.
-          when(step3.resMan(0) === 0.U) {
-            // LSB even: keep the truncated result.
-            plusOne := false.B
-          }.otherwise {
-            // LSB odd: increment.
-            plusOne := true.B
-          }
-        }.otherwise {
-          // Case 3: above half: increment.
-          plusOne := true.B
-        }
-      }
+      val increment = FMul.roundingLogic(
+        io.roundingMode,
+        step1.resSign,
+        step3.roundBit,
+        step3.stickyBit,
+        step3.resMan(0)
+      )
     }
   }
 
@@ -159,7 +110,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
       val resManAfterPlus =
         Mux(
-          step4.plusOne,
+          step4.increment,
           step3.resMan +& 1.U,
           step3.resMan
         )

@@ -220,66 +220,15 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
   val step5 = prefix("step5") {
     new {
       // Decide whether to increment the truncated mantissa.  The increment can
-      // carry into the exponent; the bits shifted out by the subnormal
-      // adjustment are already reflected in the RS bits.
-      // All dropped bits are zero.
-      val allZero =
-        !step4.roundBitAfterShift && !step4.stickyBitAfterShift
-      // Exactly 1/2 LSB.
-      val exactHalf =
-        step4.roundBitAfterShift && !step4.stickyBitAfterShift
-      // Below 1/2 LSB.
-      val lessThanHalf = !step4.roundBitAfterShift
-
-      // Rounding increment.
-      val plusOne = Wire(Bool())
-      when(io.roundingMode === RoundingMode.RDN) {
-        // Toward negative infinity.
-        when(step1.resSign === 0.U) {
-          // Positive result: truncate.
-          plusOne := false.B
-        }.otherwise {
-          // Negative result: increment if any dropped bit is set.
-          plusOne := !allZero
-        }
-      }.elsewhen(io.roundingMode === RoundingMode.RUP) {
-        // Toward positive infinity.
-        when(step1.resSign === 0.U) {
-          // Positive result: increment if any dropped bit is set.
-          plusOne := !allZero
-        }.otherwise {
-          // Negative result: truncate.
-          plusOne := false.B
-        }
-      }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
-        // Toward zero: truncate.
-        plusOne := false.B
-      }.elsewhen(io.roundingMode === RoundingMode.RNA) {
-        // Round to nearest, ties away from zero: increment at or above half.
-        when(lessThanHalf) {
-          plusOne := false.B
-        }.otherwise {
-          plusOne := true.B
-        }
-      }.otherwise {
-        // Round to nearest, ties to even.
-        // Case 1: below half: truncate.
-        when(lessThanHalf) {
-          plusOne := false.B
-        }.elsewhen(exactHalf) {
-          // Case 2: exact half: keep even, increment if odd.
-          when(step4.resManAfterShift(0) === 0.U) {
-            // LSB even: keep the truncated result.
-            plusOne := false.B
-          }.otherwise {
-            // LSB odd: increment.
-            plusOne := true.B
-          }
-        }.otherwise {
-          // Case 3: above half: increment.
-          plusOne := true.B
-        }
-      }
+      // carry into the exponent; bits shifted out by the subnormal adjustment
+      // are already reflected in the RS bits.
+      val increment = FMul.roundingLogic(
+        io.roundingMode,
+        step1.resSign,
+        step4.roundBitAfterShift,
+        step4.stickyBitAfterShift,
+        step4.resManAfterShift(0)
+      )
     }
   }
 
@@ -290,7 +239,7 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
       // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
       val resManAfterPlus =
         Mux(
-          step5.plusOne,
+          step5.increment,
           step4.resManAfterShift +& 1.U,
           step4.resManAfterShift
         )
@@ -327,64 +276,18 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
         when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
           // Recompute the increment from step3 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
-
-          // All dropped bits are zero.
-          val allZeroForTiny =
-            !step3.roundBit && !step3.stickyBit
-          // Exactly 1/2 LSB.
-          val exactHalfForTiny =
-            step3.roundBit && !step3.stickyBit
-          // Below 1/2 LSB.
-          val lessThanHalfForTiny = !step3.roundBit
-          val plusOneForTiny = Wire(Bool())
-          when(io.roundingMode === RoundingMode.RDN) {
-            // Toward negative infinity.
-            when(step1.resSign === 0.U) {
-              // Positive result: truncate.
-              plusOneForTiny := false.B
-            }.otherwise {
-              // Negative result: increment if any dropped bit is set.
-              plusOneForTiny := !allZeroForTiny
-            }
-          }.elsewhen(io.roundingMode === RoundingMode.RUP) {
-            // Toward positive infinity.
-            when(step1.resSign === 0.U) {
-              // Positive result: increment if any dropped bit is set.
-              plusOneForTiny := !allZeroForTiny
-            }.otherwise {
-              // Negative result: truncate.
-              plusOneForTiny := false.B
-            }
-          }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
-            // Toward zero: truncate.
-            plusOneForTiny := false.B
-          }.elsewhen(io.roundingMode === RoundingMode.RNA) {
-            // Round to nearest, ties away from zero: increment at or above half.
-            when(lessThanHalfForTiny) {
-              plusOneForTiny := false.B
-            }.otherwise {
-              plusOneForTiny := true.B
-            }
-          }.otherwise {
-            // Round to nearest, ties to even.
-            // Case 1: below half: truncate.
-            when(lessThanHalfForTiny) {
-              plusOneForTiny := false.B
-            }.elsewhen(exactHalfForTiny) {
-              // Case 2: exact half: keep even, increment if odd.
-              // LSB must be odd here: mantissa is all ones.
-              // LSB odd: increment.
-              plusOneForTiny := true.B
-            }.otherwise {
-              // Case 3: above half: increment.
-              plusOneForTiny := true.B
-            }
-          }
+          val incrementForTiny = FMul.roundingLogic(
+            io.roundingMode,
+            step1.resSign,
+            step3.roundBit,
+            step3.stickyBit,
+            step3.resMan(0)
+          )
 
           // Increment => carry to 2.0, i.e. the smallest normal, so not
           // tiny.  No increment => the unbounded result is still below the
           // smallest normal, so tiny.
-          tinyAfterRound := !plusOneForTiny
+          tinyAfterRound := !incrementForTiny
         }.otherwise {
           // No carry is possible, so the unbounded result remains below the
           // smallest normal.
