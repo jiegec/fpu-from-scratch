@@ -7,7 +7,7 @@ import chisel3.experimental.prefix
 /** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with five
   * rounding modes.
   *
-  * V4 adds zero/infinity/NaN handling and overflow rounding to V3.  NaNs are
+  * V4 adds zero/infinity/NaN handling and overflow rounding to V3. NaNs are
   * canonicalized to a positive quiet NaN; payloads and signs are ignored.
   * Exception flags are not computed.
   */
@@ -84,9 +84,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
 
       // Result sign.
       val resSign = signA ^ signB
-
-      // V4 does not implement exception flags; keep the shared interface at 0.
-      io.flags := FloatFlags.zero
     }
   }
 
@@ -307,7 +304,6 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       when(expMulAdjAfterPlus > fmt.eMax.S) {
-
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
           // Toward negative infinity.
@@ -418,6 +414,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         finalExp,
         finalMan
       )
+
+      io.flags := FloatFlags.zero
     }
   }
 }
