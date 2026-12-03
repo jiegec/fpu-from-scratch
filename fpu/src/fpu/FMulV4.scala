@@ -7,14 +7,14 @@ import chisel3.experimental.prefix
 /** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with five
   * rounding modes.
   *
-  * Compared with V3, V4 adds zero/infinity/NaN handling, overflow rounding, and
-  * IEEE-754 exception flags. NaNs are canonicalized to a positive quiet NaN;
+  * V4 adds zero/infinity/NaN handling, overflow rounding, and IEEE-754
+  * exception flags to V3. NaNs are canonicalized to a positive quiet NaN;
   * payloads and signs are ignored. Tininess is selected by io.tininessMode.
   *
-  * Flag semantics: invalid -- sNaN input or 0 * infinity overflow -- rounded
-  * exponent exceeds eMax underflow -- tiny (per io.tininessMode) and inexact
-  * inexact -- a discarded bit is non-zero, or overflow divide_by_zero -- always
-  * false for multiplication
+  * Flags: invalid -- sNaN input, or 0 * infinity overflow -- rounded exponent
+  * exceeds eMax underflow -- tiny (per io.tininessMode) and inexact inexact --
+  * a discarded bit is non-zero, or overflow divide_by_zero -- always false for
+  * multiplication
   */
 class FMulV4(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -90,7 +90,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // Result sign.
       val resSign = signA ^ signB
 
-      // Start with no exceptions.  The finite-value path in step6 overrides
+      // Start with all flags clear.  The finite path in step6 sets
       // overflow/underflow/inexact; the special-value mux may set invalid.
       io.flags := FloatFlags.zero
     }
@@ -128,8 +128,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
 
       // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
-      // OR of all remaining discarded bits.  This is sufficient for
-      // RTZ/RUP/RDN/RNE.
+      // OR of all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
       // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
       //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
       // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
@@ -169,8 +169,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
-      // Set when the leading one is shifted past mBits; this is consumed by
-      // the tininess logic in step6.
+      // Set for every exact product below 2^eMin.  This is the
+      // tininess-before-rounding candidate consumed in step6.
       val tinyAfterShift = WireDefault(false.B)
 
       // True when the exact product is below 2^eMin.  Rounding may still
@@ -185,7 +185,8 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
 
-        // Tininess-before-rounding candidate: report underflow if within subnormal range.
+        // The exact product is below 2^eMin; rounding may still promote it
+        // to the smallest normal.
         tinyAfterShift := true.B
 
         // round = mantissa bit (rightShift - 1).
@@ -306,23 +307,26 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // resManFinal: mBits; overflow uses all ones for maxFinite.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
-      // Tininess-after-rounding candidate: if rounding increments the significand,
-      // the result may be the
-      // smallest normal instead of a subnormal and underflow should not be reported.
-      // Beware: the rounding is computed as if the subnormal is normal, i.e. the precision has one extra bit.
-      // So, we need to re-round based on values from step3 instead of step4
+      // Tininess after rounding.
+      //
+      // IEEE 754 detects tininess after rounding at the destination
+      // precision but with an unbounded exponent.  That is not the same as
+      // rounding on the subnormal grid used by step4, so recompute from
+      // step3.  Only expMulAdj == eMin - 1 with an all-ones resMan can carry
+      // into 2.0 and become the smallest normal; all other exponents decide
+      // tininess by themselves.
       val tinyAfterRound = Wire(Bool())
-      // Case 1: strictly smaller than 2^(eMin - 1), always underflow
       when(step3.expMulAdj < (fmt.eMin - 1).S) {
+        // Strictly below half the smallest normal: always tiny.
         tinyAfterRound := true.B
       }.elsewhen(step3.expMulAdj > (fmt.eMin - 1).S) {
-        // Case 2: strictly larger than 2^(eMin - 1), never underflow
+        // At or above the smallest normal: never tiny.
         tinyAfterRound := false.B
       }.otherwise {
-        // Case 3: exp is eMin - 1, check mantissa
+        // expMulAdj == eMin - 1: only an all-ones significand can carry.
         when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
-          // Case 3a: mantissa is all zeros, possibly round up to smallest normal number
-          // This time, we need to round again, according to round/sticky bits from step3
+          // Recompute the increment from step3 RS at normal precision.
+          // This is the rounding that can cross into the smallest normal.
 
           // All dropped bits are zero.
           val allZeroForTiny =
@@ -377,11 +381,13 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
             }
           }
 
-          // If plusOneForTiny, it is rounded to the smallest normal, so no overflow
-          // Otherwise, it is underflow.
+          // Increment => carry to 2.0, i.e. the smallest normal, so not
+          // tiny.  No increment => the unbounded result is still below the
+          // smallest normal, so tiny.
           tinyAfterRound := !plusOneForTiny
         }.otherwise {
-          // Case 3b: mantissa is not all zero, always underflow
+          // No carry is possible, so the unbounded result remains below the
+          // smallest normal.
           tinyAfterRound := true.B
         }
       }
@@ -513,10 +519,10 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           finalSign := step1.resSign
           finalExp := resExp
           finalMan := resManFinal
-          // Inexact when the round/sticky bits are non-zero, or overflow.
+          // Inexact when any bit was discarded, or on overflow.
           io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
-          // Report underflow according to the selected tininess mode.
-          // According to the standard, do not raise underflow if exact.
+          // IEEE 754 raises underflow only for a tiny result that is also
+          // inexact; an exact subnormal has no underflow.
           when(io.tininessMode === TininessMode.Before) {
             io.flags.underflow := step4.tinyAfterShift && io.flags.inexact
           }.otherwise {
