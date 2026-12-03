@@ -24,6 +24,7 @@ Examples:
 """
 
 import argparse
+import concurrent.futures
 import os
 import subprocess
 import sys
@@ -89,14 +90,14 @@ def generate(binary, fmt_name, mode, n, seed, level):
 
     rows = []
     for line in cp.stdout.splitlines():
-        fields = line.split()
-        if len(fields) != 4:
+        f = line.split()
+        if len(f) != 4:
             continue
         try:
-            a, b, z, flags = (int(x, 16) for x in fields)
+            rows.append((int(f[0], 16), int(f[1], 16),
+                         int(f[2], 16), int(f[3], 16)))
         except ValueError:
             continue
-        rows.append((a, b, z, flags))
     return rows
 
 
@@ -130,11 +131,20 @@ def in_domain(version, f, a, b, z, flags):
     return kz in ("normal", "subnormal", "zero")
 
 
+def is_nan_bits(raw, f):
+    maxe = (1 << f["eBits"]) - 1
+    exp = (raw >> (f["mBits"] + f["pad"])) & maxe
+    man = (raw >> f["pad"]) & ((1 << f["mBits"]) - 1)
+    return exp == maxe and man != 0
+
+
 def same_result(version, f, got, expect):
     """V4 canonicalizes NaNs, so compare only NaN-ness for NaN results."""
-    if version == "v4" and ref.is_nan(expect, f):
-        return ref.is_nan(got, f)
-    return got == expect
+    if got == expect:
+        return True
+    if version == "v4" and is_nan_bits(expect, f):
+        return is_nan_bits(got, f)
+    return False
 
 
 def example(f, a, b, mode, dut, expect, flags):
@@ -145,20 +155,32 @@ def example(f, a, b, mode, dut, expect, flags):
     )
 
 
-def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples):
+def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
+             data_tag=None):
     f = ref.FMTS[fmt_name]
     rows = generate(binary, fmt_name, mode, n, seed, level)
-    kept = [r for r in rows if in_domain(version, f, *r)]
+    if version == "v4":
+        # V4 covers every input class and every result category.
+        kept = rows
+    else:
+        kept = [r for r in rows if in_domain(version, f, *r)]
     vecs = [(a, b) for a, b, _, _ in kept]
-    hw = base.run_dut(version, fmt_name, vecs)
+    single_mode = base.SIMULATOR == "verilator"
+    if single_mode:
+        hw = base.run_dut(
+            version, fmt_name, vecs, rm_start=bit, rm_count=1,
+            data_tag=data_tag,
+        )
+    else:
+        hw = base.run_dut(version, fmt_name, vecs, data_tag=data_tag)
 
     bad = 0
     mode_diff = 0
     examples = []
     for i, (a, b, z, flags) in enumerate(kept):
-        if version == "v1" and len(set(hw[i])) != 1:
+        if not single_mode and version == "v1" and len(set(hw[i])) != 1:
             mode_diff += 1
-        got = hw[i][bit]
+        got = hw[i][0] if single_mode else hw[i][bit]
         if not same_result(version, f, got, z):
             bad += 1
             if len(examples) < max_examples:
@@ -196,6 +218,12 @@ def main():
     ap.add_argument(
         "--sim", choices=["auto", "iverilog", "verilator"], default="auto"
     )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=min(4, os.cpu_count() or 1),
+        help="parallel (version, format) jobs (default: up to 4)",
+    )
     args = ap.parse_args()
 
     if args.build:
@@ -210,62 +238,53 @@ def main():
     versions = ["v1", "v2", "v3", "v4"] if args.version == "all" else [args.version]
     formats = ["fp32", "fp16"] if args.format == "all" else [args.format]
 
-    failures = 0
-    for version in versions:
+    def run_pair(version, fmt_name):
         profile = base.VERSIONS[version]
-        for fmt_name in formats:
-            if version == "v1":
-                res = run_mode(
-                    binary,
-                    version,
-                    fmt_name,
-                    "rz",
-                    1,
-                    args.vectors,
-                    args.seed,
-                    args.level,
-                    args.max_examples,
-                )
-                mode_inv = "yes" if res["mode_diff"] == 0 else "no"
-                ok = res["bad"] == 0 and res["mode_diff"] == 0
-                print(
-                    f"[testfloat v1] {fmt_name:4s}: "
-                    f"RTZ {res['bad']}/{res['kept']} "
-                    f"mode_invariant={mode_inv} "
-                    f"{'PASS' if ok else 'FAIL'}"
-                )
-                for e in res["examples"]:
-                    print(f"    {e}")
-                if not ok:
-                    failures += 1
-                continue
-
-            parts = []
-            ok = True
-            for mode, bit in profile["tb_modes"]:
-                res = run_mode(
-                    binary,
-                    version,
-                    fmt_name,
-                    mode,
-                    bit,
-                    args.vectors,
-                    args.seed,
-                    args.level,
-                    args.max_examples,
-                )
-                parts.append(f"{mode.upper()}:{res['bad']}/{res['kept']}")
-                for e in res["examples"]:
-                    print(f"    {e}")
-                if res["bad"]:
-                    ok = False
-            print(
-                f"[testfloat {version}] {fmt_name:4s}: "
-                + " ".join(parts)
-                + f" {'PASS' if ok else 'FAIL'}"
+        lines = []
+        ok = True
+        if version == "v1":
+            res = run_mode(
+                binary, version, fmt_name, "rz", 1,
+                args.vectors, args.seed, args.level, args.max_examples,
             )
-            if not ok:
-                failures += 1
+            mode_inv = "yes" if res["mode_diff"] == 0 else "no"
+            ok = res["bad"] == 0 and res["mode_diff"] == 0
+            lines.append(
+                f"[testfloat v1] {fmt_name:4s}: "
+                f"RTZ {res['bad']}/{res['kept']} "
+                f"mode_invariant={mode_inv} "
+                f"{'PASS' if ok else 'FAIL'}"
+            )
+            lines.extend(f"    {e}" for e in res["examples"])
+            return lines, ok
+
+        parts = []
+        for mode, bit in profile["tb_modes"]:
+            res = run_mode(
+                binary, version, fmt_name, mode, bit,
+                args.vectors, args.seed, args.level, args.max_examples,
+            )
+            parts.append(f"{mode.upper()}:{res['bad']}/{res['kept']}")
+            lines.extend(f"    {e}" for e in res["examples"])
+            if res["bad"]:
+                ok = False
+        lines.append(
+            f"[testfloat {version}] {fmt_name:4s}: "
+            + " ".join(parts)
+            + f" {'PASS' if ok else 'FAIL'}"
+        )
+        return lines, ok
+
+    pairs = [(version, fmt) for version in versions for fmt in formats]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = list(pool.map(lambda p: run_pair(*p), pairs))
+
+    failures = 0
+    for lines, ok in results:
+        for line in lines:
+            print(line)
+        if not ok:
+            failures += 1
 
     print(f"\nwork files: {base.WORK.relative_to(ROOT)}")
     if failures:

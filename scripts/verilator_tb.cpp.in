@@ -1,25 +1,33 @@
 #include "V@MODULE@.h"
 #include "verilated.h"
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
-#include <iomanip>
-#include <string>
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   V@MODULE@* dut = new V@MODULE@;
-  std::ifstream fin("vec.hex");
-  std::ofstream fout("res.hex");
-  std::string sa, sb;
-  while (fin >> sa >> sb) {
-    uint32_t a = std::stoul(sa, nullptr, 16);
-    uint32_t b = std::stoul(sb, nullptr, 16);
+  int rm_start = 0;
+  int rm_count = 4;
+  if (argc > 1) rm_start = std::atoi(argv[1]);
+  if (argc > 2) rm_count = std::atoi(argv[2]);
+
+  std::string vec_path = "vec.bin";
+  std::string res_path = "res.bin";
+  if (argc > 3) vec_path = argv[3];
+  if (argc > 4) res_path = argv[4];
+  std::ifstream fin(vec_path, std::ios::binary);
+  std::ofstream fout(res_path, std::ios::binary);
+  uint32_t a, b;
+  while (fin.read(reinterpret_cast<char*>(&a), sizeof(a))) {
+    if (!fin.read(reinterpret_cast<char*>(&b), sizeof(b))) break;
     dut->io_a = a;
     dut->io_b = b;
-    for (int rm = 0; rm < 4; ++rm) {
-      dut->io_roundingMode = rm;
+    for (int i = 0; i < rm_count; ++i) {
+      dut->io_roundingMode = rm_start + i;
       dut->eval();
-      fout << std::hex << dut->io_res << "\n";
+      uint32_t r = static_cast<uint32_t>(dut->io_res);
+      fout.write(reinterpret_cast<const char*>(&r), sizeof(r));
     }
   }
   dut->final();

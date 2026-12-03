@@ -182,6 +182,78 @@ def round_mag(M, E, f, mode, sign):
 # ---------------------------------------------------------------------------
 # Full IEEE reference for one (a, b) pair
 # ---------------------------------------------------------------------------
+
+
+def _cat_from_mag(mag, f):
+    if mag == 0:
+        return "zero"
+    if (mag >> f["mBits"]) == 0:
+        return "subnormal"
+    return "normal"
+
+
+def ieee_ref_modes(ra, rb, f, modes):
+    """Return [(category, bits), ...] for several rounding modes.
+
+    Classifies the operands and computes the exact product only once; this is
+    the hot path for check_fmul.py.
+    """
+    ca = classify(ra, f)
+    cb = classify(rb, f)
+    kind_a, sign_a = ca[0], ca[1]
+    kind_b, sign_b = cb[0], cb[1]
+
+    if kind_a == "nan" or kind_b == "nan":
+        out = ("nan", nan_bits(f))
+        return [out for _ in modes]
+    if kind_a == "inf" and kind_b == "inf":
+        out = ("inf", inf_bits(sign_a ^ sign_b, f))
+        return [out for _ in modes]
+    if kind_a == "inf":
+        if kind_b == "zero":
+            out = ("nan", nan_bits(f))
+        else:
+            out = ("inf", inf_bits(sign_a ^ sign_b, f))
+        return [out for _ in modes]
+    if kind_b == "inf":
+        if kind_a == "zero":
+            out = ("nan", nan_bits(f))
+        else:
+            out = ("inf", inf_bits(sign_a ^ sign_b, f))
+        return [out for _ in modes]
+    if kind_a == "zero" or kind_b == "zero":
+        out = ("zero", zero_bits(sign_a ^ sign_b, f))
+        return [out for _ in modes]
+
+    sign = sign_a ^ sign_b
+    m = f["mBits"]
+    bias = f["bias"]
+    if kind_a == "normal":
+        Ma = (1 << m) | ca[3]
+        Ea = ca[2] - bias - m
+    else:
+        Ma = ca[3]
+        Ea = 1 - bias - m
+    if kind_b == "normal":
+        Mb = (1 << m) | cb[3]
+        Eb = cb[2] - bias - m
+    else:
+        Mb = cb[3]
+        Eb = 1 - bias - m
+
+    M = Ma * Mb
+    E = Ea + Eb
+    sign_bit = sign << (f["width"] - 1)
+    out = []
+    for mode in modes:
+        status, mag = round_mag(M, E, f, mode, sign)
+        bits = sign_bit | (mag << f["pad"])
+        if status == "overflow":
+            out.append(("overflow", bits))
+        else:
+            out.append((_cat_from_mag(mag, f), bits))
+    return out
+
 def ieee_ref(ra, rb, f, mode):
     ca = classify(ra, f)
     cb = classify(rb, f)

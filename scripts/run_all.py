@@ -84,6 +84,12 @@ def main():
         help="TestFloat cases per mode (minimum 46464 at level 1)",
     )
     ap.add_argument("--seed", type=int, default=20261202)
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=min(4, os.cpu_count() or 1),
+        help="parallel (version, format) jobs per suite (default: up to 4)",
+    )
     args = ap.parse_args()
 
     allow_build = not args.no_build
@@ -131,6 +137,8 @@ def main():
                 str(args.random),
                 "--seed",
                 str(args.seed),
+                "--jobs",
+                str(args.jobs),
             ]
         )
         == 0
@@ -147,6 +155,8 @@ def main():
                     str(args.vectors),
                     "--seed",
                     str(args.seed),
+                    "--jobs",
+                    str(args.jobs),
                 ]
             )
             == 0

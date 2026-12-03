@@ -20,10 +20,15 @@ Examples:
 """
 
 import argparse
+from array import array
+import concurrent.futures
+import multiprocessing
+import os
 import random
 import shutil
 import subprocess
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -351,44 +356,76 @@ def build_rtl():
         raise SystemExit("RTL build failed")
 
 
-def run_dut_verilator(module, dut, work, width, vecs):
+BUILD_LOCKS = {}
+
+
+def run_dut_verilator(
+    module, dut, work, width, vecs, rm_start=0, rm_count=4, data=None
+):
     """Fast combinational simulation via Verilator."""
     if shutil.which("verilator") is None:
         raise SystemExit("verilator not found")
     work.mkdir(parents=True, exist_ok=True)
-    hexw = width // 4
-    with open(work / "vec.hex", "w") as fh:
-        for a, b in vecs:
-            fh.write(f"{a:0{hexw}x} {b:0{hexw}x}\n")
+    data = work if data is None else data
+    data.mkdir(parents=True, exist_ok=True)
+    vals = array("I")
+    for a, b in vecs:
+        vals.append(a)
+        vals.append(b)
+    with open(data / "vec.bin", "wb") as fh:
+        vals.tofile(fh)
 
     cpp = work / "sim.cpp"
-    tmpl = (HERE / "verilator_tb.cpp.in").read_text()
-    cpp.write_text(tmpl.replace("@MODULE@", module))
+    tmpl_path = HERE / "verilator_tb.cpp.in"
+    tmpl = tmpl_path.read_text()
+    cpp_text = tmpl.replace("@MODULE@", module)
     obj = work / "obj_dir"
-    cmd = [
-        "verilator", "--cc", "--exe", "--build", "--top-module", module,
-        "-Mdir", str(obj), "-o", "sim", str(cpp), str(dut),
-        "-CFLAGS", "-O3", "-Wno-fatal",
-    ]
-    cp = subprocess.run(cmd, cwd=work, text=True, capture_output=True)
-    if cp.returncode != 0:
-        print(cp.stdout)
-        print(cp.stderr)
-        raise SystemExit(f"verilator failed for {module}/{width}")
-    sp = subprocess.run([str(obj / "sim")], cwd=work, text=True, capture_output=True)
+    exe = obj / "sim"
+    with BUILD_LOCKS.setdefault(str(work), threading.Lock()):
+        if not cpp.exists() or cpp.read_text() != cpp_text:
+            cpp.write_text(cpp_text)
+        inputs = [cpp, tmpl_path, dut]
+        stale = not exe.exists() or any(
+            exe.stat().st_mtime < p.stat().st_mtime for p in inputs
+        )
+        if stale:
+            cmd = [
+                "verilator", "--cc", "--exe", "--build", "--top-module", module,
+                "-Mdir", str(obj), "-o", "sim", str(cpp), str(dut),
+                "-CFLAGS", "-O3", "-Wno-fatal",
+            ]
+            cp = subprocess.run(cmd, cwd=data, text=True, capture_output=True)
+            if cp.returncode != 0:
+                print(cp.stdout)
+                print(cp.stderr)
+                raise SystemExit(f"verilator failed for {module}/{width}")
+    sp = subprocess.run(
+        [str(exe), str(rm_start), str(rm_count),
+         str(data / "vec.bin"), str(data / "res.bin")],
+        cwd=data, text=True, capture_output=True
+    )
     if sp.returncode != 0:
         print(sp.stdout)
         print(sp.stderr)
         raise SystemExit(f"verilator sim failed for {module}/{width}")
-    result = [int(x, 16) for x in (work / "res.hex").read_text().split()]
-    if len(result) != 4 * len(vecs):
+    result = array("I")
+    want = rm_count * len(vecs)
+    with open(data / "res.bin", "rb") as fh:
+        try:
+            result.fromfile(fh, want)
+        except EOFError:
+            pass
+    if len(result) != want:
         raise SystemExit(
             f"{module}/{width}: got {len(result)} results for {len(vecs)} vectors"
         )
-    return [result[4 * i : 4 * i + 4] for i in range(len(vecs))]
+    return [
+        result[rm_count * i : rm_count * i + rm_count].tolist()
+        for i in range(len(vecs))
+    ]
 
 
-def run_dut(version, fmt_name, vecs):
+def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=4, data_tag=None):
     f = ref.FMTS[fmt_name]
     if SIMULATOR == "verilator":
         if shutil.which("verilator") is None:
@@ -404,15 +441,18 @@ def run_dut(version, fmt_name, vecs):
         )
 
     work = WORK / version / fmt_name
+    data = work if data_tag is None else work / data_tag
     if SIMULATOR == "verilator":
-        return run_dut_verilator(module, dut, work, f["width"], vecs)
-    work.mkdir(parents=True, exist_ok=True)
+        return run_dut_verilator(
+            module, dut, work, f["width"], vecs, rm_start, rm_count, data
+        )
+    data.mkdir(parents=True, exist_ok=True)
     hexw = f["width"] // 4
-    with open(work / "vec.hex", "w") as fh:
+    with open(data / "vec.hex", "w") as fh:
         for a, b in vecs:
             fh.write(f"{a:0{hexw}x} {b:0{hexw}x}\n")
 
-    exe = work / "sim"
+    exe = data / "sim"
     cmd = [
         "iverilog",
         "-g2012",
@@ -423,19 +463,19 @@ def run_dut(version, fmt_name, vecs):
         str(TB),
         str(dut),
     ]
-    cp = subprocess.run(cmd, cwd=work, text=True, capture_output=True)
+    cp = subprocess.run(cmd, cwd=data, text=True, capture_output=True)
     if cp.returncode != 0:
         print(cp.stdout)
         print(cp.stderr)
         raise SystemExit(f"iverilog failed for {version}/{fmt_name}")
 
-    sp = subprocess.run(["vvp", str(exe)], cwd=work, text=True, capture_output=True)
+    sp = subprocess.run(["vvp", str(exe)], cwd=data, text=True, capture_output=True)
     if sp.returncode != 0:
         print(sp.stdout)
         print(sp.stderr)
         raise SystemExit(f"simulation failed for {version}/{fmt_name}")
 
-    result = [int(x, 16) for x in (work / "res.hex").read_text().split()]
+    result = [int(x, 16) for x in (data / "res.hex").read_text().split()]
     if len(result) != 4 * len(vecs):
         raise SystemExit(
             f"{version}/{fmt_name}: got {len(result)} results for {len(vecs)} vectors"
@@ -461,6 +501,7 @@ def evaluate(profile, f, vecs, hw, max_examples):
         per_bad=Counter(),
     )
 
+    modes = [mode for mode, _ in profile["tb_modes"]]
     for i, (a, b) in enumerate(vecs):
         ka = ref.classify(a, f)[0]
         kb = ref.classify(b, f)[0]
@@ -477,8 +518,8 @@ def evaluate(profile, f, vecs, hw, max_examples):
         if profile["mode_invariant"] and len(set(hw[i])) != 1:
             res["mode_diff"] += 1
 
-        for mode, bit in profile["tb_modes"]:
-            cat, expect = ref.ieee_ref(a, b, f, mode)
+        refs = ref.ieee_ref_modes(a, b, f, modes)
+        for (mode, bit), (cat, expect) in zip(profile["tb_modes"], refs):
             if cat not in profile["output_cats"]:
                 res["skipped_cmp"] += 1
                 continue
@@ -539,6 +580,17 @@ def report(version, fmt_name, res):
 
 
 # ---------------------------------------------------------------------------
+def run_one_job(job):
+    idx, version, fmt_name, seed, n_random, max_examples = job
+    f = ref.FMTS[fmt_name]
+    rng = random.Random(seed + idx * 1000003)
+    vecs = gen_vectors(version, f, rng, n_random)
+    hw = run_dut(version, fmt_name, vecs)
+    res = evaluate(VERSIONS[version], f, vecs, hw, max_examples)
+    return version, fmt_name, res
+
+
+# ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4"], default="all")
@@ -553,6 +605,12 @@ def main():
     ap.add_argument("--max-examples", type=int, default=5)
     ap.add_argument(
         "--sim", choices=["auto", "iverilog", "verilator"], default="auto"
+    )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=min(4, os.cpu_count() or 1),
+        help="parallel (version, format) jobs (default: up to 4)",
     )
     ap.add_argument(
         "--build",
@@ -572,19 +630,29 @@ def main():
 
     versions = ["v1", "v2", "v3", "v4"] if args.version == "all" else [args.version]
     formats = list(ref.FMTS) if args.format == "all" else [args.format]
-    rng = random.Random(args.seed)
+
+    jobs = []
+    for vi, version in enumerate(versions):
+        for fi, fmt_name in enumerate(formats):
+            jobs.append(
+                (vi * len(formats) + fi, version, fmt_name,
+                 args.seed, args.random, args.max_examples)
+            )
+
+    if args.jobs <= 1:
+        results = [run_one_job(job) for job in jobs]
+    else:
+        ctx = multiprocessing.get_context("fork")
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=args.jobs, mp_context=ctx
+        ) as pool:
+            results = list(pool.map(run_one_job, jobs))
 
     failures = 0
-    for version in versions:
-        profile = VERSIONS[version]
-        for fmt_name in formats:
-            f = ref.FMTS[fmt_name]
-            vecs = gen_vectors(version, f, rng, args.random)
-            hw = run_dut(version, fmt_name, vecs)
-            res = evaluate(profile, f, vecs, hw, args.max_examples)
-            report(version, fmt_name, res)
-            if res["bad"] or res["mode_diff"]:
-                failures += 1
+    for version, fmt_name, res in results:
+        report(version, fmt_name, res)
+        if res["bad"] or res["mode_diff"]:
+            failures += 1
 
     print(f"\nwork files: {WORK.relative_to(ROOT)}")
     if failures:
