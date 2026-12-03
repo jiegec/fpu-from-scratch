@@ -312,9 +312,38 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
 
       // Handle exponent overflow.
       when(expMulAdjAfterPlus > fmt.eMax.S) {
-        // Overflow to infinity
-        resExp := fmt.expInf
-        resManFinal := fmt.manInf
+        // Overflow to infinity or max finite number according to rounding mode
+        when(io.roundingMode === RoundingMode.RDN) {
+          // Toward negative infinity.
+          when(step1.resSign === 0.U) {
+            // Positive result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }.otherwise {
+            // Negative result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+          // Toward positive infinity.
+          when(step1.resSign === 0.U) {
+            // Positive result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }.otherwise {
+            // Negative result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+          // Toward zero: maxFinite.
+          resExp := fmt.expMaxFinite
+          resManFinal := fmt.manMaxFinite
+        }.elsewhen(io.roundingMode === RoundingMode.RNE) {
+          // Round to nearest, ties to even: infinity.
+          resExp := fmt.expInf
+          resManFinal := fmt.manInf
+        }
       }.otherwise {
         // Add the bias
         resExp := (expMulAdjAfterPlus + fmt.bias.S).asUInt

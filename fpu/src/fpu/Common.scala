@@ -109,6 +109,8 @@ final case class FloatFmt(
   def manInf: UInt = 0.U(mBits.W)
   def expQNaN: UInt = ((1 << eBits) - 1).U(eBits.W)
   def manQNaN: UInt = (1 << (mBits - 1)).U(mBits.W)
+  def expMaxFinite: UInt = ((1 << eBits) - 2).U(eBits.W)
+  def manMaxFinite: UInt = ((1 << mBits) - 1).U(mBits.W)
 }
 
 object FloatFmt {
