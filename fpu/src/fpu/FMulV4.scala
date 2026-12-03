@@ -92,11 +92,12 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // Multiply the mantissas (including the hidden one).  mul is 2*mBits + 2
       // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
-      // Unbiased product exponent.  The smallest subnormal input is
-      // 2^(1 - bias - mBits), so the product exponent can be as low as
-      // 2 * (1 - bias - mBits).  It fits in eBits + 2 signed bits; for fp32
-      // the minimum is -298 (10 bits).  Normal inputs use [2*eMin, 2*eMax];
-      // subnormal inputs extend the low end to 2*(eMin - mBits).
+      // Unbiased product exponent.
+      // The smallest subnormal input is 2^(1 - bias - mBits), so the product
+      // exponent can be as low as 2 * (1 - bias - mBits).  It fits in
+      // eBits + 2 signed bits (fp32: -298, 10 bits).  Normal inputs use
+      // [2*eMin, 2*eMax]; subnormals extend this to [2*(eMin - mBits),
+      // 2*eMax].
       val expMul = Wire(SInt((fmt.eBits + 2).W))
       expMul := step1.expAActual +& step1.expBActual
     }
@@ -286,7 +287,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           resManFinal := fmt.manInf
         }
       }.otherwise {
-        // Add the bias
+        // Convert the unbiased exponent back to the biased field.
         resExp := (expMulAdjAfterPlus + fmt.bias.S).asUInt
         resManFinal := Mux(
           carryAfterPlus,
@@ -303,56 +304,55 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val finalExp = Wire(UInt(fmt.eBits.W))
       val finalMan = Wire(UInt(fmt.mBits.W))
       when(step1.isZeroA) {
-        // if A is zero
+        // A is zero.
         when(step1.isInfB || step1.isNaNB) {
-          // if B is infinity/NaN, result is qNaN
+          // 0 * infinity, or 0 * NaN: qNaN.
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
         }.otherwise {
-          // otherwise, result is zero
+          // 0 * finite, or 0 * zero: signed zero.
           finalSign := step1.resSign
           finalExp := fmt.expZero
           finalMan := fmt.manZero
         }
       }.elsewhen(step1.isInfA) {
-        // if A is infinity
+        // A is infinity.
         when(step1.isZeroB || step1.isNaNB) {
-          // if B is zero/NaN, result is qNaN
+          // infinity * 0, or infinity * NaN: qNaN.
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
         }.otherwise {
-          // otherwise, result is inf
+          // infinity * finite, or infinity * infinity: signed infinity.
           finalSign := step1.resSign
           finalExp := fmt.expInf
           finalMan := fmt.manInf
         }
       }.elsewhen(step1.isNaNA) {
-        // if A is NaN
-        // result is qNaN
+        // A is NaN: canonical qNaN.
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
       }.otherwise {
-        // if A is normal/subnormal
+        // A is finite non-zero.
         when(step1.isZeroB) {
-          // if B is zero, result is zero
+          // finite * zero: signed zero.
           finalSign := step1.resSign
           finalExp := fmt.expZero
           finalMan := fmt.manZero
         }.elsewhen(step1.isInfB) {
-          // if B is infinity, result is infinity
+          // finite * infinity: signed infinity.
           finalSign := step1.resSign
           finalExp := fmt.expInf
           finalMan := fmt.manInf
         }.elsewhen(step1.isNaNB) {
-          // if B is NaN, result is qNaN
+          // finite * NaN: canonical qNaN.
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
         }.otherwise {
-          // if B is normal/subnormal
+          // Both operands are finite non-zero.
           finalSign := step1.resSign
           finalExp := resExp
           finalMan := resManFinal

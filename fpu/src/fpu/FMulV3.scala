@@ -96,11 +96,12 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // Multiply the mantissas (including the hidden one).  mul is 2*mBits + 2
       // bits wide and lies in [2^(2*mBits), 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
-      // Unbiased product exponent.  The smallest subnormal input is
-      // 2^(1 - bias - mBits), so the product exponent can be as low as
-      // 2 * (1 - bias - mBits).  It fits in eBits + 2 signed bits; for fp32
-      // the minimum is -298 (10 bits).  Normal inputs use [2*eMin, 2*eMax];
-      // subnormal inputs extend the low end to 2*(eMin - mBits).
+      // Unbiased product exponent.
+      // The smallest subnormal input is 2^(1 - bias - mBits), so the product
+      // exponent can be as low as 2 * (1 - bias - mBits).  It fits in
+      // eBits + 2 signed bits (fp32: -298, 10 bits).  Normal inputs use
+      // [2*eMin, 2*eMax]; subnormals extend this to [2*(eMin - mBits),
+      // 2*eMax].
       val expMul = Wire(SInt((fmt.eBits + 2).W))
       expMul := step1.expAActual +& step1.expBActual
     }

@@ -63,8 +63,8 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       val expMulAdj = Wire(SInt((fmt.eBits + 1).W))
 
       // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
-      // OR of all remaining discarded bits.  This is sufficient for
-      // RTZ/RUP/RDN/RNE.
+      // OR of all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
       // carry == 1: resMan = mul[2*mBits : mBits+1] (mBits bits),
       //             round = mul[mBits], sticky = mul[mBits-1 : 0].orR.
       // carry == 0: resMan = mul[2*mBits-1 : mBits] (mBits bits),
