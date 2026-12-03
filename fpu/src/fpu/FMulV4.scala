@@ -4,9 +4,12 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FMul V4: all types of operands, with all four rounding modes.
+/** FMul V4: normal, subnormal, zero, infinity, and NaN operands, with all
+  * four rounding modes.
   *
-  * Compared with V3, V4 supports zero, infinity and NaN inputs.
+  * Compared with V3, V4 adds zero/infinity/NaN handling and overflow
+  * rounding.  NaNs are canonicalized to a positive quiet NaN; payloads and
+  * signs are ignored.  Exception flags are not implemented yet.
   */
 class FMulV4(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -17,7 +20,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Classify the operands.  The Inf/NaN flags are not used yet.
+      // Classify the operands; special values are selected in step 6.
       val (isZeroA, isSubnormalA, isInfA, isNaNA) =
         fmt.classify(expA, manA)
       val (isZeroB, isSubnormalB, isInfB, isNaNB) =
@@ -297,16 +300,22 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
           step4.expMulAdjAfterShift + 1.S,
           step4.expMulAdjAfterShift
         )
+      // resExp: UInt(eBits).  In the normal/subnormal path this is the
+      // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
+      // with the infinity exponent.
+      val resExp = Wire(UInt(fmt.eBits.W))
+      // resManFinal: mBits; overflow uses all ones for maxFinite.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
-      // Add the bias and pack the result.
-      // resExp: UInt(eBits); supported values are [0, 2*bias+1] for fp32
-      // ([0, 255]).
-      val resExp = Wire(UInt(fmt.eBits.W))
-
-      // Handle exponent overflow.
+      // Handle exponent overflow.  Select infinity or the largest finite
+      // value from the rounding mode and result sign:
+      //   RNE: infinity
+      //   RUP: +infinity, -maxFinite
+      //   RDN: +maxFinite, -infinity
+      //   RTZ: maxFinite
+      // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       when(expMulAdjAfterPlus > fmt.eMax.S) {
-        // Overflow to infinity or max finite number according to rounding mode
+        // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
           // Toward negative infinity.
           when(step1.resSign === 0.U) {
@@ -348,7 +357,10 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         )
       }
 
-      // Handle cases for zero, infinity or NaN
+      // Select the final result from the special-value cases.  NaN has
+      // priority, then infinity, then zero; otherwise use the finite path.
+      // Every branch below assigns all three fields.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
       val finalSign = Wire(Bool())
       val finalExp = Wire(UInt(fmt.eBits.W))
       val finalMan = Wire(UInt(fmt.mBits.W))

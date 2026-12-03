@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run FMul V1/V2/V3 against Berkeley TestFloat vectors.
+"""Run FMul V1/V2/V3/V4 against Berkeley TestFloat vectors.
 
 TestFloat's `testfloat_gen` produces f16/f32 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
@@ -13,6 +13,8 @@ Domains:
   v2: normal inputs/results, all four rounding modes
   v3: normal/subnormal inputs, normal/subnormal/zero results, all four modes
       (overflow results and zero/inf/NaN inputs are skipped)
+  v4: all inputs and results, including overflow and special values; NaNs are
+      compared as "is NaN", ignoring payload and sign
 
 Examples:
   scripts/build_testfloat.sh
@@ -116,12 +118,23 @@ def in_domain(version, f, a, b, z, flags):
             return False
         return kz == "normal"
 
+    if version == "v4":
+        # V4 handles every input class and every result category.
+        return True
+
     # v3: normal/subnormal operands, no overflow; zero/subnormal results ok
     if ka not in ("normal", "subnormal") or kb not in ("normal", "subnormal"):
         return False
     if flags & FLAG_OVERFLOW:
         return False
     return kz in ("normal", "subnormal", "zero")
+
+
+def same_result(version, f, got, expect):
+    """V4 canonicalizes NaNs, so compare only NaN-ness for NaN results."""
+    if version == "v4" and ref.is_nan(expect, f):
+        return ref.is_nan(got, f)
+    return got == expect
 
 
 def example(f, a, b, mode, dut, expect, flags):
@@ -146,7 +159,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples)
         if version == "v1" and len(set(hw[i])) != 1:
             mode_diff += 1
         got = hw[i][bit]
-        if got != z:
+        if not same_result(version, f, got, z):
             bad += 1
             if len(examples) < max_examples:
                 examples.append(example(f, a, b, mode, got, z, flags))
@@ -162,7 +175,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3"], default="all")
+    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4"], default="all")
     ap.add_argument(
         "--format",
         choices=["all", "fp32", "fp16"],
@@ -189,7 +202,7 @@ def main():
     # keep TestFloat work files separate from check_fmul.py
     base.WORK = ROOT / "out" / "testfloat"
 
-    versions = ["v1", "v2", "v3"] if args.version == "all" else [args.version]
+    versions = ["v1", "v2", "v3", "v4"] if args.version == "all" else [args.version]
     formats = ["fp32", "fp16"] if args.format == "all" else [args.format]
 
     failures = 0
