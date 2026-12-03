@@ -28,24 +28,22 @@ object FMul {
   def main(args: Array[String]): Unit = {
     val out = "generated"
     new File(out).mkdirs()
+    val versions: Seq[FloatFmt => RawModule] = Seq(
+      fmt => new FMulV1(fmt),
+      fmt => new FMulV2(fmt),
+      fmt => new FMulV3(fmt),
+      fmt => new FMulV4(fmt)
+    )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/
       val dir = s"$out/sv/${fmt.name}"
-      ChiselStage.emitSystemVerilogFile(
-        new FMulV1(fmt),
-        Array("--target-dir", dir),
-        Array("--disable-all-randomization")
-      )
-      ChiselStage.emitSystemVerilogFile(
-        new FMulV2(fmt),
-        Array("--target-dir", dir),
-        Array("--disable-all-randomization")
-      )
-      ChiselStage.emitSystemVerilogFile(
-        new FMulV3(fmt),
-        Array("--target-dir", dir),
-        Array("--disable-all-randomization")
-      )
+      for (gen <- versions) {
+        ChiselStage.emitSystemVerilogFile(
+          gen(fmt),
+          Array("--target-dir", dir),
+          Array("--disable-all-randomization")
+        )
+      }
       println(s"emitted $dir")
     }
   }

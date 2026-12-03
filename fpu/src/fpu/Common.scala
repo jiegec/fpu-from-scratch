@@ -20,10 +20,14 @@ object RoundingMode extends ChiselEnum {
 
 /** Parameters and bit-level helpers for a binary floating-point format.
   *
-  * @param name  short format name, such as "fp32"
-  * @param width total number of bits, including any padding
-  * @param eBits number of exponent bits
-  * @param mBits number of trailing mantissa bits
+  * @param name
+  *   short format name, such as "fp32"
+  * @param width
+  *   total number of bits, including any padding
+  * @param eBits
+  *   number of exponent bits
+  * @param mBits
+  *   number of trailing mantissa bits
   *
   * Format summary (pad = width - 1 - eBits - mBits):
   *
@@ -36,8 +40,8 @@ object RoundingMode extends ChiselEnum {
   * }}}
   *
   * A normal value has a biased exponent in [1, 2^eBits - 2] and an implicit
-  * leading one.  Subnormals and zero have biased exponent 0; a subnormal uses
-  * unbiased exponent eMin.  The mantissa field is mBits bits wide; after
+  * leading one. Subnormals and zero have biased exponent 0; a subnormal uses
+  * unbiased exponent eMin. The mantissa field is mBits bits wide; after
   * restoring the implicit leading one, the multiplier operates on mBits + 1
   * bits.
   *
@@ -50,6 +54,7 @@ final case class FloatFmt(
     eBits: Int,
     mBits: Int
 ) {
+
   /** Exponent bias. */
   def bias: Int = (1 << (eBits - 1)) - 1
 
@@ -61,8 +66,8 @@ final case class FloatFmt(
 
   /** Split a raw bit pattern into (sign, exponent, mantissa).
     *
-    * The fields are 1, eBits, and mBits bits wide.  Any low padding bits
-    * (13 bits for tf32) are discarded.
+    * The fields are 1, eBits, and mBits bits wide. Any low padding bits (13
+    * bits for tf32) are discarded.
     */
   def decompose(raw: UInt): (UInt, UInt, UInt) = {
     assert(raw.getWidth == width)
@@ -74,7 +79,8 @@ final case class FloatFmt(
 
   /** Classify a value from its (exponent, mantissa) fields.
     *
-    * @return (isZero, isSubnormal, isInf, isNaN)
+    * @return
+    *   (isZero, isSubnormal, isInf, isNaN)
     */
   def classify(exp: UInt, man: UInt): (Bool, Bool, Bool, Bool) = {
     assert(exp.getWidth == eBits)
@@ -96,6 +102,13 @@ final case class FloatFmt(
     assert(man.getWidth == mBits)
     Cat(sign, exp, man, 0.U((width - 1 - eBits - mBits).W))
   }
+
+  def expZero: UInt = 0.U(eBits.W)
+  def manZero: UInt = 0.U(mBits.W)
+  def expInf: UInt = ((1 << eBits) - 1).U(eBits.W)
+  def manInf: UInt = 0.U(mBits.W)
+  def expQNaN: UInt = ((1 << eBits) - 1).U(eBits.W)
+  def manQNaN: UInt = (1 << (mBits - 1)).U(mBits.W)
 }
 
 object FloatFmt {

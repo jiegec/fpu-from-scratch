@@ -7,13 +7,13 @@ import chisel3.experimental.prefix
 /** FMul V3: normal and subnormal operands, with all four rounding modes.
   *
   * Compared with V2, V3 normalizes subnormal inputs and handles subnormal
-  * outputs.  Results may be normal, subnormal, or zero; overflow is ignored.
+  * outputs. Results may be normal, subnormal, or zero; overflow is ignored.
   * Zero, infinity, and NaN inputs are not supported yet.
   *
   * A subnormal input has no implicit leading one, so its mantissa is shifted
-  * left until the highest set bit reaches bit mBits.  A subnormal output
-  * requires a right shift and new guard/round/sticky bits; rounding can
-  * promote the result to the smallest normal.
+  * left until the highest set bit reaches bit mBits. A subnormal output
+  * requires a right shift and new guard/round/sticky bits; rounding can promote
+  * the result to the smallest normal.
   */
 class FMulV3(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -25,25 +25,24 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       val (signB, expB, manB) = fmt.decompose(io.b)
 
       // Classify the operands.  The Inf/NaN flags are not used yet.
-      val (isZeroA, isSubnormalA, isInfA, isNanA) =
+      val (isZeroA, isSubnormalA, isInfA, isNaNA) =
         fmt.classify(expA, manA)
-      val (isZeroB, isSubnormalB, isInfB, isNanB) =
+      val (isZeroB, isSubnormalB, isInfB, isNaNB) =
         fmt.classify(expB, manB)
 
       // Convert the exponent field to an unbiased exponent.  Subnormals use
-      // eMin = 1 - bias.  Zero is currently routed through the subnormal path,
-      // but zero inputs are not supported yet.
+      // eMin = 1 - bias.
       // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
       // [eMin, eMax].
       val expAUnbiased =
         Mux(
-          isZeroA || isSubnormalA,
+          isSubnormalA,
           1.S(fmt.eBits.W) - fmt.bias.S,
           expA.asSInt - fmt.bias.S
         )
       val expBUnbiased =
         Mux(
-          isZeroB || isSubnormalB,
+          isSubnormalB,
           1.S(fmt.eBits.W) - fmt.bias.S,
           expB.asSInt - fmt.bias.S
         )
@@ -81,11 +80,11 @@ class FMulV3(val fmt: FloatFmt) extends RawModule {
       // expAActual is SInt(eBits + 2); normal inputs are in [eMin, eMax],
       // subnormals in [eMin - mBits, eMin].
       val manAActual =
-        Mux(isZeroA || isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
-      val expAActual = Mux(isZeroA || isSubnormalA, expANormal, expAUnbiased)
+        Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
+      val expAActual = Mux(isSubnormalA, expANormal, expAUnbiased)
       val manBActual =
-        Mux(isZeroB || isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
-      val expBActual = Mux(isZeroB || isSubnormalB, expBNormal, expBUnbiased)
+        Mux(isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
+      val expBActual = Mux(isSubnormalB, expBNormal, expBUnbiased)
 
       // Result sign.
       val resSign = signA ^ signB
