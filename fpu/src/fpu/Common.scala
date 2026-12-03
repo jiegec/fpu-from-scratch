@@ -143,11 +143,17 @@ object FloatFmt {
   val allFmts = Seq(fp32, tf32, fp16, bf16)
 }
 
+/** IEEE-754 exception flags. */
 class FloatFlags extends Bundle {
+  /** Invalid operation. */
   val invalid = Bool()
+  /** Division by zero. */
   val divide_by_zero = Bool()
+  /** The rounded result exceeds the largest finite value. */
   val overflow = Bool()
+  /** Tiny (per tininessMode) and inexact. */
   val underflow = Bool()
+  /** At least one discarded bit was non-zero, or overflow occurred. */
   val inexact = Bool()
 }
 
@@ -163,11 +169,12 @@ object FloatFlags {
   }
 }
 
+/** Tininess-detection policy used for the underflow flag. */
 object TininessMode extends ChiselEnum {
 
-  /** Detect tininess before rounding. */
+  /** Treat the exact result below the minimum normal magnitude as tiny. */
   val Before = Value
 
-  /** Detect tininess after rounding. */
+  /** Treat the rounded result below the minimum normal magnitude as tiny. */
   val After = Value
 }
