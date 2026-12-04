@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Formal checks for FMulV1..V4 using Yosys SMT2 + an FP-capable solver.
+"""Formal checks for FMulV1..V5 using Yosys SMT2 + an FP-capable solver.
 
 For every selected version/format:
   1. Yosys lowers the generated SystemVerilog to SMT-LIB bit-vectors.
@@ -17,11 +17,11 @@ Domains:
          that subset, not the entire supported domain.
   v3:    non-zero normal/subnormal operands with an exponent bound that rules
          out overflow; normal/subnormal/zero results are compared.
-  v4:    full input domain, including special values and overflow.  NaN
+  v4/v5: full input domain, including special values and overflow.  NaN
          results are compared by isNaN, ignoring payload/sign.
 
 Notes:
-  * bf16 is tractable with Z3 4.13; the full V4 bf16 proof succeeds.
+  * bf16 is tractable with Z3 4.13; the full V4/V5 bf16 proof succeeds.
   * fp16/fp32 full proofs are typically `unknown`/timeout with Z3's FP theory;
     use decomposition or a stronger FP solver for those.
   * These are conditional proofs: v1/v2/v3 have explicit domain assumptions.
@@ -99,8 +99,9 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
 (declare-const st |{module}_s|)
 (define-fun a () (_ BitVec {w}) (|{module}_n io_a| st))
 (define-fun b () (_ BitVec {w}) (|{module}_n io_b| st))
-(define-fun rm () (_ BitVec 2) (|{module}_n io_roundingMode| st))
+(define-fun rm () (_ BitVec 3) (|{module}_n io_roundingMode| st))
 (define-fun res () (_ BitVec {w}) (|{module}_n io_res| st))
+(assert (bvule rm (_ bv4 3)))
 (define-fun ea () (_ BitVec {eb}) ((_ extract {hi} {lo}) a))
 (define-fun ebv () (_ BitVec {eb}) ((_ extract {hi} {lo}) b))
 (define-fun fa () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {a_ref}))
@@ -110,7 +111,11 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
 (define-fun ru () (_ FloatingPoint {eb} {sb}) (fp.mul RTP fa fb))
 (define-fun rd () (_ FloatingPoint {eb} {sb}) (fp.mul RTN fa fb))
 (define-fun ref () (_ FloatingPoint {eb} {sb})
-  (ite (= rm #b00) rr (ite (= rm #b01) rz (ite (= rm #b10) ru rd))))
+  (ite (= rm #b000) rr
+    (ite (= rm #b001) rz
+      (ite (= rm #b010) ru
+        (ite (= rm #b011) rd
+          (fp.mul RNA fa fb))))))
 (define-fun rf () (_ FloatingPoint {eb} {sb}) {res_fp})
 """
     if "refHi" in fmt:
@@ -184,7 +189,7 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4"], default="all")
+    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5"], default="all")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument("--timeout", type=int, default=120, help="Z3 timeout in seconds")
     ap.add_argument("--solver", choices=["z3", "bitwuzla"], default="z3")
@@ -197,7 +202,7 @@ def main():
     if args.solver == "bitwuzla" and args.format == "bf16":
         raise SystemExit("this Bitwuzla build does not enable the experimental bf16 format")
     fp_eq = args.solver == "bitwuzla"
-    versions = ["v1", "v2", "v3", "v4"] if args.version == "all" else [args.version]
+    versions = ["v1", "v2", "v3", "v4", "v5"] if args.version == "all" else [args.version]
     fmt_name = args.format
     failures = 0
     for version in versions:
@@ -205,6 +210,14 @@ def main():
         q = make_query(version, fmt_name, smt2, module, fmt, args.timeout * 1000, fp_eq, args.domain)
         qpath = OUT / f"query_{module}_{fmt_name}.smt2"
         qpath.write_text(q)
+        if args.domain != "auto":
+            scope = args.domain
+        elif version in ("v4", "v5"):
+            scope = "full"
+        elif version == "v3":
+            scope = "supported-domain"
+        else:
+            scope = "conditional-band"
         try:
             if args.solver == "bitwuzla":
                 cp = run([args.bitwuzla, "--lang", "smt2", qpath], timeout=args.timeout + 30)
@@ -214,14 +227,6 @@ def main():
             print(f"[formal {version} {fmt_name} {scope} {args.solver}] TIMEOUT")
             continue
         first = (cp.stdout.strip().splitlines() or ["<empty>"])[0]
-        if args.domain != "auto":
-            scope = args.domain
-        elif version == "v4":
-            scope = "full"
-        elif version == "v3":
-            scope = "supported-domain"
-        else:
-            scope = "conditional-band"
         verdict = "PROVEN" if first == "unsat" else first.upper()
         print(f"[formal {version} {fmt_name} {scope} {args.solver}] {verdict}")
         if first == "unknown":
