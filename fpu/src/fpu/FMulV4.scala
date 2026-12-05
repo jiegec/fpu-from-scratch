@@ -364,6 +364,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         finalMan
       )
 
+      // Not implemented.
       io.flags := FloatFlags.zero
     }
   }
