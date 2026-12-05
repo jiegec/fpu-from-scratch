@@ -64,7 +64,7 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
         }
 
         // Normalize the mantissa and adjust the exponent.
-        // resMan: mBits; resExp: SInt(eBits + 1), range
+        // resMan: mBits + 1; resExp: SInt(eBits + 1), range
         // [eMin - mBits, eMax] (fp32: 9 bits, [-149, 127]).
         val resMan = (man << manLeftShift)(fmt.mBits, 0)
         // The smallest fp32 subnormal is 1 - bias - mBits = -149, which fits
