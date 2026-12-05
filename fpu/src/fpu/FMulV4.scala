@@ -57,14 +57,13 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         }
 
         // Normalize the mantissa and adjust the exponent.
-        // resMan: mBits; resExp: SInt(eBits + 2), range
-        // [eMin - mBits, eMax] (fp32: 10 bits, [-149, 127]).
+        // resMan: mBits; resExp: SInt(eBits + 1), range
+        // [eMin - mBits, eMax] (fp32: 9 bits, [-149, 127]).
         val resMan = (man << manLeftShift)(fmt.mBits, 0)
-        // The smallest fp32 subnormal has exponent 1 - bias - mBits, so the
-        // result can be that low.  It fits in eBits + 1 signed bits; `-&`
-        // keeps eBits + 2 bits.  Zero-extend the shift before converting to
-        // SInt; otherwise a shift with the top bit set would be negative.
-        val resExp = exp -& manLeftShift.pad(fmt.eBits + 1).asSInt
+        // The smallest fp32 subnormal is 1 - bias - mBits = -149, which fits
+        // eBits+1 signed bits.  Zero-extend to eBits+1 bits first, so
+        // the subtraction itself cannot overflow.
+        val resExp = exp - manLeftShift.pad(fmt.eBits + 1).asSInt
         (resMan, resExp)
       }
 
