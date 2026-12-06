@@ -82,8 +82,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
 CACHE = os.path.join(ROOT, ".cache")
 SV_DIR = os.path.join(ROOT, "generated", "sv")
-OUT_DIR_OPENROAD = os.path.join(ROOT, "synth", "openroad")
-OUT_DIR_DC = os.path.join(ROOT, "synth", "dc")
+OUT_ROOT = os.path.join(ROOT, "synth")
 FORMAT_WIDTH = {"bf16": 16, "fp16": 16, "tf32": 32, "fp32": 32}
 
 
@@ -684,8 +683,8 @@ def main():
                     help="wire RC layer when --rc-tcl is not used")
     ap.add_argument("--sv", default=SV_DIR)
     ap.add_argument("--out", default="",
-                    help="output directory (default: synth/openroad/<tech> "
-                         "or synth/dc/<tech>)")
+                    help="output directory (default: "
+                         "synth/<tech>/<tool>)")
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
     ap.add_argument("--version", default="", help="comma-separated: v1..v5,fudian")
     ap.add_argument("--jobs", type=int, default=4)
@@ -729,9 +728,8 @@ def main():
     if args.rc_tcl:
         args.rc_tcl = os.path.abspath(os.path.expanduser(args.rc_tcl))
 
-    base = OUT_DIR_DC if args.tool == "dc" else OUT_DIR_OPENROAD
     if not args.out:
-        args.out = os.path.join(base, args.tech)
+        args.out = os.path.join(OUT_ROOT, args.tech, args.tool)
     args.dc_lib_paths = (parse_dc_libs(args.dc_lib)
                          or default_dc_libs(args.tech))
     if args.dc_setup:
