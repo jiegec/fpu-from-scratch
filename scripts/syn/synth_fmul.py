@@ -638,6 +638,9 @@ def main():
                     help="set_host_options -max_cores value (0: auto)")
     ap.add_argument("--lib", default="",
                     help="comma-separated .lib files (default: .cache/<tech>)")
+    ap.add_argument("--dff-lib", default="",
+                    help="sequential .lib used by dfflibmap "
+                         "(default: per technology)")
     ap.add_argument("--tech-lef", default="",
                     help="comma-separated technology LEF files")
     ap.add_argument("--macro-lef", default="",
@@ -677,7 +680,13 @@ def main():
     args.tech_name = cfg["name"]
     args.time_scale = cfg["time_scale"]
     args.libs = parse_paths(args.lib) or tech_paths(args.tech, "libs")
-    args.dff_lib = os.path.join(root, cfg["dff_lib"])
+    if args.dff_lib:
+        dff_libs = parse_paths(args.dff_lib)
+        if len(dff_libs) != 1:
+            sys.exit("--dff-lib expects exactly one .lib file")
+        args.dff_lib = dff_libs[0]
+    else:
+        args.dff_lib = os.path.join(root, cfg["dff_lib"])
     args.tech_lefs = (parse_paths(args.tech_lef)
                       or tech_paths(args.tech, "tech_lefs"))
     args.macro_lefs = (parse_paths(args.macro_lef)
