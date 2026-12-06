@@ -11,8 +11,8 @@ Per design with ``--tool openroad`` (default):
       -> Yosys/ABC + dfflibmap        (Nangate45 gate netlist + cell area)
       -> OpenROAD floorplan + global placement
       -> estimate_parasitics -placement
-      -> report_checks                 (placed, before repair)
       -> repair_timing -setup          (size up / buffer / pin swap / clone)
+      -> estimate_parasitics -placement
       -> report_checks, report_design_area
 
 Per design with ``--tool dc``:
@@ -41,8 +41,11 @@ Examples:
 
   python3 scripts/synth_fmul.py --generate --jobs 4
   python3 scripts/synth_fmul.py --fmt bf16 --version v5 --jobs 1
-  python3 scripts/synth_fmul.py --no-repair --jobs 4
   python3 scripts/synth_fmul.py --tool dc --fmt bf16 --version v1 --jobs 1
+
+Populate the Nangate45 cache once (Liberty, LEF, and optionally a DC .db):
+
+  python3 scripts/download_nangate45.py
 
 OpenROAD and dc_shell are not always in PATH.  Pass the binaries explicitly
 if needed:
@@ -68,9 +71,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, ".cache")
 LIB = os.path.join(CACHE, "nangate45", "NangateOpenCellLibrary_typical.lib")
 TECH_LEF = os.path.join(CACHE, "nangate45", "NangateOpenCellLibrary.tech.lef")
-MACRO_LEF = os.path.join(CACHE, "nangate45", "NangateOpenCellLibrary.macro.lef")
+MACRO_LEF = os.path.join(CACHE, "nangate45",
+                         "NangateOpenCellLibrary.macro.mod.lef")
 SV_DIR = os.path.join(ROOT, "generated", "sv")
-OUT_DIR = os.path.join(ROOT, "synth", "final")
+OUT_DIR_OPENROAD = os.path.join(ROOT, "synth", "openroad")
 OUT_DIR_DC = os.path.join(ROOT, "synth", "dc")
 SITE = "FreePDK45_38x28_10R_NP_162NW_34O"
 FORMAT_WIDTH = {"bf16": 16, "fp16": 16, "tf32": 32, "fp32": 32}
@@ -221,7 +225,6 @@ def empty_result(fmt, version, args, error, tool=None):
         "registers": True,
         "period_ns": args.period,
         "total_area_um2": None,
-        "placed_delay_ns": None,
         "opt_delay_ns": None,
         "opt_slack_ns": None,
         "buffers_inserted": 0,
@@ -235,7 +238,7 @@ def empty_result(fmt, version, args, error, tool=None):
 
 
 def openroad_one(fmt, version, args):
-    outdir = os.path.join(args.out, fmt, version)
+    outdir = os.path.abspath(os.path.join(args.out, fmt, version))
     os.makedirs(outdir, exist_ok=True)
     width = FORMAT_WIDTH[fmt]
     top = f"FMul{version.upper()}"
@@ -274,17 +277,14 @@ def openroad_one(fmt, version, args):
         f"-core_space 2.0 -site {args.site}",
         "global_placement -density 0.3 -skip_io",
         "estimate_parasitics -placement",
+        "repair_timing -setup -skip_buffer_removal",
+        "estimate_parasitics -placement",
         "report_checks -path_delay max -group_path_count 1 "
         "-endpoint_path_count 1 -digits 4 -format full_clock_expanded",
+        "report_design_area",
+        "exit",
+        "",
     ]
-    if args.repair:
-        commands.append("repair_timing -setup -skip_buffer_removal")
-        commands.append("estimate_parasitics -placement")
-        commands.append(
-            "report_checks -path_delay max -group_path_count 1 "
-            "-endpoint_path_count 1 -digits 4 -format full_clock_expanded"
-        )
-    commands += ["report_design_area", "exit", ""]
     with open(tcl, "w") as f:
         f.write("\n".join(commands))
 
@@ -304,7 +304,6 @@ def openroad_one(fmt, version, args):
         "registers": True,
         "period_ns": args.period,
         "total_area_um2": total_area,
-        "placed_delay_ns": arrivals[0] if arrivals else None,
         "opt_delay_ns": arrivals[-1] if arrivals else None,
         "opt_slack_ns": slacks[-1] if slacks else None,
         "buffers_inserted": 0,
@@ -452,7 +451,6 @@ def dc_one(fmt, version, args):
         "registers": True,
         "period_ns": args.period,
         "total_area_um2": float(area_m.group(1)) if area_m else None,
-        "placed_delay_ns": None,
         "opt_delay_ns": float(arrival_m.group(1)) if arrival_m else None,
         "opt_slack_ns": float(slack_m.group(1)) if slack_m else None,
         "buffers_inserted": 0,
@@ -507,9 +505,6 @@ def plot_results(rows, path, tool="openroad", period=1.0):
             opt = [float(r["opt_delay_ns"]) for r in entries]
         except (TypeError, ValueError):
             continue
-        placed_vals = [r.get("placed_delay_ns") for r in entries]
-        has_placed = all(v not in (None, "", "None") for v in placed_vals)
-
         ax = axes[0, col]
         ax.bar(versions, area, color="#4C72B0", width=0.72)
         for i, val in enumerate(area):
@@ -522,14 +517,8 @@ def plot_results(rows, path, tool="openroad", period=1.0):
         ax.set_axisbelow(True)
 
         ax = axes[1, col]
-        if has_placed:
-            placed = [float(v) for v in placed_vals]
-            ax.bar(x - 0.18, placed, 0.36, color="#8C8C8C",
-                   label="placed, no repair")
-            ax.bar(x + 0.18, opt, 0.36, color="#C44E52",
-                   label="repair_timing")
-        else:
-            ax.bar(x, opt, 0.5, color="#C44E52", label="compile_ultra")
+        label = "repair_timing" if tool == "openroad" else "compile_ultra"
+        ax.bar(x, opt, 0.5, color="#C44E52", label=label)
         ax.set_xticks(x, versions)
         ax.axhline(period, color="#333333", linestyle="--", linewidth=1.0)
         ax.text(len(versions) - 0.55, period, f"{period:g} ns target",
@@ -572,7 +561,7 @@ def main():
     ap.add_argument("--site", default=SITE)
     ap.add_argument("--sv", default=SV_DIR)
     ap.add_argument("--out", default="",
-                    help="output directory (default: synth/final for "
+                    help="output directory (default: synth/openroad for "
                          "openroad, synth/dc for dc)")
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
     ap.add_argument("--version", default="", help="comma-separated: v1..v5")
@@ -585,18 +574,16 @@ def main():
     ap.add_argument("--wire-layer", default="metal3")
     ap.add_argument("--utilization", type=float, default=20.0,
                     help="floorplan utilization in percent")
-    ap.add_argument("--no-repair", dest="repair", action="store_false",
-                    help="only place, do not run repair_timing")
     ap.add_argument("--no-plot", dest="plot", action="store_false")
     ap.add_argument("--generate", action="store_true",
                     help="run mill fpu.run before synthesis")
     ap.add_argument("--plot-only", action="store_true",
                     help="replot an existing results.csv")
-    ap.set_defaults(repair=True, plot=True)
+    ap.set_defaults(plot=True)
     args = ap.parse_args()
 
     if not args.out:
-        args.out = OUT_DIR_DC if args.tool == "dc" else OUT_DIR
+        args.out = OUT_DIR_DC if args.tool == "dc" else OUT_DIR_OPENROAD
     args.dc_lib_paths = parse_dc_libs(args.dc_lib)
     if args.dc_setup:
         args.dc_setup = os.path.abspath(os.path.expanduser(args.dc_setup))
@@ -628,13 +615,17 @@ def main():
                   file=sys.stderr)
         for p in args.dc_lib_paths:
             if not os.path.exists(p):
-                sys.exit(f"missing DC library: {p}")
+                sys.exit(f"missing DC library: {p}\n"
+                         "run scripts/download_nangate45.py --db "
+                         "/path/to/NangateOpenCellLibrary.db")
     else:
         if not shutil.which(args.openroad_bin):
             sys.exit(f"missing OpenROAD binary: {args.openroad_bin}")
         for p in (args.lib, args.tech_lef, args.macro_lef):
             if not os.path.exists(p):
-                sys.exit(f"missing file: {p}")
+                sys.exit(f"missing file: {p}\n"
+                         "run scripts/download_nangate45.py or pass "
+                         "--lib/--tech-lef/--macro-lef")
     if args.generate:
         generate_sv()
 
@@ -669,8 +660,7 @@ def main():
                 print(
                     f"{r['format']}/{r['version']}: "
                     f"area={r['total_area_um2']}um2 "
-                    f"placed={r['placed_delay_ns']}ns "
-                    f"opt={r['opt_delay_ns']}ns "
+                    f"delay={r['opt_delay_ns']}ns "
                     f"slack={r['opt_slack_ns']}ns "
                     f"buf={r['buffers_inserted']} "
                     f"rsz={r['gates_resized']}"
@@ -695,7 +685,7 @@ def main():
 
     fields = [
         "tool", "format", "version", "registers", "period_ns",
-        "total_area_um2", "placed_delay_ns", "opt_delay_ns", "opt_slack_ns",
+        "total_area_um2", "opt_delay_ns", "opt_slack_ns",
         "buffers_inserted", "gates_resized", "pins_swapped", "gates_cloned",
         "startpoint", "endpoint", "error",
     ]
