@@ -92,10 +92,6 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
 
       // Result sign.
       val resSign = signA ^ signB
-
-      // Start with all flags clear.  The finite path in step6 sets
-      // overflow/underflow/inexact; the special-value mux may set invalid.
-      io.flags := FloatFlags.zero
     }
   }
 
@@ -299,6 +295,9 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
           tinyAfterRound := true.B
         }
       }
+
+      // Start with all flags clear.
+      io.flags := FloatFlags.zero
 
       // resExp: UInt(eBits).  In the normal/subnormal path this is the
       // biased exponent [0, 2*bias] (fp32: [0, 254]); overflow overrides it
