@@ -4,7 +4,7 @@
 Supported technologies:
 
   nangate45  Liberty, tech/macro LEF, LICENSE
-  asap7      NLDM SS RVT Liberty files, tech/macro LEF, setRC.tcl
+  asap7      NLDM TT RVT Liberty files, tech/macro LEF, setRC.tcl
 
 Files keep their official OpenROAD-flow-scripts names.  Compressed ASAP7
 Liberty files are also decompressed to .lib because Yosys/ABC and Design
@@ -76,37 +76,37 @@ TECHS = {
                 f"{ASAP7}/lef/asap7_tech_1x_201209.lef",
             "asap7sc7p5t_28_R_1x_220121a.lef":
                 f"{ASAP7}/lef/asap7sc7p5t_28_R_1x_220121a.lef",
-            "asap7sc7p5t_AO_RVT_SS_nldm_211120.lib.gz":
-                f"{ASAP7}/lib/NLDM/asap7sc7p5t_AO_RVT_SS_nldm_211120.lib.gz",
-            "asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib.gz":
+            "asap7sc7p5t_AO_RVT_TT_nldm_211120.lib.gz":
+                f"{ASAP7}/lib/NLDM/asap7sc7p5t_AO_RVT_TT_nldm_211120.lib.gz",
+            "asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz":
                 f"{ASAP7}/lib/NLDM/"
-                "asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib.gz",
-            "asap7sc7p5t_OA_RVT_SS_nldm_211120.lib.gz":
-                f"{ASAP7}/lib/NLDM/asap7sc7p5t_OA_RVT_SS_nldm_211120.lib.gz",
-            "asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib":
-                f"{ASAP7}/lib/NLDM/asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib",
-            "asap7sc7p5t_SIMPLE_RVT_SS_nldm_211120.lib.gz":
+                "asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz",
+            "asap7sc7p5t_OA_RVT_TT_nldm_211120.lib.gz":
+                f"{ASAP7}/lib/NLDM/asap7sc7p5t_OA_RVT_TT_nldm_211120.lib.gz",
+            "asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib":
+                f"{ASAP7}/lib/NLDM/asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib",
+            "asap7sc7p5t_SIMPLE_RVT_TT_nldm_211120.lib.gz":
                 f"{ASAP7}/lib/NLDM/"
-                "asap7sc7p5t_SIMPLE_RVT_SS_nldm_211120.lib.gz",
+                "asap7sc7p5t_SIMPLE_RVT_TT_nldm_211120.lib.gz",
             "setRC.tcl": f"{ASAP7}/setRC.tcl",
         },
         "gzip": [
-            "asap7sc7p5t_AO_RVT_SS_nldm_211120.lib.gz",
-            "asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib.gz",
-            "asap7sc7p5t_OA_RVT_SS_nldm_211120.lib.gz",
-            "asap7sc7p5t_SIMPLE_RVT_SS_nldm_211120.lib.gz",
+            "asap7sc7p5t_AO_RVT_TT_nldm_211120.lib.gz",
+            "asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib.gz",
+            "asap7sc7p5t_OA_RVT_TT_nldm_211120.lib.gz",
+            "asap7sc7p5t_SIMPLE_RVT_TT_nldm_211120.lib.gz",
         ],
         "db_libs": [
-            "asap7sc7p5t_AO_RVT_SS_nldm_211120.lib",
-            "asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib",
-            "asap7sc7p5t_OA_RVT_SS_nldm_211120.lib",
-            "asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib",
-            "asap7sc7p5t_SIMPLE_RVT_SS_nldm_211120.lib",
+            "asap7sc7p5t_AO_RVT_TT_nldm_211120.lib",
+            "asap7sc7p5t_INVBUF_RVT_TT_nldm_220122.lib",
+            "asap7sc7p5t_OA_RVT_TT_nldm_211120.lib",
+            "asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib",
+            "asap7sc7p5t_SIMPLE_RVT_TT_nldm_211120.lib",
         ],
         "checks": {
             "asap7_tech_1x_201209.lef": (10_000, "VERSION"),
             "asap7sc7p5t_28_R_1x_220121a.lef": (100_000, "MACRO"),
-            "asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib": (1_000_000, "DFF"),
+            "asap7sc7p5t_SEQ_RVT_TT_nldm_220123.lib": (1_000_000, "DFF"),
             "setRC.tcl": (100, "set_wire_rc"),
         },
     },
