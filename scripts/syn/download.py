@@ -11,15 +11,14 @@ Liberty files are also decompressed to .lib because Yosys/ABC and Design
 Compiler read plain Liberty.
 
 For the DC backend the script generates NangateOpenCellLibrary.db (or the
-ASAP7 .db files) with dc_shell:
+ASAP7 TT .db files) with lc_shell:
 
-  enable_write_lib_mode
   read_lib <library>.lib
   write_lib -format db <library>
 
-This requires a dc_shell with Library Compiler support.  If it is unavailable,
-OpenROAD still works; use --db to copy existing .db files or pass --dc-lib in
-synth_fmul.py.
+If lc_shell is not available it falls back to dc_shell with
+`enable_write_lib_mode`.  If neither can convert Liberty, OpenROAD still works;
+use --db to copy existing .db files or pass --dc-lib in synth_fmul.py.
 
 Examples:
 
@@ -175,15 +174,18 @@ def liberty_name(path):
 
 
 def make_db(dest, libs, force=False):
-    """Convert Liberty files to Synopsys .db with dc_shell."""
+    """Convert Liberty files to Synopsys .db with lc_shell or dc_shell."""
     names = [liberty_name(lib) for lib in libs]
     dbs = [os.path.join(dest, name + ".db") for name in names]
     if not force and all(os.path.exists(db) for db in dbs):
         print("  .db files: exist (use --force to regenerate)")
         return dbs
-    dc_shell = shutil.which(os.environ.get("DC_SHELL", "dc_shell"))
-    if not dc_shell:
-        print("  .db files: dc_shell not found, skipped")
+    lc_shell = shutil.which(os.environ.get("LC_SHELL", "lc_shell"))
+    dc_shell = (None if lc_shell
+                else shutil.which(os.environ.get("DC_SHELL", "dc_shell")))
+    shell = lc_shell or dc_shell
+    if not shell:
+        print("  .db files: lc_shell/dc_shell not found, skipped")
         return []
     for lib, name, db in zip(libs, names, dbs):
         if os.path.exists(db) and not force:
@@ -191,21 +193,24 @@ def make_db(dest, libs, force=False):
         tcl = os.path.join(dest, ".make_db.tcl")
         log = os.path.join(dest, ".make_db.log")
         with open(tcl, "w") as f:
-            f.write("enable_write_lib_mode\n")
+            if not lc_shell:
+                f.write("enable_write_lib_mode\n")
             f.write(f"read_lib {os.path.basename(lib)}\n")
             f.write(f"write_lib -format db {name}\n")
             f.write("exit\n")
-        print(f"  {os.path.basename(db)} <- dc_shell read_lib/write_lib")
+        print(f"  {os.path.basename(db)} <- "
+              f"{'lc_shell' if lc_shell else 'dc_shell'} read_lib/write_lib")
         proc = None
         try:
             with open(log, "w") as f:
                 proc = subprocess.run(
-                    [dc_shell, "-f", tcl], cwd=dest,
+                    [shell, "-f", tcl], cwd=dest,
                     stdin=subprocess.DEVNULL, stdout=f,
                     stderr=subprocess.STDOUT,
                 )
         except Exception as exc:
-            print(f"    dc_shell failed: {exc}", file=sys.stderr)
+            print(f"    {os.path.basename(shell)} failed: {exc}",
+                  file=sys.stderr)
         finally:
             for name in (tcl,):
                 try:
@@ -213,7 +218,7 @@ def make_db(dest, libs, force=False):
                 except OSError:
                     pass
         if proc is None or proc.returncode != 0 or not os.path.exists(db):
-            print("    dc_shell failed:", file=sys.stderr)
+            print(f"    {os.path.basename(shell)} failed:", file=sys.stderr)
             try:
                 with open(log, errors="replace") as f:
                     for line in f.read().splitlines()[-8:]:
@@ -228,7 +233,9 @@ def make_db(dest, libs, force=False):
 
 def _cleanup(dest, log):
     for name in (log, os.path.join(dest, "command.log"),
-                 os.path.join(dest, "default.svf")):
+                 os.path.join(dest, "default.svf"),
+                 os.path.join(dest, "lc_command.log"),
+                 os.path.join(dest, "lc_output.txt")):
         try:
             os.unlink(name)
         except OSError:
@@ -284,7 +291,7 @@ def main():
                     help=f"cache root (default: {DEFAULT_CACHE})")
     ap.add_argument("--db", default="",
                     help="existing .db file or directory to copy instead of "
-                         "running dc_shell")
+                         "running lc_shell/dc_shell")
     ap.add_argument("--force", action="store_true",
                     help="re-download and regenerate existing files")
     args = ap.parse_args()
