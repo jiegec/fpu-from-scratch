@@ -1,0 +1,33 @@
+package build
+
+import mill._
+import mill.scalalib._
+
+object versions {
+  val chisel = "7.17.0"
+  val scala = "2.13.18"
+}
+
+trait CommonModule extends ScalaModule {
+  def scalaVersion = versions.scala
+  def mvnDeps = Seq(
+    mvn"org.chipsalliance::chisel:${versions.chisel}"
+  )
+  def scalacPluginMvnDeps = Seq(
+    mvn"org.chipsalliance:::chisel-plugin:${versions.chisel}"
+  )
+  override def scalacOptions =
+    Seq("-deprecation", "-feature", "-language:reflectiveCalls")
+}
+
+/** Upstream fudian library (the submodule lives in ./fudian). */
+object fudian extends CommonModule {
+  override def sourcesFolders = Seq("src/main/scala")
+}
+
+/** Emitter for fudian's combinational FMUL, with the same port names as the
+  * local FMul modules so scripts/syn/synth_fmul.py can wrap it unchanged.
+  */
+object emit extends CommonModule {
+  override def moduleDeps = Seq(fudian)
+}
