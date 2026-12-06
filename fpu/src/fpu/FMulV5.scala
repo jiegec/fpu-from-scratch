@@ -35,8 +35,10 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
       val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
         fmt.classify(expB, manB)
 
-      // Convert the exponent field to an unbiased exponent.
-      // Normal inputs use [eMin, eMax]; subnormals use eMin = 1 - bias.
+      // Convert the exponent field to an unbiased exponent.  Subnormals use
+      // eMin = 1 - bias.
+      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
+      // [eMin, eMax].
       val expAUnbiased =
         Mux(
           isSubnormalA,
@@ -79,7 +81,7 @@ class FMulV5(val fmt: FloatFmt) extends RawModule {
 
       // Use the normalized subnormal mantissa, or restore the implicit leading
       // one for normal inputs.  manAActual is mBits + 1 bits.
-      // expAActual is SInt(eBits + 2); normal inputs are in [eMin, eMax],
+      // expAActual is SInt(eBits + 1); normal inputs are in [eMin, eMax],
       // subnormals in [eMin - mBits, eMin].
       val manAActual =
         Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)

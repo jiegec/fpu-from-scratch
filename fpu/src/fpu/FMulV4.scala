@@ -72,7 +72,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
 
       // Use the normalized subnormal mantissa, or restore the implicit leading
       // one for normal inputs.  manAActual is mBits + 1 bits.
-      // expAActual is SInt(eBits + 2); normal inputs are in [eMin, eMax],
+      // expAActual is SInt(eBits + 1); normal inputs are in [eMin, eMax],
       // subnormals in [eMin - mBits, eMin].
       val manAActual =
         Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
