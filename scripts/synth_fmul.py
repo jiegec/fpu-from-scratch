@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthesize FMul V1-V5 on Nangate45 and optimize timing at a target period.
+"""Synthesize FMul V1-V5 on Nangate45 or ASAP7 at a target period.
 
 Two backends are available.  The default is the original Yosys + OpenROAD
 flow; ``--tool dc`` runs Synopsys Design Compiler instead.
@@ -8,7 +8,7 @@ Per design with ``--tool openroad`` (default):
 
   generated/sv/<fmt>/FMulV<n>.sv
       -> RTL register wrapper (Verilog reg / always @(posedge clk))
-      -> Yosys/ABC + dfflibmap        (Nangate45 gate netlist + cell area)
+      -> Yosys/ABC + dfflibmap        (target-library gate netlist)
       -> OpenROAD floorplan + global placement
       -> estimate_parasitics -placement
       -> repair_timing -setup          (size up / buffer / pin swap / clone)
@@ -42,10 +42,15 @@ Examples:
   python3 scripts/synth_fmul.py --generate --jobs 4
   python3 scripts/synth_fmul.py --fmt bf16 --version v5 --jobs 1
   python3 scripts/synth_fmul.py --tool dc --fmt bf16 --version v1 --jobs 1
+  python3 scripts/synth_fmul.py --tech asap7 --fmt bf16 --version v1 --jobs 1
 
-Populate the Nangate45 cache once (Liberty, LEF, and optionally a DC .db):
+Populate the selected technology cache once (Liberty, LEF, and DC .db):
 
-  python3 scripts/download_nangate45.py
+  python3 scripts/download.py --tech nangate45
+  python3 scripts/download.py --tech asap7
+
+``--period`` is always in ns.  ASAP7 libraries use 1 ps time units, so the
+value is converted internally for SDC/DC and converted back for the reports.
 
 OpenROAD and dc_shell are not always in PATH.  Pass the binaries explicitly
 if needed:
@@ -53,9 +58,9 @@ if needed:
   OPENROAD=/path/to/openroad/bin/openroad python3 scripts/synth_fmul.py
   python3 scripts/synth_fmul.py --tool dc --dc-shell /path/to/dc_shell
 
-For DC, ``--dc-setup`` (default ``~/library.tcl``) is sourced first and
-supplies target_library/link_library.  ``--dc-lib`` can override them with a
-comma-separated list of .db files.
+For DC, ``--dc-setup`` (default ``~/library.tcl``) is sourced first.  Then
+target_library/link_library are set from ``.cache/<tech>/*.db`` if those files
+exist, or from ``--dc-lib`` (comma-separated .db files) if given.
 """
 
 import argparse
@@ -69,15 +74,71 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(ROOT, ".cache")
-LIB = os.path.join(CACHE, "nangate45", "NangateOpenCellLibrary_typical.lib")
-TECH_LEF = os.path.join(CACHE, "nangate45", "NangateOpenCellLibrary.tech.lef")
-MACRO_LEF = os.path.join(CACHE, "nangate45",
-                         "NangateOpenCellLibrary.macro.mod.lef")
 SV_DIR = os.path.join(ROOT, "generated", "sv")
 OUT_DIR_OPENROAD = os.path.join(ROOT, "synth", "openroad")
 OUT_DIR_DC = os.path.join(ROOT, "synth", "dc")
-SITE = "FreePDK45_38x28_10R_NP_162NW_34O"
 FORMAT_WIDTH = {"bf16": 16, "fp16": 16, "tf32": 32, "fp32": 32}
+
+# Per-technology files and constraints.  All paths are relative to
+# .cache/<tech>/ and use the official library file names.
+TECHS = {
+    "nangate45": {
+        "name": "Nangate45",
+        "libs": ["NangateOpenCellLibrary_typical.lib"],
+        "dff_lib": "NangateOpenCellLibrary_typical.lib",
+        "tech_lefs": ["NangateOpenCellLibrary.tech.lef"],
+        "macro_lefs": ["NangateOpenCellLibrary.macro.mod.lef"],
+        "site": "FreePDK45_38x28_10R_NP_162NW_34O",
+        "driving_cell": "BUF_X1",
+        "wire_layer": "metal3",
+        "rc_tcl": "",
+        # SDC/DC time values are in library time units (1 ns here).
+        "time_scale": 1.0,
+    },
+    "asap7": {
+        "name": "ASAP7",
+        "libs": [
+            "asap7sc7p5t_AO_RVT_SS_nldm_211120.lib",
+            "asap7sc7p5t_INVBUF_RVT_SS_nldm_220122.lib",
+            "asap7sc7p5t_OA_RVT_SS_nldm_211120.lib",
+            "asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib",
+            "asap7sc7p5t_SIMPLE_RVT_SS_nldm_211120.lib",
+        ],
+        "dff_lib": "asap7sc7p5t_SEQ_RVT_SS_nldm_220123.lib",
+        "tech_lefs": ["asap7_tech_1x_201209.lef"],
+        "macro_lefs": ["asap7sc7p5t_28_R_1x_220121a.lef"],
+        "site": "asap7sc7p5t",
+        "driving_cell": "BUFx2_ASAP7_75t_R",
+        # ASAP7 LEF has no RC values; use the platform setRC.tcl instead.
+        "wire_layer": "M3",
+        "rc_tcl": "setRC.tcl",
+        # ASAP7 Liberty/DB time unit is 1 ps.
+        "time_scale": 1000.0,
+    },
+}
+
+
+def tech_dir(tech):
+    return os.path.join(CACHE, tech)
+
+
+def tech_paths(tech, key):
+    return [os.path.join(tech_dir(tech), name) for name in TECHS[tech][key]]
+
+
+def parse_paths(spec):
+    return [os.path.abspath(os.path.expanduser(p.strip()))
+            for p in spec.split(",") if p.strip()]
+
+
+def default_dc_libs(tech):
+    """Use pre-generated .db files from .cache/<tech>/ when available."""
+    root = tech_dir(tech)
+    if not os.path.isdir(root):
+        return []
+    return sorted(os.path.abspath(os.path.join(root, name))
+                  for name in os.listdir(root) if name.endswith(".db"))
+
 
 ARRIVAL_RE = re.compile(r"^\s*([0-9.]+)\s+data arrival time\s*$", re.M)
 SLACK_RE = re.compile(r"^\s*(-?[0-9.]+)\s+slack \((?:MET|VIOLATED)\)\s*$", re.M)
@@ -119,8 +180,8 @@ def generate_sv():
         sys.exit("mill failed:\n" + text[-4000:])
 
 
-def yosys_map(sources, top, outdir, load, driving_cell, lib):
-    """Map one design (FMul, optionally with its RTL wrapper) to Nangate45."""
+def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib):
+    """Map one design (FMul + RTL wrapper) to the target technology."""
     os.makedirs(outdir, exist_ok=True)
     netlist = os.path.join(outdir, "netlist.v")
     constr = os.path.join(outdir, "abc.constr")
@@ -128,6 +189,7 @@ def yosys_map(sources, top, outdir, load, driving_cell, lib):
     with open(constr, "w") as f:
         f.write(f"set_driving_cell {driving_cell}\nset_load {load}\n")
 
+    lib_args = " ".join(f"-liberty {lib}" for lib in libs)
     script = "; ".join([
         "read_verilog -sv " + " ".join(sources),
         f"hierarchy -top {top}",
@@ -137,10 +199,10 @@ def yosys_map(sources, top, outdir, load, driving_cell, lib):
         "opt",
         "techmap",
         "opt",
-        f"dfflibmap -liberty {lib}",
-        f"abc -liberty {lib} -constr {constr}",
+        f"dfflibmap -liberty {dff_lib}",
+        f"abc {lib_args} -constr {constr}",
         "opt_clean",
-        f"stat -liberty {lib}",
+        f"stat {lib_args}",
         f"write_verilog -noattr -noexpr {netlist}",
     ])
     rc, text = run(["yosys", "-p", script], log)
@@ -220,6 +282,7 @@ def write_rtl_reg_wrapper(path, top, width):
 def empty_result(fmt, version, args, error, tool=None):
     return {
         "tool": tool or args.tool,
+        "tech": args.tech,
         "format": fmt,
         "version": version,
         "registers": True,
@@ -248,7 +311,7 @@ def openroad_one(fmt, version, args):
     sources.append(wrapper)
     try:
         netlist = yosys_map(sources, top, outdir, args.load,
-                            args.driving_cell, args.lib)
+                            args.driving_cell, args.libs, args.dff_lib)
     except Exception as exc:
         return empty_result(fmt, version, args, str(exc), "openroad")
 
@@ -257,21 +320,27 @@ def openroad_one(fmt, version, args):
     sdc = os.path.join(outdir, "constraints.sdc")
     with open(sdc, "w") as f:
         f.write("\n".join([
-            f"create_clock -name clk -period {args.period} [get_ports clk]",
+            f"create_clock -name clk -period "
+            f"{args.period * args.time_scale} [get_ports clk]",
             f"set_driving_cell -lib_cell {args.driving_cell} [all_inputs]",
             f"set_load {args.load} [all_outputs]",
             "",
         ]))
 
     tcl = os.path.join(outdir, "openroad.tcl")
-    commands = [
-        f"read_lef {args.tech_lef}",
-        f"read_lef {args.macro_lef}",
-        f"read_liberty {args.lib}",
+    commands = [f"read_lef {path}" for path in args.tech_lefs]
+    commands += [f"read_lef {path}" for path in args.macro_lefs]
+    commands += [f"read_liberty {path}" for path in args.libs]
+    commands += [
         read_verilog,
         f"link_design {top}",
         f"read_sdc {sdc}",
-        f"set_wire_rc -signal -layer {args.wire_layer}",
+    ]
+    if args.rc_tcl:
+        commands.append(f"source {{{args.rc_tcl}}}")
+    else:
+        commands.append(f"set_wire_rc -signal -layer {args.wire_layer}")
+    commands += [
         "initialize_floorplan "
         f"-utilization {args.utilization} -aspect_ratio 1.0 "
         f"-core_space 2.0 -site {args.site}",
@@ -291,14 +360,16 @@ def openroad_one(fmt, version, args):
     log = os.path.join(outdir, "openroad.log")
     rc, text = run([args.openroad_bin, "-no_init", "-exit", tcl], log)
 
-    arrivals = [float(x) for x in ARRIVAL_RE.findall(text)]
-    slacks = [float(x) for x in SLACK_RE.findall(text)]
+    arrivals = [float(x) / args.time_scale
+                for x in ARRIVAL_RE.findall(text)]
+    slacks = [float(x) / args.time_scale for x in SLACK_RE.findall(text)]
     starts = START_RE.findall(text)
     ends = END_RE.findall(text)
     area_m = DESIGN_AREA_RE.search(text)
     total_area = float(area_m.group(1)) if area_m else None
     res = {
         "tool": "openroad",
+        "tech": args.tech,
         "format": fmt,
         "version": version,
         "registers": True,
@@ -388,7 +459,8 @@ def dc_tcl(fmt, version, args):
     ]
     if args.dc_cores > 0:
         lines.append(f"set_host_options -max_cores {args.dc_cores}")
-    lines.append(f"create_clock -name clk -period {args.period} [get_ports clk]")
+    lines.append(f"create_clock -name clk -period "
+                 f"{args.period * args.time_scale} [get_ports clk]")
     lines += [
         "",
         "link",
@@ -446,13 +518,16 @@ def dc_one(fmt, version, args):
 
     res = {
         "tool": "dc",
+        "tech": args.tech,
         "format": fmt,
         "version": version,
         "registers": True,
         "period_ns": args.period,
         "total_area_um2": float(area_m.group(1)) if area_m else None,
-        "opt_delay_ns": float(arrival_m.group(1)) if arrival_m else None,
-        "opt_slack_ns": float(slack_m.group(1)) if slack_m else None,
+        "opt_delay_ns": (float(arrival_m.group(1)) / args.time_scale
+                         if arrival_m else None),
+        "opt_slack_ns": (float(slack_m.group(1)) / args.time_scale
+                         if slack_m else None),
         "buffers_inserted": 0,
         "gates_resized": 0,
         "pins_swapped": 0,
@@ -479,7 +554,8 @@ def dc_one(fmt, version, args):
     return res
 
 
-def plot_results(rows, path, tool="openroad", period=1.0):
+def plot_results(rows, path, tool="openroad", period=1.0,
+                 tech_name="Nangate45"):
     """Area and delay summary for one backend."""
     try:
         os.environ.setdefault("MPLCONFIGDIR", os.path.join(CACHE, "mpl"))
@@ -529,7 +605,8 @@ def plot_results(rows, path, tool="openroad", period=1.0):
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
     label = "Design Compiler compile_ultra" if tool == "dc" else "OpenROAD"
-    fig.suptitle(f"FMul V1-V5 on Nangate45, {label}, {period:g} ns target")
+    fig.suptitle(f"FMul V1-V5 on {tech_name}, {label}, "
+                 f"{period:g} ns target")
     fig.tight_layout()
     fig.savefig(path, dpi=160)
     print("wrote", path)
@@ -539,6 +616,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tool", choices=("openroad", "dc"), default="openroad",
                     help="synthesis backend (default: openroad)")
+    ap.add_argument("--tech", choices=sorted(TECHS), default="nangate45",
+                    help="target technology (default: nangate45)")
     ap.add_argument("--openroad-bin",
                     default=os.environ.get("OPENROAD", "openroad"),
                     help="OpenROAD binary, also reads $OPENROAD")
@@ -551,18 +630,30 @@ def main():
                          "~/library.tcl)")
     ap.add_argument("--dc-lib", default=os.environ.get("DC_LIB", ""),
                     help="comma-separated .db files; overrides "
-                         "target_library/link_library from --dc-setup")
+                         "target_library/link_library and the .cache/<tech> "
+                         "default")
     ap.add_argument("--dc-cores", type=int,
                     default=int(os.environ.get("DC_CORES", "0")),
                     help="set_host_options -max_cores value (0: auto)")
-    ap.add_argument("--lib", default=os.environ.get("NANGATE45", LIB))
-    ap.add_argument("--tech-lef", default=TECH_LEF)
-    ap.add_argument("--macro-lef", default=MACRO_LEF)
-    ap.add_argument("--site", default=SITE)
+    ap.add_argument("--lib", default="",
+                    help="comma-separated .lib files (default: .cache/<tech>)")
+    ap.add_argument("--tech-lef", default="",
+                    help="comma-separated technology LEF files")
+    ap.add_argument("--macro-lef", default="",
+                    help="comma-separated macro LEF files")
+    ap.add_argument("--rc-tcl", default="",
+                    help="Tcl file with set_wire_rc/set_layer_rc "
+                         "(default: .cache/<tech>/setRC.tcl if present)")
+    ap.add_argument("--site", default="",
+                    help="floorplan site (default: per technology)")
+    ap.add_argument("--driving-cell", default="",
+                    help="ABC/SDC driving cell (default: per technology)")
+    ap.add_argument("--wire-layer", default="",
+                    help="wire RC layer when --rc-tcl is not used")
     ap.add_argument("--sv", default=SV_DIR)
     ap.add_argument("--out", default="",
-                    help="output directory (default: synth/openroad for "
-                         "openroad, synth/dc for dc)")
+                    help="output directory (default: synth/openroad/<tech> "
+                         "or synth/dc/<tech>)")
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
     ap.add_argument("--version", default="", help="comma-separated: v1..v5")
     ap.add_argument("--jobs", type=int, default=4)
@@ -570,8 +661,6 @@ def main():
                     help="target clock period in ns")
     ap.add_argument("--load", type=float, default=5.0,
                     help="output load in fF")
-    ap.add_argument("--driving-cell", default="BUF_X1")
-    ap.add_argument("--wire-layer", default="metal3")
     ap.add_argument("--utilization", type=float, default=20.0,
                     help="floorplan utilization in percent")
     ap.add_argument("--no-plot", dest="plot", action="store_false")
@@ -582,9 +671,31 @@ def main():
     ap.set_defaults(plot=True)
     args = ap.parse_args()
 
+    cfg = TECHS[args.tech]
+    root = tech_dir(args.tech)
+    args.tech_name = cfg["name"]
+    args.time_scale = cfg["time_scale"]
+    args.libs = parse_paths(args.lib) or tech_paths(args.tech, "libs")
+    args.dff_lib = os.path.join(root, cfg["dff_lib"])
+    args.tech_lefs = (parse_paths(args.tech_lef)
+                      or tech_paths(args.tech, "tech_lefs"))
+    args.macro_lefs = (parse_paths(args.macro_lef)
+                       or tech_paths(args.tech, "macro_lefs"))
+    args.site = args.site or cfg["site"]
+    args.driving_cell = args.driving_cell or cfg["driving_cell"]
+    args.wire_layer = args.wire_layer or cfg["wire_layer"]
+    if not args.rc_tcl and cfg["rc_tcl"]:
+        candidate = os.path.join(root, cfg["rc_tcl"])
+        if os.path.exists(candidate):
+            args.rc_tcl = candidate
+    if args.rc_tcl:
+        args.rc_tcl = os.path.abspath(os.path.expanduser(args.rc_tcl))
+
+    base = OUT_DIR_DC if args.tool == "dc" else OUT_DIR_OPENROAD
     if not args.out:
-        args.out = OUT_DIR_DC if args.tool == "dc" else OUT_DIR_OPENROAD
-    args.dc_lib_paths = parse_dc_libs(args.dc_lib)
+        args.out = os.path.join(base, args.tech)
+    args.dc_lib_paths = (parse_dc_libs(args.dc_lib)
+                         or default_dc_libs(args.tech))
     if args.dc_setup:
         args.dc_setup = os.path.abspath(os.path.expanduser(args.dc_setup))
     if args.tool == "dc" and args.dc_cores <= 0:
@@ -596,13 +707,16 @@ def main():
         rows = list(csv.DictReader(open(csv_path)))
         for r in rows:
             r.setdefault("tool", "openroad")
+            r.setdefault("tech", "nangate45")
         rows = [r for r in rows
                 if r.get("tool") == args.tool
+                and r.get("tech") == args.tech
                 and str(r.get("registers")) == "True"]
         if not rows:
-            sys.exit(f"no {args.tool} rows in {csv_path}")
+            sys.exit(f"no {args.tool}/{args.tech} rows in {csv_path}")
         plot_results(rows, os.path.join(args.out, "area_delay.png"),
-                     tool=args.tool, period=args.period)
+                     tool=args.tool, period=args.period,
+                     tech_name=args.tech_name)
         return 0
 
     if args.tool == "dc":
@@ -613,19 +727,26 @@ def main():
                 sys.exit(f"missing DC setup file: {args.dc_setup}")
             print(f"warning: DC setup file not found: {args.dc_setup}",
                   file=sys.stderr)
+        if not args.dc_lib_paths and not (
+                args.dc_setup and os.path.exists(args.dc_setup)):
+            sys.exit("no DC target library: generate .db files with "
+                     "scripts/download.py or pass --dc-lib")
         for p in args.dc_lib_paths:
             if not os.path.exists(p):
                 sys.exit(f"missing DC library: {p}\n"
-                         "run scripts/download_nangate45.py --db "
-                         "/path/to/NangateOpenCellLibrary.db")
+                         "run scripts/download.py --tech "
+                         f"{args.tech} --db /path/to/library.db")
     else:
         if not shutil.which(args.openroad_bin):
             sys.exit(f"missing OpenROAD binary: {args.openroad_bin}")
-        for p in (args.lib, args.tech_lef, args.macro_lef):
+        required = args.libs + args.tech_lefs + args.macro_lefs + [args.dff_lib]
+        if args.rc_tcl:
+            required.append(args.rc_tcl)
+        for p in required:
             if not os.path.exists(p):
                 sys.exit(f"missing file: {p}\n"
-                         "run scripts/download_nangate45.py or pass "
-                         "--lib/--tech-lef/--macro-lef")
+                         "run scripts/download.py --tech "
+                         f"{args.tech}")
     if args.generate:
         generate_sv()
 
@@ -635,7 +756,10 @@ def main():
     ]
     jobs = [(f, v) for f in fmts for v in versions]
     print(f"{len(jobs)} designs, {args.jobs} jobs, tool={args.tool}, "
-          f"period={args.period} ns, registers=True")
+          f"tech={args.tech}, period={args.period} ns, registers=True")
+    print(f"site={args.site} drive={args.driving_cell} "
+          f"libs={len(args.libs)} rc="
+          f"{os.path.basename(args.rc_tcl) if args.rc_tcl else args.wire_layer}")
     if args.tool == "dc":
         print(f"dc_setup={args.dc_setup or '-'} "
               f"dc_lib={','.join(args.dc_lib_paths) or '(from setup)'} "
@@ -671,20 +795,21 @@ def main():
     os.makedirs(args.out, exist_ok=True)
 
     def row_key(r):
-        return (r.get("tool", "openroad"), r["format"], r["version"],
-                str(r["registers"]))
+        return (r.get("tool", "openroad"), r.get("tech", "nangate45"),
+                r["format"], r["version"], str(r["registers"]))
 
-    # Merge earlier partial runs, keeping the two backends separate.
+    # Merge earlier partial runs, keeping backends and technologies separate.
     if os.path.exists(csv_path):
         old = list(csv.DictReader(open(csv_path)))
         for r in old:
             r.setdefault("tool", "openroad")
+            r.setdefault("tech", "nangate45")
         fresh = {row_key(r) for r in rows}
         rows += [r for r in old if row_key(r) not in fresh]
     rows.sort(key=row_key)
 
     fields = [
-        "tool", "format", "version", "registers", "period_ns",
+        "tool", "tech", "format", "version", "registers", "period_ns",
         "total_area_um2", "opt_delay_ns", "opt_slack_ns",
         "buffers_inserted", "gates_resized", "pins_swapped", "gates_cloned",
         "startpoint", "endpoint", "error",
@@ -699,10 +824,12 @@ def main():
         good = [r for r in rows
                 if not r["error"]
                 and r.get("tool", "openroad") == args.tool
+                and r.get("tech", "nangate45") == args.tech
                 and str(r.get("registers")) == "True"]
         if good:
             plot_results(good, os.path.join(args.out, "area_delay.png"),
-                         tool=args.tool, period=args.period)
+                         tool=args.tool, period=args.period,
+                         tech_name=args.tech_name)
     return 0 if all(not r["error"] for r in rows) else 1
 
 
