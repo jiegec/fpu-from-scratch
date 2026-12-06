@@ -2,7 +2,7 @@
 # Build Berkeley TestFloat + SoftFloat (already added as git submodules).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PLATFORM="${TESTFLOAT_PLATFORM:-Linux-x86_64-GCC}"
 TF_DIR="$ROOT/third_party/berkeley-testfloat-3"
 SF_DIR="$ROOT/third_party/berkeley-softfloat-3"

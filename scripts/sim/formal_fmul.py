@@ -27,9 +27,9 @@ Notes:
   * These are conditional proofs: v1/v2/v3 have explicit domain assumptions.
 
 Examples:
-  python3 scripts/formal_fmul.py
-  python3 scripts/formal_fmul.py --format bf16 --version v4
-  python3 scripts/formal_fmul.py --version v1 --format fp16 --timeout 300
+  python3 scripts/sim/formal_fmul.py
+  python3 scripts/sim/formal_fmul.py --format bf16 --version v4
+  python3 scripts/sim/formal_fmul.py --version v1 --format fp16 --timeout 300
 """
 
 import argparse
@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "formal"
 
 FORMATS = {

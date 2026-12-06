@@ -2,18 +2,18 @@
 """One entry point for all FMul tests.
 
 Runs, in order:
-  1. scripts/check_fmul.py       -- exact reference-model regression
-  2. scripts/check_testfloat.py  -- Berkeley TestFloat f16/f32 vectors
+  1. scripts/sim/check_fmul.py       -- exact reference-model regression
+  2. scripts/sim/check_testfloat.py  -- Berkeley TestFloat f16/f32 vectors
 
 Missing RTL / TestFloat binaries are built automatically (use --no-build to
 forbid that, or --build to force a rebuild).  Both suites run even if the first
 one fails, and the final exit status is non-zero if either suite failed.
 
 Examples:
-  python3 scripts/run_all.py
-  python3 scripts/run_all.py --build
-  python3 scripts/run_all.py --skip-testfloat
-  python3 scripts/run_all.py --random 50000 --vectors 100000
+  python3 scripts/sim/run_all.py
+  python3 scripts/sim/run_all.py --build
+  python3 scripts/sim/run_all.py --skip-testfloat
+  python3 scripts/sim/run_all.py --random 50000 --vectors 100000
 """
 
 import argparse
@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = HERE.parent.parent
 PY = sys.executable
 PLATFORM = os.environ.get("TESTFLOAT_PLATFORM", "Linux-x86_64-GCC")
 
@@ -105,7 +105,7 @@ def main():
         if not allow_build:
             print(
                 "ERROR: testfloat_gen is missing and --no-build was given\n"
-                "run scripts/build_testfloat.sh or omit --no-build",
+                "run scripts/sim/build_testfloat.sh or omit --no-build",
                 file=sys.stderr,
             )
             return 2

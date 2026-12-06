@@ -3,10 +3,10 @@
 
 TestFloat's `testfloat_gen` produces f16/f32 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
-are simulated with scripts/tb_fmul.sv and compared bit-for-bit.
+are simulated with scripts/sim/tb_fmul.sv and compared bit-for-bit.
 
 TestFloat 3e has arithmetic only for f16/f32 (bf16 is conversion-only), so
-bf16/tf32 remain covered by scripts/check_fmul.py.
+bf16/tf32 remain covered by scripts/sim/check_fmul.py.
 
 Domains:
   v1: normal inputs/results, RTZ
@@ -19,10 +19,10 @@ Domains:
       compared against TestFloat too.
 
 Examples:
-  scripts/build_testfloat.sh
-  python3 scripts/check_testfloat.py
-  python3 scripts/check_testfloat.py --version v3 --format fp32 --vectors 100000
-  python3 scripts/check_testfloat.py --build
+  scripts/sim/build_testfloat.sh
+  python3 scripts/sim/check_testfloat.py
+  python3 scripts/sim/check_testfloat.py --version v3 --format fp32 --vectors 100000
+  python3 scripts/sim/check_testfloat.py --build
 """
 
 import argparse
@@ -36,7 +36,7 @@ import check_fmul as base
 import fmul_ref as ref
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = HERE.parent.parent
 PLATFORM = os.environ.get("TESTFLOAT_PLATFORM", "Linux-x86_64-GCC")
 DEFAULT_BIN = (
     ROOT
@@ -68,7 +68,7 @@ def find_binary(path):
     if not binary.is_file():
         raise SystemExit(
             f"missing {binary}\n"
-            "run `scripts/build_testfloat.sh` or pass --build/--binary"
+            "run `scripts/sim/build_testfloat.sh` or pass --build/--binary"
         )
     return binary
 

@@ -23,11 +23,11 @@ synth_fmul.py.
 
 Examples:
 
-  python3 scripts/download.py
-  python3 scripts/download.py --tech asap7
-  python3 scripts/download.py --tech all --force
-  python3 scripts/download.py --tech asap7 --db /path/to/asap7_dbs
-  proxychains4 -q python3 scripts/download.py --tech asap7
+  python3 scripts/syn/download.py
+  python3 scripts/syn/download.py --tech asap7
+  python3 scripts/syn/download.py --tech all --force
+  python3 scripts/syn/download.py --tech asap7 --db /path/to/asap7_dbs
+  proxychains4 -q python3 scripts/syn/download.py --tech asap7
 """
 
 import argparse
@@ -39,7 +39,8 @@ import subprocess
 import sys
 import urllib.request
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
 DEFAULT_CACHE = os.path.join(ROOT, ".cache")
 
 ORFS = ("https://raw.githubusercontent.com/The-OpenROAD-Project/"
@@ -297,12 +298,12 @@ def main():
 
     print("\nnext:")
     for tech in techs:
-        print(f"  python3 scripts/synth_fmul.py --tech {tech} "
+        print(f"  python3 scripts/syn/synth_fmul.py --tech {tech} "
               "--tool openroad --jobs 4")
         dbs = sorted(name for name in os.listdir(os.path.join(cache, tech))
                      if name.endswith(".db"))
         if dbs:
-            print(f"  python3 scripts/synth_fmul.py --tech {tech} "
+            print(f"  python3 scripts/syn/synth_fmul.py --tech {tech} "
                   "--tool dc --jobs 4")
         else:
             print(f"  ({tech}: DC needs .db files; pass --db or use --dc-lib)")

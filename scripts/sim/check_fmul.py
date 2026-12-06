@@ -9,14 +9,14 @@ per-version differences are described by VERSIONS below:
     v3: normal/subnormal inputs, normal/subnormal/zero outputs, all five modes
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
-(scripts/tb_fmul.sv) and compared bit-for-bit against the exact reference
+(scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
 model in fmul_ref.py.
 
 Examples:
     mill --no-daemon fpu.run
-    python3 scripts/check_fmul.py
-    python3 scripts/check_fmul.py --version v3 --format fp16
-    python3 scripts/check_fmul.py --build
+    python3 scripts/sim/check_fmul.py
+    python3 scripts/sim/check_fmul.py --version v3 --format fp16
+    python3 scripts/sim/check_fmul.py --build
 """
 
 import argparse
@@ -35,7 +35,7 @@ from pathlib import Path
 import fmul_ref as ref
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = HERE.parent.parent
 TB = HERE / "tb_fmul.sv"
 WORK = ROOT / "out" / "fmul_tests"
 SIMULATOR = "iverilog"
