@@ -7,3 +7,4 @@ __pycache__/
 .scalafmt.conf
 synth/
 .cache/
+*.log
