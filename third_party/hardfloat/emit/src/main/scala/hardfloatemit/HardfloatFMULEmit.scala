@@ -46,8 +46,9 @@ class HardfloatFMULEmitter(
   mul.io.a := _root_.hardfloat.recFNFromFN(expWidth, sigWidth, coreA)
   mul.io.b := _root_.hardfloat.recFNFromFN(expWidth, sigWidth, coreB)
   mul.io.roundingMode := hfRm
-  // 0 = detect tininess after rounding, same convention as fudian.
-  mul.io.detectTininess := 0.U
+  // hardfloat: 0 = before rounding, 1 = after rounding.  The local
+  // TininessMode enum uses the same encoding, so pass it through.
+  mul.io.detectTininess := io.tininessMode.asUInt
 
   val coreRes = _root_.hardfloat.fNFromRecFN(
     expWidth,
@@ -65,7 +66,6 @@ class HardfloatFMULEmitter(
   io.flags_overflow := flags(2)
   io.flags_underflow := flags(1)
   io.flags_inexact := flags(0)
-  dontTouch(io.tininessMode)
 }
 
 object HardfloatFMULEmit extends App {
