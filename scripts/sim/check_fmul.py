@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Regression runner for all discovered FMul versions (V1..V6, ...).
+"""Regression runner for all discovered FMul versions (V1..V6, fudian,
+hardfloat).
 
 One vector generator and one evaluator are shared by all versions; the
 per-version differences are described by VERSIONS below:
@@ -8,6 +9,8 @@ per-version differences are described by VERSIONS below:
     v2: normal inputs, normal outputs, all five rounding modes
     v3: normal/subnormal inputs, normal/subnormal/zero outputs, all five modes
     v4+: full input/output domain; v5+ also checks the exception flags
+    fudian/hardfloat: emitted external RTL, full domain; TestFloat also
+                      compares their exception flags
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
@@ -23,6 +26,7 @@ Examples:
 import argparse
 from array import array
 import concurrent.futures
+import glob
 import multiprocessing
 import os
 import random
@@ -77,7 +81,29 @@ def _profile(version):
     )
 
 
-VERSIONS = {v: _profile(v) for v in discover_versions()}
+def _external_profile(version):
+    """Profiles for emitted foreign implementations (fudian/hardfloat)."""
+    return dict(
+        module="",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
+        output_cats={"normal", "subnormal", "zero", "inf", "nan", "overflow"},
+        normal_only=False,
+        mode_invariant=False,
+        rtz_only=False,
+        subnormal_vectors=True,
+        special_vectors=True,
+        full_domain=True,
+        canonical_nan=True,
+        check_flags=True,
+    )
+
+
+_DISCOVERED = discover_versions(include_fudian=True, include_hardfloat=True, include_cvfpu=True)
+VERSIONS = {
+    v: (_profile(v) if v.startswith("v") else _external_profile(v))
+    for v in _DISCOVERED
+}
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +381,8 @@ BUILD_LOCKS = {}
 
 
 def run_dut_verilator(
-    module, dut, work, width, vecs, rm_start=0, rm_count=5, data=None,
-    show_flags=False, tininess=1
+    module, duts, work, width, vecs, rm_start=0, rm_count=5, data=None,
+    show_flags=False, tininess=1, incdirs=()
 ):
     """Fast combinational simulation via Verilator."""
     if shutil.which("verilator") is None:
@@ -380,14 +406,16 @@ def run_dut_verilator(
     with BUILD_LOCKS.setdefault(str(work), threading.Lock()):
         if not cpp.exists() or cpp.read_text() != cpp_text:
             cpp.write_text(cpp_text)
-        inputs = [cpp, tmpl_path, dut]
+        inputs = [cpp, tmpl_path, *duts]
         stale = not exe.exists() or any(
             exe.stat().st_mtime < p.stat().st_mtime for p in inputs
         )
         if stale:
             cmd = [
                 "verilator", "--cc", "--exe", "--build", "--top-module", module,
-                "-Mdir", str(obj), "-o", "sim", str(cpp), str(dut),
+                "-Mdir", str(obj), "-o", "sim", str(cpp),
+                *[f"-I{d}" for d in incdirs],
+                *[str(d) for d in duts],
                 "-CFLAGS", "-O3", "-Wno-fatal",
             ]
             cp = subprocess.run(cmd, cwd=data, text=True, capture_output=True)
@@ -432,19 +460,43 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
     elif shutil.which("iverilog") is None:
         raise SystemExit("iverilog not found (install Icarus Verilog)")
 
-    module = VERSIONS[version]["module"]
-    dut = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
-    if not dut.exists():
-        raise SystemExit(
-            f"missing {dut}\nrun `mill --no-daemon fpu.run` or pass --build"
-        )
+    if version in ("fudian", "hardfloat"):
+        module = ("FudianFMUL_" if version == "fudian"
+                  else "HardfloatFMUL_") + fmt_name
+        ext_dir = ROOT / "third_party" / version / "generated" / "sv" / fmt_name
+        duts = sorted(Path(p) for p in glob.glob(str(ext_dir / "*.sv")))
+        incdirs = ()
+        if not duts:
+            raise SystemExit(
+                f"missing {ext_dir}/*.sv\n"
+                f"run `mill --no-daemon emit.run` in third_party/{version}"
+            )
+    elif version == "cvfpu":
+        module = f"CvfpuFMUL_{fmt_name}"
+        # The cvfpu filelist also gives the compile order for its packages.
+        flist = ROOT / "third_party" / "cvfpu" / "filelist.f"
+        duts = [ROOT / p.strip() for p in flist.read_text().splitlines()
+                if p.strip() and not p.strip().startswith("#")]
+        incdirs = (ROOT / "third_party" / "cvfpu" / "cvfpu" /
+                   "src" / "common_cells" / "include",)
+        if not all(p.is_file() for p in duts):
+            raise SystemExit(f"missing CVFPU sources from {flist}")
+    else:
+        module = VERSIONS[version]["module"]
+        dut = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
+        if not dut.exists():
+            raise SystemExit(
+                f"missing {dut}\nrun `mill --no-daemon fpu.run` or pass --build"
+            )
+        duts = [dut]
+        incdirs = ()
 
     work = WORK / version / fmt_name
     data = work if data_tag is None else work / data_tag
     if SIMULATOR == "verilator":
         return run_dut_verilator(
-            module, dut, work, f["width"], vecs, rm_start, rm_count, data,
-            show_flags, tininess
+            module, duts, work, f["width"], vecs, rm_start, rm_count, data,
+            show_flags, tininess, incdirs
         )
     data.mkdir(parents=True, exist_ok=True)
     hexw = f["width"] // 4
@@ -461,7 +513,8 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         "-o",
         str(exe),
         str(TB),
-        str(dut),
+        *[f"-I{d}" for d in incdirs],
+        *[str(d) for d in duts],
     ]
     cp = subprocess.run(cmd, cwd=data, text=True, capture_output=True)
     if cp.returncode != 0:

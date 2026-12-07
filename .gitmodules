@@ -10,3 +10,6 @@
 [submodule "third_party/hardfloat/hardfloat"]
 	path = third_party/hardfloat/hardfloat
 	url = https://github.com/ucb-bar/berkeley-hardfloat.git
+[submodule "third_party/cvfpu/cvfpu"]
+	path = third_party/cvfpu/cvfpu
+	url = https://github.com/openhwgroup/cvfpu.git

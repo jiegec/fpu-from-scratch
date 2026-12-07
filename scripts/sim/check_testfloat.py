@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run FMul V1/V2/V3/V4/V5 against Berkeley TestFloat vectors.
+"""Run FMul V1..V6, fudian, and hardfloat against Berkeley TestFloat vectors.
 
 TestFloat's `testfloat_gen` produces f16/f32 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
@@ -17,6 +17,8 @@ Domains:
       compared as "is NaN", ignoring payload and sign.
   v5: same result domain as v4; under Verilator, the five exception flags are
       compared against TestFloat too.
+  fudian: same result domain as v5; fixed after-rounding tininess.
+  hardfloat: same result domain as v5; both before/after tininess.
 
 Examples:
   scripts/sim/build_testfloat.sh

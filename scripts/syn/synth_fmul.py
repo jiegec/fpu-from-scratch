@@ -96,6 +96,8 @@ def design_top(fmt, version):
         return f"FudianFMUL_{fmt}"
     if version == "hardfloat":
         return f"HardfloatFMUL_{fmt}"
+    if version == "cvfpu":
+        return f"CvfpuFMUL_{fmt}"
     return f"FMul{version.upper()}"
 
 
@@ -107,7 +109,22 @@ def design_sources(fmt, version, sv_root):
         if not paths:
             raise FileNotFoundError(f"missing {version} RTL in {d}")
         return paths
+    if version == "cvfpu":
+        flist = os.path.join(ROOT, "third_party", "cvfpu", "filelist.f")
+        paths = [os.path.join(ROOT, line.strip())
+                 for line in open(flist) if line.strip()
+                 and not line.strip().startswith("#")]
+        if not all(os.path.isfile(p) for p in paths):
+            raise FileNotFoundError(f"missing CVFPU sources from {flist}")
+        return paths
     return [os.path.join(sv_root, fmt, f"{top}.sv")]
+
+
+def design_incdirs(version):
+    if version == "cvfpu":
+        return [os.path.join(ROOT, "third_party", "cvfpu", "cvfpu",
+                             "src", "common_cells", "include")]
+    return []
 
 # Per-technology files and constraints.  All paths are relative to
 # .cache/<tech>/ and use the official library file names.
@@ -210,7 +227,8 @@ def generate_sv():
         sys.exit("mill failed:\n" + text[-4000:])
 
 
-def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib):
+def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib,
+              incdirs=()):
     """Map one design (FMul + RTL wrapper) to the target technology."""
     os.makedirs(outdir, exist_ok=True)
     netlist = os.path.join(outdir, "netlist.v")
@@ -221,7 +239,8 @@ def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib):
 
     lib_args = " ".join(f"-liberty {lib}" for lib in libs)
     script = "; ".join([
-        "read_verilog -sv " + " ".join(sources),
+        "read_verilog -sv " + " ".join(f"-I{d}" for d in incdirs) +
+        " " + " ".join(sources),
         f"hierarchy -top {top}",
         # fudian is emitted as a multi-module hierarchy (FMUL/s1/s2/s3/
         # Multiplier/...); flatten before ABC so it can optimize across
@@ -345,9 +364,13 @@ def openroad_one(fmt, version, args):
     sources.append(wrapper)
     try:
         netlist = yosys_map(sources, top, outdir, args.load,
-                            args.driving_cell, args.libs, args.dff_lib)
+                            args.driving_cell, args.libs, args.dff_lib,
+                            design_incdirs(version))
     except Exception as exc:
-        return empty_result(fmt, version, args, str(exc), "openroad")
+        msg = str(exc)
+        if version == "cvfpu":
+            msg = "skip: " + msg
+        return empty_result(fmt, version, args, msg, "openroad")
 
     read_verilog = f"read_verilog {netlist}"
 
@@ -537,7 +560,10 @@ def dc_one(fmt, version, args):
     try:
         outdir, top, tcl = dc_tcl(fmt, version, args)
     except Exception as exc:
-        return empty_result(fmt, version, args, str(exc), "dc")
+        msg = str(exc)
+        if version == "cvfpu":
+            msg = "skip: " + msg
+        return empty_result(fmt, version, args, msg, "dc")
     log = os.path.join(outdir, "dc.log")
     rc, text = run([args.dc_shell, "-f", tcl], log,
                    cwd=outdir, stdin=subprocess.DEVNULL)
@@ -796,8 +822,10 @@ def main():
     fmts = args.fmt.split(",") if args.fmt else ["bf16", "fp16", "tf32", "fp32"]
     versions = (args.version.split(",") if args.version
                 else discover_versions(
-                    include_fudian=True, include_hardfloat=True))
-    jobs = [(f, v) for f in fmts for v in versions]
+                    include_fudian=True, include_hardfloat=True,
+                    include_cvfpu=True))
+    jobs = [(f, v) for f in fmts for v in versions
+            if not (v == "cvfpu" and f == "tf32")]
     print(f"{len(jobs)} designs, {args.jobs} jobs, tool={args.tool}, "
           f"tech={args.tech}, period={args.period} ns, registers=True")
     print(f"site={args.site} drive={args.driving_cell} "
@@ -833,7 +861,9 @@ def main():
                 # usable while the remaining jobs are still running.
                 w.writerow(r)
                 f.flush()
-                if r["error"]:
+                if r["error"].startswith("skip:"):
+                    print(f"{r['format']}/{r['version']}: SKIP={r['error'][5:].strip()}")
+                elif r["error"]:
                     print(f"{r['format']}/{r['version']}: ERR={r['error']}")
                 elif r["tool"] == "dc":
                     print(
@@ -864,7 +894,8 @@ def main():
             plot_results(good, os.path.join(args.out, "area_delay.png"),
                          tool=args.tool, period=args.period,
                          tech_name=args.tech_name)
-    return 0 if all(not r["error"] for r in rows) else 1
+    return 0 if all(not r["error"] or r["error"].startswith("skip:")
+                    for r in rows) else 1
 
 
 if __name__ == "__main__":

@@ -2,7 +2,8 @@
 
 The scripts used to carry separate hard-coded version lists.  This module is
 the single place that decides which versions are available, so adding a new
-`FMulVn.scala` (or regenerating fudian) is enough for all scripts to see it.
+`FMulVn.scala` (or regenerating fudian/hardfloat) is enough for all scripts to
+see it.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FMUL_SRC = ROOT / "fpu" / "src" / "fpu"
 FUDIAN_SV = ROOT / "third_party" / "fudian" / "generated" / "sv"
 HARDFLOAT_SV = ROOT / "third_party" / "hardfloat" / "generated" / "sv"
+CVFPU_RTL = ROOT / "third_party" / "cvfpu" / "rtl" / "cvfpu_fmul.sv"
 
 
 def version_key(version: str):
@@ -25,6 +27,8 @@ def version_key(version: str):
         return (2, 0, version)
     if version == "hardfloat":
         return (2, 1, version)
+    if version == "cvfpu":
+        return (2, 2, version)
     return (1, 0, version)
 
 
@@ -46,12 +50,20 @@ def hardfloat_available() -> bool:
     return any(HARDFLOAT_SV.glob("*/HardfloatFMUL_*.sv"))
 
 
+def cvfpu_available() -> bool:
+    return CVFPU_RTL.is_file()
+
+
 def discover_versions(
-    include_fudian: bool = False, include_hardfloat: bool = False
+    include_fudian: bool = False,
+    include_hardfloat: bool = False,
+    include_cvfpu: bool = False,
 ) -> list[str]:
     versions = discover_fmul_versions()
     if include_fudian and fudian_available():
         versions.append("fudian")
     if include_hardfloat and hardfloat_available():
         versions.append("hardfloat")
+    if include_cvfpu and cvfpu_available():
+        versions.append("cvfpu")
     return versions

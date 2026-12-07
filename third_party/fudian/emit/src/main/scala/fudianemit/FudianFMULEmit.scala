@@ -34,10 +34,18 @@ class FudianFMULEmitter(
   val coreA = if (lowPad == 0) io.a else io.a(width - 1, lowPad)
   val coreB = if (lowPad == 0) io.b else io.b(width - 1, lowPad)
 
+  // Local FMulIO: RNE=0, RTZ=1, RUP=2, RDN=3, RNA=4.
+  // fudian: RNE=0, RTZ=1, RDN=2, RUP=3, RMM=4.  Only RUP/RDN are swapped.
+  val fdRm = Mux(
+    io.roundingMode === 2.U,
+    3.U(3.W),
+    Mux(io.roundingMode === 3.U, 2.U(3.W), io.roundingMode)
+  )
+
   val fmul = Module(new _root_.fudian.FMUL(expWidth, precision))
   fmul.io.a := coreA
   fmul.io.b := coreB
-  fmul.io.rm := io.roundingMode
+  fmul.io.rm := fdRm
 
   io.res :=
     (if (lowPad == 0) fmul.io.result
