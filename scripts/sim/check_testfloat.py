@@ -36,7 +36,7 @@ from pathlib import Path
 
 import check_ref as base
 import fp_ref as ref
-from versions import qualify_version, version_key
+from versions import version_key
 
 PROFILES = {**base.MUL_VERSIONS, **base.FADD_VERSIONS}
 
@@ -273,8 +273,8 @@ def main():
     )
     args = ap.parse_args()
 
-    if args.version != "all":
-        args.version = qualify_version("fmul", args.version)
+    if args.version != "all" and "." not in args.version:
+        ap.error("--version must be canonical, e.g. fmul.v1 or fadd.v1")
 
     base.VERSIONS = PROFILES
     if args.version != "all" and args.version not in PROFILES:

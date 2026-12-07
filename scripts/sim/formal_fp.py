@@ -44,8 +44,7 @@ ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "formal"
 
 sys.path.insert(0, str(HERE.parent))
-from versions import (discover_fmul_versions, discover_fadd_versions,
-                      split_version, qualify_version, version_key)
+from versions import discover_versions, split_version, version_key
 
 FORMATS = {
     "bf16": dict(width=16, eBits=8, sBits=8, expHi=14, expLo=7),
@@ -260,8 +259,7 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     all_versions = sorted(
-        set(discover_fmul_versions()) |
-        {v for v in discover_fadd_versions()
+        {v for v in discover_versions()
          if split_version(v)[1].startswith("v")},
         key=version_key,
     )
@@ -282,7 +280,8 @@ def main():
     if args.version == "all":
         versions = all_versions
     else:
-        args.version = qualify_version("fmul", args.version)
+        if "." not in args.version:
+            ap.error("--version must be canonical, e.g. fmul.v1 or fadd.v1")
         if args.version not in all_versions:
             ap.error(f"unknown version: {args.version}")
         versions = [args.version]

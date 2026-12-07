@@ -46,8 +46,7 @@ WORK = ROOT / "out" / "fmul_tests"
 SIMULATOR = "iverilog"
 
 sys.path.insert(0, str(HERE.parent))
-from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
-                      discover_fadd_versions, qualify_version, split_version,
+from versions import (GENERATOR_COMMANDS, discover_versions, split_version,
                       supports_format, version_key)
 
 
@@ -106,26 +105,23 @@ def _external_profile(version):
     )
 
 
-_DISCOVERED = discover_fmul_versions(include_fudian=True, include_hardfloat=True, include_cvfpu=True)
-VERSIONS = {
-    v: (_profile(v) if split_version(v)[1].startswith("v")
-        else _external_profile(v))
-    for v in _DISCOVERED
-}
-MUL_VERSIONS = VERSIONS
+_DISCOVERED = discover_versions(
+    include_fudian=True, include_hardfloat=True, include_cvfpu=True)
 
 
 def _fadd_profile(version):
-    # FAddV1: positive normal operands, RTZ, normal results only.
+    # FAddV1 is RTZ-only; V2+ support all five rounding modes.
     _, local = split_version(version)
+    n = int(local[1:])
     return dict(
         module=f"FAdd{local.upper()}",
-        tb_modes=[("rz", 1)],
+        tb_modes=([("rz", 1)] if n == 1 else
+                  [(mode, bit) for bit, mode in ref.MODES]),
         input_kinds={"normal"},
         output_cats={"normal"},
         normal_only=False,
-        mode_invariant=True,
-        rtz_only=True,
+        mode_invariant=n == 1,
+        rtz_only=n == 1,
         subnormal_vectors=False,
         special_vectors=False,
         full_domain=False,
@@ -155,12 +151,16 @@ def _external_add_profile(version):
     )
 
 
-FADD_VERSIONS = {}
-for _v in discover_fadd_versions():
-    if split_version(_v)[1].startswith("v"):
-        FADD_VERSIONS[_v] = _fadd_profile(_v)
-    else:
-        FADD_VERSIONS[_v] = _external_add_profile(_v)
+MUL_VERSIONS = {
+    v: (_profile(v) if split_version(v)[1].startswith("v")
+        else _external_profile(v))
+    for v in _DISCOVERED if split_version(v)[0] == "fmul"
+}
+FADD_VERSIONS = {
+    v: (_fadd_profile(v) if split_version(v)[1].startswith("v")
+        else _external_add_profile(v))
+    for v in _DISCOVERED if split_version(v)[0] == "fadd"
+}
 VERSIONS = {**MUL_VERSIONS, **FADD_VERSIONS}
 
 
@@ -747,8 +747,8 @@ def main():
     )
     args = ap.parse_args()
 
-    if args.version != "all":
-        args.version = qualify_version("fmul", args.version)
+    if args.version != "all" and "." not in args.version:
+        ap.error("--version must be canonical, e.g. fmul.v1 or fadd.v1")
 
     if args.build:
         build_rtl()

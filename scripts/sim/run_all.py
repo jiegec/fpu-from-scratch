@@ -29,8 +29,7 @@ PY = sys.executable
 PLATFORM = os.environ.get("TESTFLOAT_PLATFORM", "Linux-x86_64-GCC")
 
 sys.path.insert(0, str(HERE.parent))
-from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
-                      discover_fadd_versions, split_version)
+from versions import GENERATOR_COMMANDS, discover_versions, split_version
 
 
 def run(cmd):
@@ -40,14 +39,11 @@ def run(cmd):
 
 def have_rtl():
     rtl = []
-    for version in discover_fmul_versions():
-        _, local = split_version(version)
+    for version in discover_versions():
+        family, local = split_version(version)
         if local.startswith("v"):
-            rtl.append((version, f"FMulV{local[1:]}.sv"))
-    for version in discover_fadd_versions():
-        _, local = split_version(version)
-        if local.startswith("v"):
-            rtl.append((version, f"FAddV{local[1:]}.sv"))
+            prefix = "FMul" if family == "fmul" else "FAdd"
+            rtl.append((version, f"{prefix}V{local[1:]}.sv"))
     return bool(rtl) and all(
         (ROOT / "generated" / "sv" / fmt / name).is_file()
         for fmt in ("fp32", "tf32", "fp16", "bf16")

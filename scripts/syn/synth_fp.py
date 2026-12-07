@@ -81,8 +81,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
-                      discover_fadd_versions, qualify_version, split_version,
+from versions import (GENERATOR_COMMANDS, discover_versions, split_version,
                       supports_format, version_key)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -796,12 +795,14 @@ def main():
 
     fmts = args.fmt.split(",") if args.fmt else ["bf16", "fp16", "tf32", "fp32"]
     if args.version:
-        versions = [qualify_version("fmul", v)
-                    for v in args.version.split(",")]
+        versions = args.version.split(",")
     else:
-        versions = discover_fmul_versions(
-            include_fudian=True, include_hardfloat=True,
+        versions = discover_versions(
+            "fmul", include_fudian=True, include_hardfloat=True,
             include_cvfpu=True)
+    for v in versions:
+        if "." not in v:
+            sys.exit(f"version {v!r} is not canonical; use fmul.vN or fadd.vN")
     families = {split_version(v)[0] for v in versions}
     if len(families) != 1:
         sys.exit("mixed FMul/FAdd versions; run one family at a time")
