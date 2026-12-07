@@ -4,10 +4,13 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FAdd V2: positive normal operands only, with five rounding modes.
+/** FAdd V2: positive normal operands and normal results only, with five
+  * rounding modes.
   *
-  * Compared with V1, V2 adds round/sticky (RS) bits and supports RNE, RUP, RDN,
-  * and RNA in addition to RTZ. Overflow is ignored.
+  * Compared with V1, V2 keeps two rounding bits for every discarded part:
+  * `roundBit` is the first discarded bit (half an LSB), and `stickyBit` is the
+  * OR of all lower discarded bits.  This is enough for RNE, RUP, RDN, and RNA
+  * in addition to RTZ.  Overflow is ignored.
   */
 class FAddV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -18,8 +21,9 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Sort A and B by exponent: the larger becomes X, the smaller becomes Y.
-      // so expX >= expY.
+      // Sort A and B by exponent: the larger becomes X, the smaller becomes Y,
+      // so expX >= expY.  signX/signY are 1 bit, expX/expY are eBits, and
+      // manX/manY are mBits.
       val signX = Wire(UInt(1.W))
       val expX = Wire(UInt(fmt.eBits.W))
       val manX = Wire(UInt(fmt.mBits.W))
@@ -59,12 +63,15 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Align Y to match the exponent X: right shift Y by expXActual - expYActual
+      // Align Y to X: right-shift Y by expXActual - expYActual.
+      // rightShift: UInt(eBits).
       val rightShift = (step1.expXActual - step1.expYActual).asUInt
-      // Compute the mantissa part: the low bits of manYActual are dropped and contribute to roundBit and stickyBit.
+      // manYAfterShift: mBits + 1.  The shifted-out part of Y contributes
+      // `roundBit` (the first discarded bit) and `stickyBit` (the OR of all
+      // lower discarded bits).
       val manYAfterShift = step1.manYActual >> rightShift
 
-      // round = step1.manYActual (rightShift - 1).
+      // roundBit is Y's first discarded bit, at position rightShift - 1.
       val roundBit = WireInit(false.B)
       for (i <- 0 until (fmt.mBits + 1)) {
         when(rightShift === (i + 1).U) {
@@ -72,63 +79,63 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      // stickyBit = all manYActual bits below (index < rightShift - 1)
+      // stickyBit is the OR of all Y bits below the round bit.
       val stickyBit = (Seq
         .tabulate(fmt.mBits + 1) { i =>
           Mux(rightShift > (i + 1).U, step1.manYActual(i), false.B)
         })
         .reduce(_ || _)
 
-      // Sum up the mantissa after shift.
-      // Use +& to handle potential carry.
-      // width: mBits + 2 bits
+      // Add the aligned mantissas.  +& preserves the carry bit, so sum is
+      // mBits + 2 bits wide.
       val sum = step1.manXActual +& manYAfterShift
     }
   }
 
   val step3 = prefix("step3") {
     new {
-      // Normalize the sum into [1, 2).
-      //
-      // If the sum is in [2, 4), the carry bit is set: shift right by one
-      // (dropping the low bit is okay for RTZ) and increment the exponent.
+      // Normalize the sum into [1, 2).  carry = sum[mBits + 1] is set when the
+      // sum is in [2, 4).
       //
       // Example with mBits = 2: 1.10b + 1.10b = 11.00b.
       // sum = 0b110 + 0b110 = 0b1100, carry = sum[3] = 1,
       // resMan = sum[2:1] = 0b10, expAdj = expXActual + 1.
       val carry = step2.sum(fmt.mBits + 1)
-      // resMan: mBits bits, without the leading one.  It is
+      // resMan: mBits, without the leading one.  It is
       // sum[mBits : 1] when carry == 1 and sum[mBits - 1 : 0] otherwise.
-      val resManRaw = Mux(
+      val resMan = Mux(
         carry,
         step2.sum(fmt.mBits, 1),
         step2.sum(fmt.mBits - 1, 0)
       )
-      // When carry == 1, sum[0] is the discarded bit after the addition.
-      // Otherwise the discarded bits are the ones shifted out of Y.
+      // When carry == 1, sum[0] is the first discarded bit after the
+      // addition; otherwise the first discarded bit comes from Y's alignment.
       val roundBit = Mux(carry, step2.sum(0), step2.roundBit)
-      // When carry == 1 the old aligned round bit is itself below sum[0].
+      // When carry == 1, Y's old round bit is below sum[0], so it becomes
+      // sticky.
       val stickyBit =
         Mux(carry, step2.stickyBit | step2.roundBit, step2.stickyBit)
+      // Decide whether to increment the truncated mantissa.  increment is
+      // 1 bit; it may carry out of the mantissa.
       val increment = FMul.roundingLogic(
         io.roundingMode,
         step1.signA,
         roundBit,
         stickyBit,
-        resManRaw(0)
+        resMan(0)
       )
-      val resManPlus = resManRaw +& increment
+      // resManAfterPlus: mBits + 1.
+      val resManAfterPlus = resMan +& increment
 
-      // Rounding may carry out of the mantissa and increment the exponent.
-      // Note that carry and roundCarry cannot happen at the same time.
-      val roundCarry = resManPlus(fmt.mBits)
-      val resMan =
-        Mux(roundCarry, 0.U(fmt.mBits.W), resManPlus(fmt.mBits - 1, 0))
+      // On mantissa carry, clear the mantissa and increment the exponent.
+      // resManFinal: mBits.
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
 
-      // expAdj: eBits signed bits.
-      // Underflow/overflow are ignored.
+      // expAdj: SInt(eBits).  Underflow/overflow are ignored.
       val expAdj =
-        Mux(carry || roundCarry, step1.expXActual + 1.S, step1.expXActual)
+        Mux(carry || carryAfterPlus, step1.expXActual + 1.S, step1.expXActual)
     }
   }
 
@@ -146,7 +153,7 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
         // Keep the low eBits bits as the exponent field; results outside the
         // normal range are not handled here.
         resExp.asUInt(fmt.eBits - 1, 0),
-        step3.resMan
+        step3.resManFinal
       )
 
       // Not implemented.

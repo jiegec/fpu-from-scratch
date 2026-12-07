@@ -4,7 +4,7 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FAdd V1: positive normal operands only.
+/** FAdd V1: positive normal operands and normal results only.
   *
   * Implements round-toward-zero (RTZ); the `roundingMode` input is ignored.
   * Overflow is not detected or saturated.
@@ -18,8 +18,9 @@ class FAddV1(val fmt: FloatFmt) extends RawModule {
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Sort A and B by exponent: the larger becomes X, the smaller becomes Y.
-      // so expX >= expY.
+      // Sort A and B by exponent: the larger becomes X, the smaller becomes Y,
+      // so expX >= expY.  signX/signY are 1 bit, expX/expY are eBits, and
+      // manX/manY are mBits.
       val signX = Wire(UInt(1.W))
       val expX = Wire(UInt(fmt.eBits.W))
       val manX = Wire(UInt(fmt.mBits.W))
@@ -59,37 +60,35 @@ class FAddV1(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Align Y to match the exponent X: right shift Y by expXActual - expYActual
-      val rightShift = step1.expXActual - step1.expYActual
-      // Since the rounding mode is RTZ, and both operands are positive: the bits dropped do not contribute to the result.
-      val manYAfterShift = step1.manYActual >> rightShift.asUInt
-      // Sum up the mantissa after shift.
-      // Use +& to handle potential carry.
-      // width: mBits + 2 bits
+      // Align Y to X: right-shift Y by expXActual - expYActual.
+      // rightShift: UInt(eBits).
+      val rightShift = (step1.expXActual - step1.expYActual).asUInt
+      // manYAfterShift: mBits + 1.  V1 is RTZ, so the bits shifted out of Y
+      // are simply discarded.
+      val manYAfterShift = step1.manYActual >> rightShift
+      // Add the aligned mantissas.  +& preserves the carry bit, so sum is
+      // mBits + 2 bits wide.
       val sum = step1.manXActual +& manYAfterShift
     }
   }
 
   val step3 = prefix("step3") {
     new {
-      // Normalize the sum into [1, 2).
-      //
-      // If the sum is in [2, 4), the carry bit is set: shift right by one
-      // (dropping the low bit is okay for RTZ) and increment the exponent.
+      // Normalize the sum into [1, 2).  carry = sum[mBits + 1] is set when the
+      // sum is in [2, 4).
       //
       // Example with mBits = 2: 1.10b + 1.10b = 11.00b.
       // sum = 0b110 + 0b110 = 0b1100, carry = sum[3] = 1,
       // resMan = sum[2:1] = 0b10, expAdj = expXActual + 1.
       val carry = step2.sum(fmt.mBits + 1)
-      // resMan: mBits bits, without the leading one.  It is
+      // resMan: mBits, without the leading one.  It is
       // sum[mBits : 1] when carry == 1 and sum[mBits - 1 : 0] otherwise.
       val resMan = Mux(
         carry,
         step2.sum(fmt.mBits, 1),
         step2.sum(fmt.mBits - 1, 0)
       )
-      // expAdj: eBits signed bits.
-      // Underflow/overflow are ignored.
+      // expAdj: SInt(eBits).  Underflow/overflow are ignored.
       val expAdj = Mux(carry, step1.expXActual + 1.S, step1.expXActual)
     }
   }
