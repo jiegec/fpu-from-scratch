@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FMUL_SRC = ROOT / "fpu" / "src" / "fpu"
 FUDIAN_SV = ROOT / "third_party" / "fudian" / "generated" / "sv"
+HARDFLOAT_SV = ROOT / "third_party" / "hardfloat" / "generated" / "sv"
 
 
 def version_key(version: str):
@@ -22,6 +23,8 @@ def version_key(version: str):
         return (0, int(m.group(1)), m.group(2))
     if version == "fudian":
         return (2, 0, version)
+    if version == "hardfloat":
+        return (2, 1, version)
     return (1, 0, version)
 
 
@@ -39,8 +42,16 @@ def fudian_available() -> bool:
     return any(FUDIAN_SV.glob("*/FudianFMUL_*.sv"))
 
 
-def discover_versions(include_fudian: bool = False) -> list[str]:
+def hardfloat_available() -> bool:
+    return any(HARDFLOAT_SV.glob("*/HardfloatFMUL_*.sv"))
+
+
+def discover_versions(
+    include_fudian: bool = False, include_hardfloat: bool = False
+) -> list[str]:
     versions = discover_fmul_versions()
     if include_fudian and fudian_available():
         versions.append("fudian")
+    if include_hardfloat and hardfloat_available():
+        versions.append("hardfloat")
     return versions

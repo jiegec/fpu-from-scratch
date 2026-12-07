@@ -1,0 +1,33 @@
+package build
+
+import mill._
+import mill.scalalib._
+
+object versions {
+  val chisel = "7.17.0"
+  val scala = "2.13.18"
+}
+
+trait CommonModule extends ScalaModule {
+  def scalaVersion = versions.scala
+  def mvnDeps = Seq(
+    mvn"org.chipsalliance::chisel:${versions.chisel}"
+  )
+  def scalacPluginMvnDeps = Seq(
+    mvn"org.chipsalliance:::chisel-plugin:${versions.chisel}"
+  )
+  override def scalacOptions =
+    Seq("-deprecation", "-feature", "-language:reflectiveCalls")
+}
+
+/** Upstream hardfloat library (the submodule lives in ./hardfloat; its
+  * sources are in ./hardfloat/hardfloat/src/main/scala).
+  */
+object hardfloat extends CommonModule {
+  override def sourcesFolders = Seq("hardfloat/src/main/scala")
+}
+
+/** Emitter for a raw-IEEE-in/raw-IEEE-out hardfloat MulRecFN. */
+object emit extends CommonModule {
+  override def moduleDeps = Seq(hardfloat)
+}
