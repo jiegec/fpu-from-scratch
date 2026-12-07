@@ -135,14 +135,12 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       val roundBit = Wire(Bool())
       val stickyBit = Wire(Bool())
 
-      // At the same time, compute if the result expMulAdj is less than eMin.
-      // to detect subnormal output.
-      // This is prelimiary, since rounding may still
-      // produce the smallest normal.
+      // Compute the subnormal decision and shift amount here, in parallel
+      // with the product normalization.  The subnormal result is provisional
+      // because rounding may still promote it to the smallest normal.
       val outputSubnormal = Wire(Bool())
-      // rightShift: UInt(eBits), range [1, mBits + bias - 1]
-      // (fp32: [1, 149]). The number of bits to shift right for subnormal
-      // numbers: eMin - expMulAdj.
+      // Number of right shifts for a subnormal result: eMin - expMulAdj.
+      // Range: [1, mBits + bias - 1] (fp32: [1, 149]).
       val rightShift = Wire(UInt(fmt.eBits.W))
 
       when(carry) {
@@ -151,12 +149,12 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
         roundBit := mulLeftShifted(fmt.mBits)
         stickyBit := mulLeftShifted(fmt.mBits - 1, 0).orR
         expMulAdj := expMulAfterLeftShift + 1.S
-        // expMulAdj = expMulAfterLeftShift + 1.S < (1 - fmt.bias).S
-        // <=>
-        // expMulAfterLeftShift < (-fmt.bias).S
+        // expMulAdj = expMulAfterLeftShift + 1, so
+        // expMulAdj < eMin  <=>  expMulAfterLeftShift < -bias.
         outputSubnormal := expMulAfterLeftShift < (-fmt.bias).S
-        // rightShift = (1 - fmt.bias) - expMulAdj
-        // =  -fmt.bias - expMulAfterLeftShift
+        // rightShift = eMin - expMulAdj
+        //            = (1 - bias) - (expMulAfterLeftShift + 1)
+        //            = -bias - expMulAfterLeftShift.
         rightShift := (-fmt.bias.S - expMulAfterLeftShift).asUInt
       }.otherwise {
         // Product in [1, 2): keep the leading one and the next mBits.
@@ -164,10 +162,11 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
         roundBit := mulLeftShifted(fmt.mBits - 1)
         stickyBit := mulLeftShifted(fmt.mBits - 2, 0).orR
         expMulAdj := expMulAfterLeftShift
-        // expMulAdj = expMulAfterLeftShift < (1 - fmt.bias).S
+        // expMulAdj = expMulAfterLeftShift, so
+        // expMulAdj < eMin  <=>  expMulAfterLeftShift < 1 - bias.
         outputSubnormal := expMulAfterLeftShift < (1 - fmt.bias).S
-        // rightShift = (1 - fmt.bias) - expMulAdj
-        // = (1 - fmt.bias) - expMulAdjAfterLeftShift
+        // rightShift = eMin - expMulAdj
+        //            = (1 - bias) - expMulAfterLeftShift.
         rightShift := ((1 - fmt.bias).S - expMulAfterLeftShift).asUInt
       }
     }
@@ -193,8 +192,8 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       // This is the tininess-before-rounding candidate used in step6.
       val tinyAfterShift = WireDefault(false.B)
 
-      // Handle when the exact product is below 2^eMin.  Rounding may still
-      // produce the smallest normal.
+      // Handle a provisional subnormal result from step3.  Rounding may
+      // still promote it to the smallest normal.
       when(step3.outputSubnormal) {
         // Include the implicit leading one; it can become round or sticky.
         // resManWithLeadingOne: mBits + 1 bits.
