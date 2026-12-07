@@ -110,7 +110,7 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
         expMulAfterLeftShift := step2.expMul
       }
 
-      // Next, normalize the product from [1, 4) to [2, 4).  If the product
+      // Next, normalize the product from [1, 4) to [1, 2).  If the product
       // is in [2, 4), carry is set: shift right by one and increment the
       // exponent.  If it is in [1, 2), the exponent is unchanged.
       // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
