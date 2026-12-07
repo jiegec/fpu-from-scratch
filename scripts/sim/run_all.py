@@ -2,7 +2,7 @@
 """One entry point for all FMul tests.
 
 Runs, in order:
-  1. scripts/sim/check_fmul.py       -- exact reference-model regression
+  1. scripts/sim/check_ref.py       -- exact reference-model regression
   2. scripts/sim/check_testfloat.py  -- Berkeley TestFloat f16/f32 vectors
 
 Missing RTL / TestFloat binaries are built automatically (use --no-build to
@@ -29,7 +29,8 @@ PY = sys.executable
 PLATFORM = os.environ.get("TESTFLOAT_PLATFORM", "Linux-x86_64-GCC")
 
 sys.path.insert(0, str(HERE.parent))
-from versions import discover_versions
+from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
+                      discover_fadd_versions, split_version)
 
 
 def run(cmd):
@@ -38,12 +39,17 @@ def run(cmd):
 
 
 def have_rtl():
-    versions = discover_versions()
-    return bool(versions) and all(
-        (ROOT / "generated" / "sv" / fmt
-         / f"FMulV{version[1:]}.sv").is_file()
+    rtl = []
+    for version in discover_fmul_versions():
+        _, local = split_version(version)
+        if local.startswith("v"):
+            rtl.append((version, f"FMulV{local[1:]}.sv"))
+    for version in discover_fadd_versions():
+        rtl.append((version, f"FAddV{version.split('.', 1)[1][1:]}.sv"))
+    return bool(rtl) and all(
+        (ROOT / "generated" / "sv" / fmt / name).is_file()
         for fmt in ("fp32", "tf32", "fp16", "bf16")
-        for version in versions
+        for _, name in rtl
     )
 
 
@@ -80,7 +86,7 @@ def main():
         "--random",
         type=int,
         default=15000,
-        help="random normal pairs per format for check_fmul.py",
+        help="random normal pairs per format for check_ref.py",
     )
     ap.add_argument(
         "--vectors",
@@ -121,9 +127,10 @@ def main():
             print("ERROR: mill not found", file=sys.stderr)
             return 2
         print("=== building generated RTL ===")
-        if run(["mill", "--no-daemon", "fpu.run"]) != 0:
-            print("ERROR: RTL build failed", file=sys.stderr)
-            return 1
+        for cmd in GENERATOR_COMMANDS:
+            if run(cmd) != 0:
+                print("ERROR: RTL build failed", file=sys.stderr)
+                return 1
         if not args.skip_testfloat:
             print("=== building Berkeley TestFloat ===")
             if run([str(HERE / "build_testfloat.sh")]) != 0:
@@ -137,7 +144,7 @@ def main():
         run(
             [
                 PY,
-                str(HERE / "check_fmul.py"),
+                str(HERE / "check_ref.py"),
                 "--random",
                 str(args.random),
                 "--seed",

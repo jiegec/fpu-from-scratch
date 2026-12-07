@@ -1,4 +1,4 @@
-"""Exact IEEE-754 reference model for the FMul test scripts.
+"""Exact IEEE-754 reference model for the floating-point test scripts.
 
 The model works on integer mantissas and exponents (no floating-point
 arithmetic), so it is exact for all formats.  It supports:
@@ -199,7 +199,7 @@ def ieee_ref_modes(ra, rb, f, modes):
     """Return [(category, bits), ...] for several rounding modes.
 
     Classifies the operands and computes the exact product only once; this is
-    the hot path for check_fmul.py.
+    the hot path for check_ref.py.
     """
     ca = classify(ra, f)
     cb = classify(rb, f)
@@ -322,6 +322,37 @@ def product_exponent(ra, rb, f):
         return None
     return va[1] + vb[1] + M.bit_length() - 1
 
+
+
+
+def _finite_me_positive(raw, f):
+    """(mantissa, exponent) for a positive normal value, else None."""
+    kind, sign, exp, man = classify(raw, f)
+    if kind != "normal" or sign:
+        return None
+    m = f["mBits"]
+    return (1 << m) | man, exp - f["bias"] - m
+
+
+def ieee_add_modes(ra, rb, f, modes):
+    """Exact positive-normal addition, with IEEE rounding for each mode."""
+    ca = _finite_me_positive(ra, f)
+    cb = _finite_me_positive(rb, f)
+    if ca is None or cb is None:
+        return [("nan", nan_bits(f)) for _ in modes]
+    Ma, Ea = ca
+    Mb, Eb = cb
+    E = min(Ea, Eb)
+    M = (Ma << (Ea - E)) + (Mb << (Eb - E))
+    out = []
+    for mode in modes:
+        status, mag = round_mag(M, E, f, mode, 0)
+        bits = mag << f["pad"]
+        if status == "overflow":
+            out.append(("overflow", bits))
+        else:
+            out.append((_cat_from_mag(mag, f), bits))
+    return out
 
 # ---------------------------------------------------------------------------
 # Self-test

@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Formal checks for all discovered FMulV* versions.
+"""Formal checks for discovered FMul/FAdd versions.
 
 For every selected version/format:
   1. Yosys lowers the generated SystemVerilog to SMT-LIB bit-vectors.
-  2. A query is appended that compares io_res with `fp.mul` from SMT-LIB's
-     FloatingPoint theory.
+  2. A query is appended that compares io_res with `fp.mul` (FMul) or
+     `fp.add RTZ` (FAddV1) from SMT-LIB's FloatingPoint theory.
   3. Z3 or Bitwuzla checks the negation; `unsat` means the property holds.
 
 Bitwuzla uses FP equality instead of Z3's non-standard fp.to_ieee_bv.  It is
 useful for fp16 (Float16 is a standard format); this Bitwuzla build does not
 enable the experimental bf16 format.
 
-Domains:
+FAddV1 is checked on positive normal operands where the exact sum is normal.
+
+FMul domains:
   v1/v2: normal operands with a safe exponent band, so the exact product is
          normal and no overflow/underflow occurs.  This proves the datapath on
          that subset, not the entire supported domain.
@@ -42,7 +44,8 @@ ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "formal"
 
 sys.path.insert(0, str(HERE.parent))
-from versions import discover_versions
+from versions import (discover_fmul_versions, discover_fadd_versions,
+                      split_version, qualify_version, version_key)
 
 FORMATS = {
     "bf16": dict(width=16, eBits=8, sBits=8, expHi=14, expLo=7),
@@ -64,10 +67,16 @@ def run(cmd, timeout=None):
 
 def build_smt2(version, fmt_name, yosys):
     fmt = FORMATS[fmt_name]
-    module = f"FMulV{version[1:]}"
+    family, local = split_version(version)
+    if family == "fadd":
+        module = f"FAddV{local[1:]}"
+        build_cmd = "mill -i fpu.runMain fpu.FAdd"
+    else:
+        module = f"FMulV{local[1:]}"
+        build_cmd = "mill -i fpu.runMain fpu.FMul"
     sv = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
     if not sv.is_file():
-        raise SystemExit(f"missing {sv}; run `mill --no-daemon fpu.run` first")
+        raise SystemExit(f"missing {sv}; run `{build_cmd}` first")
     OUT.mkdir(parents=True, exist_ok=True)
     smt2 = OUT / f"{module}_{fmt_name}.smt2"
     script = (
@@ -127,7 +136,8 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
     else:
         q += "(define-fun pad_ok () Bool true)\n"
     bias = (1 << (eb - 1)) - 1
-    ver = int(version[1:])
+    _, local = split_version(version)
+    ver = int(local[1:])
     if domain == "normal-band":
         lo, hi = bias - 2, bias + 2
         q += f"""(assert (or (fp.isNormal fa) (fp.isSubnormal fa)))
@@ -190,9 +200,69 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
     return q
 
 
+
+
+def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
+                   domain):
+    body = smt2.read_text()
+    w, eb, sb = fmt["width"], fmt["eBits"], fmt["sBits"]
+    hi, lo = fmt["expHi"], fmt["expLo"]
+    if "refHi" in fmt:
+        a_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) a)"
+        b_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) b)"
+        res_bits = f"((_ extract {fmt['refHi']} {fmt['refLo']}) res)"
+        res_fp = f"((_ to_fp {eb} {sb}) {res_bits})"
+    else:
+        a_ref, b_ref, res_bits = "a", "b", "res"
+        res_fp = f"((_ to_fp {eb} {sb}) res)"
+
+    q = f"""(set-logic ALL)
+(set-option :timeout {timeout_ms})
+{body}
+(declare-const st |{module}_s|)
+(define-fun a () (_ BitVec {w}) (|{module}_n io_a| st))
+(define-fun b () (_ BitVec {w}) (|{module}_n io_b| st))
+(define-fun res () (_ BitVec {w}) (|{module}_n io_res| st))
+(define-fun ea () (_ BitVec {eb}) ((_ extract {hi} {lo}) a))
+(define-fun ebv () (_ BitVec {eb}) ((_ extract {hi} {lo}) b))
+(define-fun fa () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {a_ref}))
+(define-fun fb () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {b_ref}))
+(define-fun ref () (_ FloatingPoint {eb} {sb}) (fp.add RTZ fa fb))
+(define-fun rf () (_ FloatingPoint {eb} {sb}) {res_fp})
+"""
+    if "refHi" in fmt:
+        pad = fmt["refLo"]
+        q += f"(define-fun pad_ok () Bool (= ((_ extract {pad - 1} 0) res) (_ bv0 {pad})))\n"
+    else:
+        q += "(define-fun pad_ok () Bool true)\n"
+    q += """(assert (= ((_ extract %d %d) a) #b0))
+(assert (= ((_ extract %d %d) b) #b0))
+(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+(assert (fp.isNormal ref))
+""" % (w - 1, w - 1, w - 1, w - 1)
+    if domain == "normal-band":
+        bias = (1 << (eb - 1)) - 1
+        band_lo, band_hi = bias - 4, bias + 4
+        q += f"""(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
+(assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
+"""
+    if fp_eq:
+        q += "(assert (not (and pad_ok (= rf ref))))\n"
+    else:
+        q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
+    q += "(check-sat)\n"
+    if not fp_eq:
+        q += "(get-info :reason-unknown)\n"
+    return q
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all"] + discover_versions(), default="all")
+    all_versions = sorted(set(discover_fmul_versions()) |
+                          set(discover_fadd_versions()), key=version_key)
+    ap.add_argument("--version", default="all",
+                    help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument("--timeout", type=int, default=120, help="Z3 timeout in seconds")
     ap.add_argument("--solver", choices=["z3", "bitwuzla"], default="z3")
@@ -205,19 +275,33 @@ def main():
     if args.solver == "bitwuzla" and args.format == "bf16":
         raise SystemExit("this Bitwuzla build does not enable the experimental bf16 format")
     fp_eq = args.solver == "bitwuzla"
-    versions = discover_versions() if args.version == "all" else [args.version]
+    if args.version == "all":
+        versions = all_versions
+    else:
+        args.version = qualify_version("fmul", args.version)
+        if args.version not in all_versions:
+            ap.error(f"unknown version: {args.version}")
+        versions = [args.version]
     fmt_name = args.format
     failures = 0
     for version in versions:
         smt2, module, fmt = build_smt2(version, fmt_name, args.yosys)
-        q = make_query(version, fmt_name, smt2, module, fmt, args.timeout * 1000, fp_eq, args.domain)
+        family, local = split_version(version)
+        if family == "fadd":
+            q = make_add_query(version, fmt_name, smt2, module, fmt,
+                               args.timeout * 1000, fp_eq, args.domain)
+        else:
+            q = make_query(version, fmt_name, smt2, module, fmt,
+                           args.timeout * 1000, fp_eq, args.domain)
         qpath = OUT / f"query_{module}_{fmt_name}.smt2"
         qpath.write_text(q)
         if args.domain != "auto":
             scope = args.domain
-        elif int(version[1:]) >= 4:
+        elif family == "fadd":
+            scope = "positive-normal"
+        elif int(local[1:]) >= 4:
             scope = "full"
-        elif version == "v3":
+        elif local == "v3":
             scope = "supported-domain"
         else:
             scope = "conditional-band"

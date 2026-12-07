@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Run FMul V1..V6, fudian, and hardfloat against Berkeley TestFloat vectors.
+"""Run FMul/FAdd implementations against Berkeley TestFloat vectors.
 
 TestFloat's `testfloat_gen` produces f16/f32 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
 are simulated with scripts/sim/tb_fmul.sv and compared bit-for-bit.
 
 TestFloat 3e has arithmetic only for f16/f32 (bf16 is conversion-only), so
-bf16/tf32 remain covered by scripts/sim/check_fmul.py.
+bf16/tf32 remain covered by scripts/sim/check_ref.py.
 
 Domains:
   v1: normal inputs/results, RTZ
@@ -19,6 +19,7 @@ Domains:
       compared against TestFloat too.
   fudian: same result domain as v5; fixed after-rounding tininess.
   hardfloat: same result domain as v5; both before/after tininess.
+  fadd.v1: positive normal operands, RTZ, normal results only.
 
 Examples:
   scripts/sim/build_testfloat.sh
@@ -34,8 +35,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-import check_fmul as base
-import fmul_ref as ref
+import check_ref as base
+import fp_ref as ref
+from versions import qualify_version, version_key
+
+PROFILES = {**base.MUL_VERSIONS, **base.FADD_VERSIONS}
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -75,7 +79,7 @@ def find_binary(path):
     return binary
 
 
-def generate(binary, fmt_name, mode, n, seed, level, tininess):
+def generate(binary, fmt_name, mode, n, seed, level, tininess, op="mul"):
     tf_fmt = TF_FORMATS[fmt_name]
     cmd = [
         str(binary),
@@ -88,7 +92,7 @@ def generate(binary, fmt_name, mode, n, seed, level, tininess):
         "-level",
         str(level),
         f"-tininess{tininess}",
-        f"{tf_fmt}_mul",
+        f"{tf_fmt}_{ {'fmul': 'mul', 'fadd': 'add'}[op] }",
     ]
     cp = subprocess.run(cmd, text=True, capture_output=True)
     if cp.returncode != 0:
@@ -113,10 +117,18 @@ def generate(binary, fmt_name, mode, n, seed, level, tininess):
 
 
 def in_domain(version, f, a, b, z, flags):
-    profile = base.VERSIONS[version]
-    ka = ref.classify(a, f)[0]
-    kb = ref.classify(b, f)[0]
+    profile = PROFILES[version]
+    ka, sa = ref.classify(a, f)[:2]
+    kb, sb = ref.classify(b, f)[:2]
     kz = ref.classify(z, f)[0]
+
+    if profile.get("op") == "fadd":
+        if profile.get("positive_normal") and (
+                ka != "normal" or kb != "normal" or sa or sb):
+            return False
+        if flags & FLAG_OVERFLOW:
+            return False
+        return kz == "normal"
 
     if profile["normal_only"]:
         # normal operands, and an exact product that is normal
@@ -154,7 +166,7 @@ def same_result(version, f, got, expect):
     """V4+ canonicalize NaNs, so compare only NaN-ness for NaN results."""
     if got == expect:
         return True
-    if base.VERSIONS[version]["canonical_nan"] and is_nan_bits(expect, f):
+    if PROFILES[version]["canonical_nan"] and is_nan_bits(expect, f):
         return is_nan_bits(got, f)
     return False
 
@@ -168,10 +180,10 @@ def example(f, a, b, mode, dut, expect, flags):
 
 
 def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
-             data_tag=None, tininess="after", compare_flags=False):
+             data_tag=None, tininess="after", compare_flags=False, op="mul"):
     f = ref.FMTS[fmt_name]
-    rows = generate(binary, fmt_name, mode, n, seed, level, tininess)
-    if base.VERSIONS[version]["full_domain"]:
+    rows = generate(binary, fmt_name, mode, n, seed, level, tininess, op)
+    if PROFILES[version]["full_domain"]:
         # V4+ cover every input class and every result category.
         kept = rows
     else:
@@ -193,7 +205,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
     mode_diff = 0
     examples = []
     for i, (a, b, z, flags) in enumerate(kept):
-        if (not single_mode and base.VERSIONS[version]["rtz_only"]
+        if (not single_mode and PROFILES[version]["rtz_only"]
                 and len(set(hw[i])) != 1):
             mode_diff += 1
         got = hw[i][0] if single_mode else hw[i][bit]
@@ -225,12 +237,14 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all"] + list(base.VERSIONS), default="all")
+    all_versions = sorted(PROFILES, key=version_key)
+    ap.add_argument("--version", default="all",
+                    help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
     ap.add_argument(
         "--format",
         choices=["all", "fp32", "fp16"],
         default="all",
-        help="TestFloat only supports f32/f16 arithmetic; bf16/tf32 use check_fmul.py",
+        help="TestFloat only supports f32/f16 arithmetic; bf16/tf32 use check_ref.py",
     )
     ap.add_argument(
         "--vectors",
@@ -258,20 +272,27 @@ def main():
     )
     args = ap.parse_args()
 
+    if args.version != "all":
+        args.version = qualify_version("fmul", args.version)
+
+    base.VERSIONS = PROFILES
+    if args.version != "all" and args.version not in PROFILES:
+        ap.error(f"unknown version: {args.version}")
+
     if args.build:
         build_testfloat()
     base.SIMULATOR = base.choose_simulator(args.sim)
     print(f"simulator: {base.SIMULATOR}")
     binary = find_binary(args.binary)
 
-    # keep TestFloat work files separate from check_fmul.py
+    # keep TestFloat work files separate from check_ref.py
     base.WORK = ROOT / "out" / "testfloat"
 
-    versions = list(base.VERSIONS) if args.version == "all" else [args.version]
+    versions = list(PROFILES) if args.version == "all" else [args.version]
     formats = ["fp32", "fp16"] if args.format == "all" else [args.format]
 
     def run_pair(version, fmt_name):
-        profile = base.VERSIONS[version]
+        profile = PROFILES[version]
         lines = []
         ok = True
         compare_flags = (profile["check_flags"]
@@ -281,11 +302,12 @@ def main():
                 binary, version, fmt_name, "rz", 1,
                 args.vectors, args.seed, args.level, args.max_examples,
                 tininess=args.tininess, compare_flags=compare_flags,
+                op=profile["op"],
             )
             mode_inv = "yes" if res["mode_diff"] == 0 else "no"
             ok = res["bad"] == 0 and res["mode_diff"] == 0
             lines.append(
-                f"[testfloat v1] {fmt_name:4s}: "
+                f"[testfloat {version}] {fmt_name:4s}: "
                 f"RTZ {res['bad']}/{res['kept']} "
                 f"mode_invariant={mode_inv} "
                 f"{'PASS' if ok else 'FAIL'}"
@@ -299,6 +321,7 @@ def main():
                 binary, version, fmt_name, mode, bit,
                 args.vectors, args.seed, args.level, args.max_examples,
                 tininess=args.tininess, compare_flags=compare_flags,
+                op=profile["op"],
             )
             parts.append(f"{mode.upper()}:{res['bad']}/{res['kept']}")
             if compare_flags:

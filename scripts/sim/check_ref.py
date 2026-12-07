@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
-"""Regression runner for all discovered FMul versions (V1..V6, fudian,
-hardfloat).
+"""Regression runner for all discovered FMul/FAdd versions.
 
 One vector generator and one evaluator are shared by all versions; the
 per-version differences are described by VERSIONS below:
 
-    v1: normal inputs, normal outputs, RTZ only (roundingMode is ignored)
-    v2: normal inputs, normal outputs, all five rounding modes
-    v3: normal/subnormal inputs, normal/subnormal/zero outputs, all five modes
-    v4+: full input/output domain; v5+ also checks the exception flags
-    fudian/hardfloat: emitted external RTL, full domain; TestFloat also
-                      compares their exception flags
+    fmul.v1: normal inputs, normal outputs, RTZ only (roundingMode ignored)
+    fmul.v2: normal inputs, normal outputs, all five rounding modes
+    fmul.v3: normal/subnormal inputs, normal/subnormal/zero outputs
+    fmul.v4+: full input/output domain; fmul.v5+ also checks exception flags
+    fmul.fudian/fmul.hardfloat: emitted external RTL, full domain
+    fadd.v1: positive normal operands, RTZ, normal results only
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
-model in fmul_ref.py.
+model in fp_ref.py.
 
 Examples:
-    mill --no-daemon fpu.run
-    python3 scripts/sim/check_fmul.py
-    python3 scripts/sim/check_fmul.py --version v3 --format fp16
-    python3 scripts/sim/check_fmul.py --build
+    mill -i fpu.runMain fpu.FMul
+    python3 scripts/sim/check_ref.py
+    python3 scripts/sim/check_ref.py --version fmul.v3 --format fp16
+    python3 scripts/sim/check_ref.py --build
+    python3 scripts/sim/check_ref.py --version fadd.v1 --format fp32
 """
 
 import argparse
@@ -37,7 +37,7 @@ import threading
 from collections import Counter
 from pathlib import Path
 
-import fmul_ref as ref
+import fp_ref as ref
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -46,7 +46,9 @@ WORK = ROOT / "out" / "fmul_tests"
 SIMULATOR = "iverilog"
 
 sys.path.insert(0, str(HERE.parent))
-from versions import discover_versions
+from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
+                      discover_fadd_versions, qualify_version, split_version,
+                      version_key)
 
 
 def choose_simulator(requested):
@@ -57,10 +59,11 @@ def choose_simulator(requested):
 # Per-version test domain.  "tb_modes" maps each reference rounding mode to the
 # result slot produced by tb_fmul.sv (which always drives rm = 0..3).
 def _profile(version):
-    n = int(version[1:])
+    _, local = split_version(version)
+    n = int(local[1:])
     full = n >= 4
     return dict(
-        module=f"FMul{version.upper()}",
+        module=f"FMul{local.upper()}",
         tb_modes=[("rz", 1)] if n == 1 else
                  [(mode, bit) for bit, mode in ref.MODES],
         input_kinds=({"normal", "subnormal", "zero", "inf", "nan"}
@@ -78,6 +81,8 @@ def _profile(version):
         full_domain=full,
         canonical_nan=full,
         check_flags=n >= 5,
+        op="fmul",
+        positive_normal=False,
     )
 
 
@@ -96,14 +101,43 @@ def _external_profile(version):
         full_domain=True,
         canonical_nan=True,
         check_flags=True,
+        op="fmul",
+        positive_normal=False,
     )
 
 
-_DISCOVERED = discover_versions(include_fudian=True, include_hardfloat=True, include_cvfpu=True)
+_DISCOVERED = discover_fmul_versions(include_fudian=True, include_hardfloat=True, include_cvfpu=True)
 VERSIONS = {
-    v: (_profile(v) if v.startswith("v") else _external_profile(v))
+    v: (_profile(v) if split_version(v)[1].startswith("v")
+        else _external_profile(v))
     for v in _DISCOVERED
 }
+MUL_VERSIONS = VERSIONS
+
+
+def _fadd_profile(version):
+    # FAddV1: positive normal operands, RTZ, normal results only.
+    _, local = split_version(version)
+    return dict(
+        module=f"FAdd{local.upper()}",
+        tb_modes=[("rz", 1)],
+        input_kinds={"normal"},
+        output_cats={"normal"},
+        normal_only=False,
+        mode_invariant=True,
+        rtz_only=True,
+        subnormal_vectors=False,
+        special_vectors=False,
+        full_domain=False,
+        canonical_nan=False,
+        check_flags=False,
+        op="fadd",
+        positive_normal=True,
+    )
+
+
+FADD_VERSIONS = {v: _fadd_profile(v) for v in discover_fadd_versions()}
+VERSIONS = {**MUL_VERSIONS, **FADD_VERSIONS}
 
 
 # ---------------------------------------------------------------------------
@@ -370,11 +404,12 @@ def gen_vectors(version, f, rng, n_random):
 # ---------------------------------------------------------------------------
 def build_rtl():
     if shutil.which("mill") is None:
-        raise SystemExit("mill not found; build the RTL manually with `mill fpu.run`")
-    print("building: mill --no-daemon fpu.run")
-    cp = subprocess.run(["mill", "--no-daemon", "fpu.run"], cwd=ROOT)
-    if cp.returncode != 0:
-        raise SystemExit("RTL build failed")
+        raise SystemExit("mill not found; build the RTL manually")
+    for cmd in GENERATOR_COMMANDS:
+        print("building:", " ".join(cmd))
+        cp = subprocess.run(cmd, cwd=ROOT)
+        if cp.returncode != 0:
+            raise SystemExit("RTL build failed")
 
 
 BUILD_LOCKS = {}
@@ -486,7 +521,7 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         dut = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
         if not dut.exists():
             raise SystemExit(
-                f"missing {dut}\nrun `mill --no-daemon fpu.run` or pass --build"
+                f"missing {dut}\nrun `mill -i fpu.runMain fpu.FMul` or pass --build"
             )
         duts = [dut]
         incdirs = ()
@@ -562,16 +597,23 @@ def evaluate(profile, f, vecs, hw, max_examples):
             res["skipped_vec"] += 1
             continue
 
-        if profile["normal_only"]:
-            k = ref.product_exponent(a, b, f)
-            if k is None or not (eMin <= k < eMax):
+        if profile.get("op") == "fadd":
+            if profile.get("positive_normal") and (
+                    ka != "normal" or kb != "normal"
+                    or (a >> (f["width"] - 1)) or (b >> (f["width"] - 1))):
                 res["skipped_vec"] += 1
                 continue
+            refs = ref.ieee_add_modes(a, b, f, modes)
+        else:
+            if profile["normal_only"]:
+                k = ref.product_exponent(a, b, f)
+                if k is None or not (eMin <= k < eMax):
+                    res["skipped_vec"] += 1
+                    continue
+            refs = ref.ieee_ref_modes(a, b, f, modes)
 
         if profile["mode_invariant"] and len(set(hw[i])) != 1:
             res["mode_diff"] += 1
-
-        refs = ref.ieee_ref_modes(a, b, f, modes)
         for (mode, bit), (cat, expect) in zip(profile["tb_modes"], refs):
             if cat not in profile["output_cats"]:
                 res["skipped_cmp"] += 1
@@ -594,16 +636,17 @@ def evaluate(profile, f, vecs, hw, max_examples):
 
 def report(version, fmt_name, res):
     skipped = res["skipped_vec"] + res["skipped_cmp"]
-    if version == "v1":
+    profile = VERSIONS[version]
+    if profile["rtz_only"]:
         ok = res["bad"] == 0 and res["mode_diff"] == 0
         print(
-            f"[v1] {fmt_name:4s}: vectors={res['vectors']:,} "
+            f"[{version}] {fmt_name:4s}: vectors={res['vectors']:,} "
             f"tested={res['tested']:,} skipped={skipped:,} "
             f"bad={res['bad']} mode_invariant="
             f"{'yes' if res['mode_diff'] == 0 else 'no'} "
             f"{'PASS' if ok else 'FAIL'}"
         )
-    elif version == "v2":
+    elif profile["normal_only"]:
         parts = " ".join(
             f"{mode.upper()}:{res['per_bad'][('normal', mode)]}"
             f"/{res['per'][('normal', mode)]}"
@@ -611,12 +654,12 @@ def report(version, fmt_name, res):
         )
         ok = res["bad"] == 0
         print(
-            f"[v2] {fmt_name:4s}: vectors={res['vectors']:,} "
+            f"[{version}] {fmt_name:4s}: vectors={res['vectors']:,} "
             f"skipped={skipped:,} {parts} {'PASS' if ok else 'FAIL'}"
         )
     else:
         cats = ["normal", "subnormal", "zero"]
-        if VERSIONS[version]["full_domain"]:
+        if profile["full_domain"]:
             cats += ["inf", "nan", "overflow"]
         parts = []
         for cat in cats:
@@ -646,7 +689,9 @@ def run_one_job(job):
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all"] + list(VERSIONS), default="all")
+    all_versions = sorted(VERSIONS, key=version_key)
+    ap.add_argument("--version", default="all",
+                    help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
     ap.add_argument("--format", choices=["all"] + list(ref.FMTS), default="all")
     ap.add_argument(
         "--random",
@@ -668,14 +713,19 @@ def main():
     ap.add_argument(
         "--build",
         action="store_true",
-        help="run `mill --no-daemon fpu.run` before testing",
+        help="build the selected RTL family before testing",
     )
     args = ap.parse_args()
+
+    if args.version != "all":
+        args.version = qualify_version("fmul", args.version)
 
     if args.build:
         build_rtl()
 
     global SIMULATOR
+    if args.version != "all" and args.version not in VERSIONS:
+        ap.error(f"unknown version: {args.version}")
     SIMULATOR = choose_simulator(args.sim)
     print(f"simulator: {SIMULATOR}")
     ref.model_selftest()
