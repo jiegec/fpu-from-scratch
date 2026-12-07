@@ -740,7 +740,7 @@ def main():
     ap.add_argument("--sv", default=SV_DIR)
     ap.add_argument("--out", default="",
                     help="output directory (default: "
-                         "synth/<tech>/<tool>)")
+                         "synth/<op>/<tool>/<tech>)")
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
     ap.add_argument("--version", default="", help="comma-separated versions (default: auto-discovered)")
     ap.add_argument("--jobs", type=int, default=4)
@@ -784,8 +784,6 @@ def main():
     if args.rc_tcl:
         args.rc_tcl = os.path.abspath(os.path.expanduser(args.rc_tcl))
 
-    if not args.out:
-        args.out = os.path.join(OUT_ROOT, args.tech, args.tool)
     args.dc_lib_paths = (parse_dc_libs(args.dc_lib)
                          or default_dc_libs(args.tech))
     if args.dc_setup:
@@ -793,6 +791,23 @@ def main():
     if args.tool == "dc" and args.dc_cores <= 0:
         args.dc_cores = max(1, min(16, (os.cpu_count() or 4) //
                                   max(1, args.jobs)))
+
+    fmts = args.fmt.split(",") if args.fmt else ["bf16", "fp16", "tf32", "fp32"]
+    if args.version:
+        versions = [qualify_version("fmul", v)
+                    for v in args.version.split(",")]
+    else:
+        versions = discover_fmul_versions(
+            include_fudian=True, include_hardfloat=True,
+            include_cvfpu=True)
+    families = {split_version(v)[0] for v in versions}
+    if len(families) != 1:
+        sys.exit("mixed FMul/FAdd versions; run one family at a time")
+    op = next(iter(families))
+    if not args.out:
+        args.out = os.path.join(OUT_ROOT, op, args.tool, args.tech)
+    jobs = [(f, v) for f in fmts for v in versions
+            if supports_format(v, f)]
 
     if args.plot_only:
         csv_path = os.path.join(args.out, "results.csv")
@@ -842,16 +857,6 @@ def main():
     if args.generate:
         generate_sv()
 
-    fmts = args.fmt.split(",") if args.fmt else ["bf16", "fp16", "tf32", "fp32"]
-    if args.version:
-        versions = [qualify_version("fmul", v)
-                    for v in args.version.split(",")]
-    else:
-        versions = (discover_fmul_versions(
-            include_fudian=True, include_hardfloat=True,
-            include_cvfpu=True) + discover_fadd_versions())
-    jobs = [(f, v) for f in fmts for v in versions
-            if supports_format(v, f)]
     print(f"{len(jobs)} designs, {args.jobs} jobs, tool={args.tool}, "
           f"tech={args.tech}, period={args.period} ns, registers=True")
     print(f"site={args.site} drive={args.driving_cell} "
