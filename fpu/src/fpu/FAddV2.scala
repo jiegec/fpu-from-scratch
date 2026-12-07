@@ -83,18 +83,6 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
       // Use +& to handle potential carry.
       // width: mBits + 2 bits
       val sum = step1.manXActual +& manYAfterShift
-
-      // Increment or not, based on rounding mode and lsb
-      val increment = FMul.roundingLogic(
-        io.roundingMode,
-        step1.signA,
-        roundBit,
-        stickyBit,
-        sum(0)
-      )
-
-      // Increment here, it cannot overflow.
-      val sumWithRounding = sum + increment
     }
   }
 
@@ -108,17 +96,39 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
       // Example with mBits = 2: 1.10b + 1.10b = 11.00b.
       // sum = 0b110 + 0b110 = 0b1100, carry = sum[3] = 1,
       // resMan = sum[2:1] = 0b10, expAdj = expXActual + 1.
-      val carry = step2.sumWithRounding(fmt.mBits + 1)
+      val carry = step2.sum(fmt.mBits + 1)
       // resMan: mBits bits, without the leading one.  It is
       // sum[mBits : 1] when carry == 1 and sum[mBits - 1 : 0] otherwise.
-      val resMan = Mux(
+      val resManRaw = Mux(
         carry,
-        step2.sumWithRounding(fmt.mBits, 1),
-        step2.sumWithRounding(fmt.mBits - 1, 0)
+        step2.sum(fmt.mBits, 1),
+        step2.sum(fmt.mBits - 1, 0)
       )
+      // When carry == 1, sum[0] is the discarded bit after the addition.
+      // Otherwise the discarded bits are the ones shifted out of Y.
+      val roundBit = Mux(carry, step2.sum(0), step2.roundBit)
+      // When carry == 1 the old aligned round bit is itself below sum[0].
+      val stickyBit =
+        Mux(carry, step2.stickyBit | step2.roundBit, step2.stickyBit)
+      val increment = FMul.roundingLogic(
+        io.roundingMode,
+        step1.signA,
+        roundBit,
+        stickyBit,
+        resManRaw(0)
+      )
+      val resManPlus = resManRaw +& increment
+
+      // Rounding may carry out of the mantissa and increment the exponent.
+      // Note that carry and roundCarry cannot happen at the same time.
+      val roundCarry = resManPlus(fmt.mBits)
+      val resMan =
+        Mux(roundCarry, 0.U(fmt.mBits.W), resManPlus(fmt.mBits - 1, 0))
+
       // expAdj: eBits signed bits.
       // Underflow/overflow are ignored.
-      val expAdj = Mux(carry, step1.expXActual + 1.S, step1.expXActual)
+      val expAdj =
+        Mux(carry || roundCarry, step1.expXActual + 1.S, step1.expXActual)
     }
   }
 
