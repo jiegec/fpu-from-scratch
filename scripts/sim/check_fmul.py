@@ -93,6 +93,16 @@ VERSIONS = {
         normal_only=False,
         mode_invariant=False,
     ),
+    "v6": dict(
+        module="FMulV6",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
+        output_cats={
+            "normal", "subnormal", "zero", "inf", "nan", "overflow"
+        },
+        normal_only=False,
+        mode_invariant=False,
+    ),
 }
 
 
@@ -346,9 +356,9 @@ def gen_special(f):
 
 def gen_vectors(version, f, rng, n_random):
     vecs = gen_common(f, rng, n_random)
-    if version in ("v3", "v4", "v5"):
+    if version in ("v3", "v4", "v5", "v6"):
         vecs.extend(gen_subnormal(f, rng))
-    if version in ("v4", "v5"):
+    if version in ("v4", "v5", "v6"):
         vecs.extend(gen_special(f))
     # remove duplicates while keeping order
     return list(dict.fromkeys(vecs))
@@ -578,7 +588,7 @@ def report(version, fmt_name, res):
         )
     else:
         cats = ["normal", "subnormal", "zero"]
-        if version in ("v4", "v5"):
+        if version in ("v4", "v5", "v6"):
             cats += ["inf", "nan", "overflow"]
         parts = []
         for cat in cats:
@@ -608,7 +618,7 @@ def run_one_job(job):
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5"], default="all")
+    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5", "v6"], default="all")
     ap.add_argument("--format", choices=["all"] + list(ref.FMTS), default="all")
     ap.add_argument(
         "--random",
@@ -643,7 +653,7 @@ def main():
     ref.model_selftest()
     print("reference model self-test: OK")
 
-    versions = ["v1", "v2", "v3", "v4", "v5"] if args.version == "all" else [args.version]
+    versions = ["v1", "v2", "v3", "v4", "v5", "v6"] if args.version == "all" else [args.version]
     formats = list(ref.FMTS) if args.format == "all" else [args.format]
 
     jobs = []
