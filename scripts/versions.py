@@ -91,11 +91,11 @@ def discover_fadd_versions() -> list[str]:
 
 
 def fudian_available() -> bool:
-    return any(FUDIAN_SV.glob("*/FudianFMUL_*.sv"))
+    return any((FUDIAN_SV / "fmul").glob("*/FudianFMUL_*.sv"))
 
 
 def hardfloat_available() -> bool:
-    return any(HARDFLOAT_SV.glob("*/HardfloatFMUL_*.sv"))
+    return any((HARDFLOAT_SV / "fmul").glob("*/HardfloatFMUL_*.sv"))
 
 
 def cvfpu_available() -> bool:
@@ -103,11 +103,11 @@ def cvfpu_available() -> bool:
 
 
 def fudian_fadd_available() -> bool:
-    return any(FUDIAN_SV.glob("*/FudianFADD_*.sv"))
+    return any((FUDIAN_SV / "fadd").glob("*/FudianFADD_*.sv"))
 
 
 def hardfloat_fadd_available() -> bool:
-    return any(HARDFLOAT_SV.glob("*/HardfloatFADD_*.sv"))
+    return any((HARDFLOAT_SV / "fadd").glob("*/HardfloatFADD_*.sv"))
 
 
 def discover_fmul_versions(

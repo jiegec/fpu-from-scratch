@@ -1,7 +1,6 @@
 package hardfloatemit
 
 object HardfloatEmit extends App {
-  val outRoot = os.pwd / "generated" / "sv"
-  HardfloatFMULEmit.emit(outRoot)
-  HardfloatFADDEmit.emit(outRoot)
+  HardfloatFMULEmit.emit(os.pwd / "generated" / "sv" / "fmul")
+  HardfloatFADDEmit.emit(os.pwd / "generated" / "sv" / "fadd")
 }

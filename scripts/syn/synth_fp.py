@@ -83,7 +83,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
                       discover_fadd_versions, qualify_version, split_version,
-                      version_key)
+                      supports_format, version_key)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -116,7 +116,9 @@ def design_sources(fmt, version, sv_root):
     top = design_top(fmt, version)
     family, local = split_version(version)
     if local in ("fudian", "hardfloat"):
-        d = os.path.join(ROOT, "third_party", local, "generated", "sv", fmt)
+        op_dir = "fadd" if family == "fadd" else "fmul"
+        d = os.path.join(ROOT, "third_party", local, "generated", "sv",
+                         op_dir, fmt)
         paths = sorted(glob.glob(os.path.join(d, "*.sv")))
         if not paths:
             raise FileNotFoundError(f"missing {version} RTL in {d}")

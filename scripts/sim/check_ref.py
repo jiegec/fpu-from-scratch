@@ -524,7 +524,9 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         prefix = ("Fudian" if local == "fudian" else "Hardfloat")
         op = "FADD" if family == "fadd" else "FMUL"
         module = f"{prefix}{op}_{fmt_name}"
-        ext_dir = ROOT / "third_party" / local / "generated" / "sv" / fmt_name
+        op_dir = "fadd" if family == "fadd" else "fmul"
+        ext_dir = (ROOT / "third_party" / local / "generated" / "sv"
+                   / op_dir / fmt_name)
         duts = sorted(Path(p) for p in glob.glob(str(ext_dir / "*.sv")))
         incdirs = ()
         if not duts:
