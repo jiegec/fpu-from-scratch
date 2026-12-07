@@ -582,7 +582,7 @@ def dc_one(fmt, version, args):
     return res
 
 
-def plot_results(rows, path, tool="openroad", period=1.0,
+def plot_results(rows, path, tool="openroad", period=0.5,
                  tech_name="Nangate45"):
     """Area and delay summary for one backend."""
     try:
@@ -688,8 +688,8 @@ def main():
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
     ap.add_argument("--version", default="", help="comma-separated: v1..v5,fudian")
     ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--period", type=float, default=1.0,
-                    help="target clock period in ns")
+    ap.add_argument("--period", type=float, default=0.5,
+                    help="target clock period in ns (default: 0.5 = 2 GHz)")
     ap.add_argument("--load", type=float, default=5.0,
                     help="output load in fF")
     ap.add_argument("--utilization", type=float, default=20.0,
