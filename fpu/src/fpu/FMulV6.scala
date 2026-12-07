@@ -7,11 +7,12 @@ import chisel3.experimental.prefix
 /** FMul V6: normal, subnormal, zero, infinity, and NaN operands, with five
   * rounding modes.
   *
-  * FMul V6 optimizes timing over V5 by not normalizing the subnormal. Instead,
-  * the multiplication result is re-normalized after multiplication. Therefore,
-  * the leaning zero count is parallel with the multiplication. To further
-  * optimize, since the product of two subnormal is always zero or the smallest
-  * subnormal, we can assume at most on subnormal number in the main datapath.
+  * V6 improves timing over V5 by leaving subnormal mantissas unnormalized
+  * before the multiply and renormalizing the product afterwards.  The
+  * leading-zero count therefore runs in parallel with the multiplier.  Since
+  * the product of two subnormals is always zero or the smallest subnormal in
+  * magnitude, the main datapath only needs to correct for one subnormal
+  * operand.
   */
 class FMulV6(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -45,24 +46,26 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
           expB.asSInt - fmt.bias.S
         )
 
-      // Count leading zeros of a subnormal mantissa. Since the product of two
-      // subnormal is too small and easy to handle, we only need to handle one
-      // subnormal in the main datapath.
-      // width: mBits.
+      // Select the subnormal mantissa whose leading zeros determine the
+      // exponent correction.  If both operands are subnormal, the result is
+      // already known to be zero or the smallest subnormal, so one operand is
+      // sufficient for the main datapath.  manSubnormal is mBits wide.
       val manSubnormal = Mux(isSubnormalA, manA, manB)
-      // Instead of bare leading zero count, we want the leading zero count
-      // plus one: the exponent adjustment due to the leading zeros.
+      // manLeftShift is the number of left shifts needed to move the highest
+      // set bit of manSubnormal to bit mBits.  The same value is subtracted
+      // from the product exponent after the product is shifted left.
       val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
       for (i <- 0 until fmt.mBits) {
         when(manSubnormal(i) === 1.U) {
-          // Later assignments win, so the highest set bit determines the
-          // shift.  Bit i moves to bit mBits after shifting by mBits - i.
+          // The last matching assignment wins, so the highest set bit
+          // determines the shift: bit i moves to bit mBits after shifting by
+          // mBits - i.
           manLeftShift := (fmt.mBits - i).U
         }
       }
 
-      // Use the unmodified subnormal mantissa, or restore the implicit leading
-      // one for normal inputs.  manAActual is mBits + 1 bits.
+      // Keep the subnormal mantissa unnormalized; for normal inputs, restore
+      // the hidden leading one.  manAActual is mBits + 1 bits wide.
       val manAActual =
         Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
       val manBActual =
@@ -78,9 +81,8 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       // Multiply the mantissas (including the hidden one).  mul is 2 * mBits +
       // 2 bits wide and lies in [2^mBits, 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
-      // Unbiased product exponent.
-      // eBits + 1 bits: expAUnbiased is eBits bits wide, use +& to handle
-      // extende range.
+      // Unbiased product exponent.  Both unbiased exponents are eBits wide;
+      // use +& to preserve the extra carry bit.
       val expMul = Wire(SInt((fmt.eBits + 1).W))
       expMul := step1.expAUnbiased +& step1.expBUnbiased
     }
@@ -88,18 +90,18 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
 
   val step3 = prefix("step3") {
     new {
-      // Case 1: normal x normal
-      // the product is in [1, 4) x 2^(expA+expB)
-      // Case 2: normal x subnormal
-      // the product is in [1, 4) x 2^(expA+expB-manLeftShift)
-      // So, we shift mul left by manLeftShift first.
+      // Normal x normal: the product is in [1, 4) x 2^(expA + expB).
+      // Normal x subnormal: the unnormalized subnormal significand scales the
+      // product down by 2^manLeftShift, so the product is shifted left by
+      // manLeftShift and the exponent is corrected by the same amount.
       val mulLeftShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
-      // normal x subnormal inputs extend the low end to 2*eMin - mBits.
-      // so one extra bit is required.
+      // A normal x subnormal product can be as small as
+      // 2^(2*eMin - mBits), so keep one extra exponent bit.
       val expMulAfterLeftShift = Wire(SInt((fmt.eBits + 2).W))
       when(step1.isSubnormalA || step1.isSubnormalB) {
         mulLeftShifted := step2.mul << step1.manLeftShift
-        // Use .pad to extend width before converting to SInt
+        // manLeftShift is unsigned; zero-extend it before converting to
+        // SInt so the shift amount is treated as a positive value.
         expMulAfterLeftShift := step2.expMul -% step1.manLeftShift
           .pad(fmt.eBits + 2)
           .asSInt
@@ -108,9 +110,9 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
         expMulAfterLeftShift := step2.expMul
       }
 
-      // Then, adjust the rane from [1, 4) to [2, 4):
-      // if the product is in [2, 4), carry is set: shift right by one and
-      // increment the exponent.  If it is in [1, 2), the exponent remains.
+      // Next, normalize the product from [1, 4) to [2, 4).  If the product
+      // is in [2, 4), carry is set: shift right by one and increment the
+      // exponent.  If it is in [1, 2), the exponent is unchanged.
       // Example with mBits = 2: 1.1b * 1.1b = 10.01b.
       // mul = 0b110 * 0b110 = 0b100100, carry = mul[5] = 1,
       // expMulAdj = expMul + 1.
@@ -118,8 +120,9 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       val carry = mulLeftShifted(fmt.mBits * 2 + 1)
       // resMan: mBits, without the implicit leading one.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // expMulAdj: SInt(eBits + 2).  Normal inputs use [2*eMin, 2*eMax+1];
-      // normal x subnormal inputs extend the low end to 2*eMin - mBits.
+      // expMulAdj: SInt(eBits + 2).  Normal x normal products use
+      // [2*eMin, 2*eMax + 1]; normal x subnormal products extend the low end
+      // to 2*eMin - mBits.
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
 
       // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
