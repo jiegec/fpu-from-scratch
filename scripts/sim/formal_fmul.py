@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Formal checks for FMulV1..V5 using Yosys SMT2 + an FP-capable solver.
+"""Formal checks for all discovered FMulV* versions.
 
 For every selected version/format:
   1. Yosys lowers the generated SystemVerilog to SMT-LIB bit-vectors.
@@ -17,7 +17,7 @@ Domains:
          that subset, not the entire supported domain.
   v3:    non-zero normal/subnormal operands with an exponent bound that rules
          out overflow; normal/subnormal/zero results are compared.
-  v4/v5: full input domain, including special values and overflow.  NaN
+  v4+:   full input domain, including special values and overflow.  NaN
          results are compared by isNaN, ignoring payload/sign.
 
 Notes:
@@ -40,6 +40,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "formal"
+
+sys.path.insert(0, str(HERE.parent))
+from versions import discover_versions
 
 FORMATS = {
     "bf16": dict(width=16, eBits=8, sBits=8, expHi=14, expLo=7),
@@ -189,7 +192,7 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5"], default="all")
+    ap.add_argument("--version", choices=["all"] + discover_versions(), default="all")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument("--timeout", type=int, default=120, help="Z3 timeout in seconds")
     ap.add_argument("--solver", choices=["z3", "bitwuzla"], default="z3")
@@ -202,7 +205,7 @@ def main():
     if args.solver == "bitwuzla" and args.format == "bf16":
         raise SystemExit("this Bitwuzla build does not enable the experimental bf16 format")
     fp_eq = args.solver == "bitwuzla"
-    versions = ["v1", "v2", "v3", "v4", "v5"] if args.version == "all" else [args.version]
+    versions = discover_versions() if args.version == "all" else [args.version]
     fmt_name = args.format
     failures = 0
     for version in versions:
@@ -212,7 +215,7 @@ def main():
         qpath.write_text(q)
         if args.domain != "auto":
             scope = args.domain
-        elif version in ("v4", "v5"):
+        elif int(version[1:]) >= 4:
             scope = "full"
         elif version == "v3":
             scope = "supported-domain"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression runner for FMulV1 / FMulV2 / FMulV3.
+"""Regression runner for all discovered FMul versions (V1..V6, ...).
 
 One vector generator and one evaluator are shared by all versions; the
 per-version differences are described by VERSIONS below:
@@ -7,6 +7,7 @@ per-version differences are described by VERSIONS below:
     v1: normal inputs, normal outputs, RTZ only (roundingMode is ignored)
     v2: normal inputs, normal outputs, all five rounding modes
     v3: normal/subnormal inputs, normal/subnormal/zero outputs, all five modes
+    v4+: full input/output domain; v5+ also checks the exception flags
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
@@ -40,6 +41,9 @@ TB = HERE / "tb_fmul.sv"
 WORK = ROOT / "out" / "fmul_tests"
 SIMULATOR = "iverilog"
 
+sys.path.insert(0, str(HERE.parent))
+from versions import discover_versions
+
 
 def choose_simulator(requested):
     if requested == "auto":
@@ -48,62 +52,32 @@ def choose_simulator(requested):
 
 # Per-version test domain.  "tb_modes" maps each reference rounding mode to the
 # result slot produced by tb_fmul.sv (which always drives rm = 0..3).
-VERSIONS = {
-    "v1": dict(
-        module="FMulV1",
-        tb_modes=[("rz", 1)],
-        input_kinds={"normal"},
-        output_cats={"normal"},
-        normal_only=True,
-        mode_invariant=True,
-    ),
-    "v2": dict(
-        module="FMulV2",
-        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
-        input_kinds={"normal"},
-        output_cats={"normal"},
-        normal_only=True,
-        mode_invariant=False,
-    ),
-    "v3": dict(
-        module="FMulV3",
-        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
-        input_kinds={"normal", "subnormal"},
-        output_cats={"normal", "subnormal", "zero"},
-        normal_only=False,
-        mode_invariant=False,
-    ),
-    "v4": dict(
-        module="FMulV4",
-        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
-        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
-        output_cats={
-            "normal", "subnormal", "zero", "inf", "nan", "overflow"
-        },
-        normal_only=False,
-        mode_invariant=False,
-    ),
-    "v5": dict(
-        module="FMulV5",
-        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
-        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
-        output_cats={
-            "normal", "subnormal", "zero", "inf", "nan", "overflow"
-        },
-        normal_only=False,
-        mode_invariant=False,
-    ),
-    "v6": dict(
-        module="FMulV6",
-        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
-        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
-        output_cats={
-            "normal", "subnormal", "zero", "inf", "nan", "overflow"
-        },
-        normal_only=False,
-        mode_invariant=False,
-    ),
-}
+def _profile(version):
+    n = int(version[1:])
+    full = n >= 4
+    return dict(
+        module=f"FMul{version.upper()}",
+        tb_modes=[("rz", 1)] if n == 1 else
+                 [(mode, bit) for bit, mode in ref.MODES],
+        input_kinds=({"normal", "subnormal", "zero", "inf", "nan"}
+                     if full else
+                     {"normal", "subnormal"} if n == 3 else {"normal"}),
+        output_cats=({"normal", "subnormal", "zero", "inf", "nan",
+                      "overflow"} if full else
+                     {"normal", "subnormal", "zero"} if n == 3 else
+                     {"normal"}),
+        normal_only=n <= 2,
+        mode_invariant=n == 1,
+        rtz_only=n == 1,
+        subnormal_vectors=n >= 3,
+        special_vectors=full,
+        full_domain=full,
+        canonical_nan=full,
+        check_flags=n >= 5,
+    )
+
+
+VERSIONS = {v: _profile(v) for v in discover_versions()}
 
 
 # ---------------------------------------------------------------------------
@@ -355,10 +329,11 @@ def gen_special(f):
 
 
 def gen_vectors(version, f, rng, n_random):
+    profile = VERSIONS[version]
     vecs = gen_common(f, rng, n_random)
-    if version in ("v3", "v4", "v5", "v6"):
+    if profile["subnormal_vectors"]:
         vecs.extend(gen_subnormal(f, rng))
-    if version in ("v4", "v5", "v6"):
+    if profile["special_vectors"]:
         vecs.extend(gen_special(f))
     # remove duplicates while keeping order
     return list(dict.fromkeys(vecs))
@@ -588,7 +563,7 @@ def report(version, fmt_name, res):
         )
     else:
         cats = ["normal", "subnormal", "zero"]
-        if version in ("v4", "v5", "v6"):
+        if VERSIONS[version]["full_domain"]:
             cats += ["inf", "nan", "overflow"]
         parts = []
         for cat in cats:
@@ -618,7 +593,7 @@ def run_one_job(job):
 # ---------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5", "v6"], default="all")
+    ap.add_argument("--version", choices=["all"] + list(VERSIONS), default="all")
     ap.add_argument("--format", choices=["all"] + list(ref.FMTS), default="all")
     ap.add_argument(
         "--random",
@@ -653,7 +628,7 @@ def main():
     ref.model_selftest()
     print("reference model self-test: OK")
 
-    versions = ["v1", "v2", "v3", "v4", "v5", "v6"] if args.version == "all" else [args.version]
+    versions = list(VERSIONS) if args.version == "all" else [args.version]
     formats = list(ref.FMTS) if args.format == "all" else [args.format]
 
     jobs = []

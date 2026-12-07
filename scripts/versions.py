@@ -1,0 +1,46 @@
+"""Discover the FMul versions that exist in the repository.
+
+The scripts used to carry separate hard-coded version lists.  This module is
+the single place that decides which versions are available, so adding a new
+`FMulVn.scala` (or regenerating fudian) is enough for all scripts to see it.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+FMUL_SRC = ROOT / "fpu" / "src" / "fpu"
+FUDIAN_SV = ROOT / "third_party" / "fudian" / "generated" / "sv"
+
+
+def version_key(version: str):
+    """Sort v1, v2, ... numerically and put fudian last."""
+    m = re.fullmatch(r"v(\d+)(.*)", version)
+    if m:
+        return (0, int(m.group(1)), m.group(2))
+    if version == "fudian":
+        return (2, 0, version)
+    return (1, 0, version)
+
+
+def discover_fmul_versions() -> list[str]:
+    """Return vN for every FMulVn.scala under fpu/src/fpu."""
+    versions = []
+    for path in FMUL_SRC.glob("FMulV*.scala"):
+        m = re.fullmatch(r"FMulV(\d+)", path.stem)
+        if m:
+            versions.append(f"v{m.group(1)}")
+    return sorted(set(versions), key=version_key)
+
+
+def fudian_available() -> bool:
+    return any(FUDIAN_SV.glob("*/FudianFMUL_*.sv"))
+
+
+def discover_versions(include_fudian: bool = False) -> list[str]:
+    versions = discover_fmul_versions()
+    if include_fudian and fudian_available():
+        versions.append("fudian")
+    return versions

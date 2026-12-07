@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthesize FMul V1-V5 on Nangate45 or ASAP7 at a target period.
+"""Synthesize the discovered FMul versions on Nangate45 or ASAP7.
 
 Two backends are available.  The default is the original Yosys + OpenROAD
 flow; ``--tool dc`` runs Synopsys Design Compiler instead.
@@ -77,6 +77,9 @@ import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from versions import discover_versions, version_key
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -596,7 +599,7 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         return
 
     fmts = ["bf16", "fp16", "tf32", "fp32"]
-    versions = ["v1", "v2", "v3", "v4", "v5", "v6", "fudian"]
+    versions = sorted({r["version"] for r in rows}, key=version_key)
     by_key = {(r["format"], r["version"]): r for r in rows}
     x = np.arange(len(versions))
     fig, axes = plt.subplots(2, 4, figsize=(17, 7.5))
@@ -633,7 +636,7 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
     label = "Design Compiler compile_ultra" if tool == "dc" else "OpenROAD"
-    fig.suptitle(f"FMul V1-V6 + fudian on {tech_name}, {label}, "
+    fig.suptitle(f"FMul {', '.join(versions)} on {tech_name}, {label}, "
                  f"{period:g} ns target")
     fig.tight_layout()
     fig.savefig(path, dpi=160)
@@ -686,7 +689,7 @@ def main():
                     help="output directory (default: "
                          "synth/<tech>/<tool>)")
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
-    ap.add_argument("--version", default="", help="comma-separated: v1..v6,fudian")
+    ap.add_argument("--version", default="", help="comma-separated versions (default: auto-discovered)")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--period", type=float, default=0.5,
                     help="target clock period in ns (default: 0.5 = 2 GHz)")
@@ -787,9 +790,8 @@ def main():
         generate_sv()
 
     fmts = args.fmt.split(",") if args.fmt else ["bf16", "fp16", "tf32", "fp32"]
-    versions = args.version.split(",") if args.version else [
-        "v1", "v2", "v3", "v4", "v5", "v6", "fudian"
-    ]
+    versions = (args.version.split(",") if args.version
+                else discover_versions(include_fudian=True))
     jobs = [(f, v) for f in fmts for v in versions]
     print(f"{len(jobs)} designs, {args.jobs} jobs, tool={args.tool}, "
           f"tech={args.tech}, period={args.period} ns, registers=True")

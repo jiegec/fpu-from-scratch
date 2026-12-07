@@ -111,11 +111,12 @@ def generate(binary, fmt_name, mode, n, seed, level, tininess):
 
 
 def in_domain(version, f, a, b, z, flags):
+    profile = base.VERSIONS[version]
     ka = ref.classify(a, f)[0]
     kb = ref.classify(b, f)[0]
     kz = ref.classify(z, f)[0]
 
-    if version in ("v1", "v2"):
+    if profile["normal_only"]:
         # normal operands, and an exact product that is normal
         if ka != "normal" or kb != "normal":
             return False
@@ -128,8 +129,8 @@ def in_domain(version, f, a, b, z, flags):
             return False
         return kz == "normal"
 
-    if version in ("v4", "v5", "v6"):
-        # V4/V5 handle every input class and every result category.
+    if profile["full_domain"]:
+        # V4+ handle every input class and every result category.
         return True
 
     # v3: normal/subnormal operands, no overflow; zero/subnormal results ok
@@ -148,10 +149,10 @@ def is_nan_bits(raw, f):
 
 
 def same_result(version, f, got, expect):
-    """V4/V5 canonicalize NaNs, so compare only NaN-ness for NaN results."""
+    """V4+ canonicalize NaNs, so compare only NaN-ness for NaN results."""
     if got == expect:
         return True
-    if version in ("v4", "v5", "v6") and is_nan_bits(expect, f):
+    if base.VERSIONS[version]["canonical_nan"] and is_nan_bits(expect, f):
         return is_nan_bits(got, f)
     return False
 
@@ -168,8 +169,8 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
              data_tag=None, tininess="after", compare_flags=False):
     f = ref.FMTS[fmt_name]
     rows = generate(binary, fmt_name, mode, n, seed, level, tininess)
-    if version in ("v4", "v5", "v6"):
-        # V4/V5 cover every input class and every result category.
+    if base.VERSIONS[version]["full_domain"]:
+        # V4+ cover every input class and every result category.
         kept = rows
     else:
         kept = [r for r in rows if in_domain(version, f, *r)]
@@ -190,7 +191,8 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
     mode_diff = 0
     examples = []
     for i, (a, b, z, flags) in enumerate(kept):
-        if not single_mode and version == "v1" and len(set(hw[i])) != 1:
+        if (not single_mode and base.VERSIONS[version]["rtz_only"]
+                and len(set(hw[i])) != 1):
             mode_diff += 1
         got = hw[i][0] if single_mode else hw[i][bit]
         if not same_result(version, f, got, z):
@@ -221,7 +223,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--version", choices=["all", "v1", "v2", "v3", "v4", "v5", "v6"], default="all")
+    ap.add_argument("--version", choices=["all"] + list(base.VERSIONS), default="all")
     ap.add_argument(
         "--format",
         choices=["all", "fp32", "fp16"],
@@ -263,15 +265,16 @@ def main():
     # keep TestFloat work files separate from check_fmul.py
     base.WORK = ROOT / "out" / "testfloat"
 
-    versions = ["v1", "v2", "v3", "v4", "v5", "v6"] if args.version == "all" else [args.version]
+    versions = list(base.VERSIONS) if args.version == "all" else [args.version]
     formats = ["fp32", "fp16"] if args.format == "all" else [args.format]
 
     def run_pair(version, fmt_name):
         profile = base.VERSIONS[version]
         lines = []
         ok = True
-        compare_flags = version in ("v5", "v6") and base.SIMULATOR == "verilator"
-        if version == "v1":
+        compare_flags = (profile["check_flags"]
+                         and base.SIMULATOR == "verilator")
+        if profile["rtz_only"]:
             res = run_mode(
                 binary, version, fmt_name, "rz", 1,
                 args.vectors, args.seed, args.level, args.max_examples,

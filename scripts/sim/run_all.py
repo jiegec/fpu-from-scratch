@@ -28,6 +28,9 @@ ROOT = HERE.parent.parent
 PY = sys.executable
 PLATFORM = os.environ.get("TESTFLOAT_PLATFORM", "Linux-x86_64-GCC")
 
+sys.path.insert(0, str(HERE.parent))
+from versions import discover_versions
+
 
 def run(cmd):
     print(f"\n$ {' '.join(str(x) for x in cmd)}", flush=True)
@@ -35,10 +38,12 @@ def run(cmd):
 
 
 def have_rtl():
-    return all(
-        (ROOT / "generated" / "sv" / fmt / f"FMulV{ver}.sv").is_file()
+    versions = discover_versions()
+    return bool(versions) and all(
+        (ROOT / "generated" / "sv" / fmt
+         / f"FMulV{version[1:]}.sv").is_file()
         for fmt in ("fp32", "tf32", "fp16", "bf16")
-        for ver in (1, 2, 3)
+        for version in versions
     )
 
 
