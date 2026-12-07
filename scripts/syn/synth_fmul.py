@@ -596,7 +596,7 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         return
 
     fmts = ["bf16", "fp16", "tf32", "fp32"]
-    versions = ["v1", "v2", "v3", "v4", "v5", "fudian"]
+    versions = ["v1", "v2", "v3", "v4", "v5", "v6", "fudian"]
     by_key = {(r["format"], r["version"]): r for r in rows}
     x = np.arange(len(versions))
     fig, axes = plt.subplots(2, 4, figsize=(17, 7.5))
@@ -633,7 +633,7 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
     label = "Design Compiler compile_ultra" if tool == "dc" else "OpenROAD"
-    fig.suptitle(f"FMul V1-V5 + fudian on {tech_name}, {label}, "
+    fig.suptitle(f"FMul V1-V6 + fudian on {tech_name}, {label}, "
                  f"{period:g} ns target")
     fig.tight_layout()
     fig.savefig(path, dpi=160)
@@ -686,7 +686,7 @@ def main():
                     help="output directory (default: "
                          "synth/<tech>/<tool>)")
     ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
-    ap.add_argument("--version", default="", help="comma-separated: v1..v5,fudian")
+    ap.add_argument("--version", default="", help="comma-separated: v1..v6,fudian")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--period", type=float, default=0.5,
                     help="target clock period in ns (default: 0.5 = 2 GHz)")
@@ -788,7 +788,7 @@ def main():
 
     fmts = args.fmt.split(",") if args.fmt else ["bf16", "fp16", "tf32", "fp32"]
     versions = args.version.split(",") if args.version else [
-        "v1", "v2", "v3", "v4", "v5", "fudian"
+        "v1", "v2", "v3", "v4", "v5", "v6", "fudian"
     ]
     jobs = [(f, v) for f in fmts for v in versions]
     print(f"{len(jobs)} designs, {args.jobs} jobs, tool={args.tool}, "
