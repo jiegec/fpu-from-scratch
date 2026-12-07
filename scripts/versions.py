@@ -48,6 +48,15 @@ def qualify_version(family: str, version: str) -> str:
     return f"{family}.{version}"
 
 
+def supports_format(version: str, fmt: str) -> bool:
+    """Whether an implementation provides the requested format."""
+    family, local = split_version(version)
+    # CVFPU's wrapper has no tf32 instance.
+    if family == "fmul" and local == "cvfpu" and fmt == "tf32":
+        return False
+    return True
+
+
 def version_key(version: str):
     """Sort by family, local numeric version, then external implementation."""
     family, local = split_version(version)

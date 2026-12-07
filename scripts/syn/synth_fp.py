@@ -849,7 +849,7 @@ def main():
             include_fudian=True, include_hardfloat=True,
             include_cvfpu=True) + discover_fadd_versions())
     jobs = [(f, v) for f in fmts for v in versions
-            if not (v == "fmul.cvfpu" and f == "tf32")]
+            if supports_format(v, f)]
     print(f"{len(jobs)} designs, {args.jobs} jobs, tool={args.tool}, "
           f"tech={args.tech}, period={args.period} ns, registers=True")
     print(f"site={args.site} drive={args.driving_cell} "

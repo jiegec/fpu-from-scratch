@@ -48,7 +48,7 @@ SIMULATOR = "iverilog"
 sys.path.insert(0, str(HERE.parent))
 from versions import (GENERATOR_COMMANDS, discover_fmul_versions,
                       discover_fadd_versions, qualify_version, split_version,
-                      version_key)
+                      supports_format, version_key)
 
 
 def choose_simulator(requested):
@@ -764,6 +764,8 @@ def main():
     jobs = []
     for vi, version in enumerate(versions):
         for fi, fmt_name in enumerate(formats):
+            if not supports_format(version, fmt_name):
+                continue
             jobs.append(
                 (vi * len(formats) + fi, version, fmt_name,
                  args.seed, args.random, args.max_examples)
