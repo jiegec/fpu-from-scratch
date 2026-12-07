@@ -99,7 +99,10 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       val expMulAfterLeftShift = Wire(SInt((fmt.eBits + 2).W))
       when(step1.isSubnormalA || step1.isSubnormalB) {
         mulLeftShifted := step2.mul << step1.manLeftShift
-        expMulAfterLeftShift := step2.expMul -% step1.manLeftShift.asSInt
+        // Use .pad to extend width before converting to SInt
+        expMulAfterLeftShift := step2.expMul -% step1.manLeftShift
+          .pad(fmt.eBits + 2)
+          .asSInt
       }.otherwise {
         mulLeftShifted := step2.mul
         expMulAfterLeftShift := step2.expMul
