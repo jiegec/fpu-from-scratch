@@ -259,8 +259,12 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    all_versions = sorted(set(discover_fmul_versions()) |
-                          set(discover_fadd_versions()), key=version_key)
+    all_versions = sorted(
+        set(discover_fmul_versions()) |
+        {v for v in discover_fadd_versions()
+         if split_version(v)[1].startswith("v")},
+        key=version_key,
+    )
     ap.add_argument("--version", default="all",
                     help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")

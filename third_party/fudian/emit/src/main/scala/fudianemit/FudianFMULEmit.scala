@@ -59,7 +59,7 @@ class FudianFMULEmitter(
   dontTouch(io.tininessMode)
 }
 
-object FudianFMULEmit extends App {
+object FudianFMULEmit {
   val designs = Seq(
     // name, expWidth, precision, total width, low padding bits
     ("bf16", 8, 8, 16, 0),
@@ -67,13 +67,16 @@ object FudianFMULEmit extends App {
     ("tf32", 8, 11, 32, 13),
     ("fp32", 8, 24, 32, 0)
   )
-  for ((name, exp, precision, width, lowPad) <- designs) {
-    val out = os.pwd / "generated" / "sv" / name
-    os.makeDir.all(out)
-    ChiselStage.emitSystemVerilogFile(
-      new FudianFMULEmitter(name, exp, precision, width, lowPad),
-      Array("--target-dir", out.toString),
-      Array("--disable-all-randomization")
-    )
+
+  def emit(outRoot: os.Path): Unit = {
+    for ((name, exp, precision, width, lowPad) <- designs) {
+      val out = outRoot / name
+      os.makeDir.all(out)
+      ChiselStage.emitSystemVerilogFile(
+        new FudianFMULEmitter(name, exp, precision, width, lowPad),
+        Array("--target-dir", out.toString),
+        Array("--disable-all-randomization")
+      )
+    }
   }
 }

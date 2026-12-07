@@ -325,34 +325,79 @@ def product_exponent(ra, rb, f):
 
 
 
-def _finite_me_positive(raw, f):
-    """(mantissa, exponent) for a positive normal value, else None."""
+def _finite_me_signed(raw, f):
+    """Return (sign, mantissa, exponent) for a finite non-zero value."""
     kind, sign, exp, man = classify(raw, f)
-    if kind != "normal" or sign:
+    if kind in ("zero", "inf", "nan"):
         return None
-    m = f["mBits"]
-    return (1 << m) | man, exp - f["bias"] - m
+    m, bias = f["mBits"], f["bias"]
+    if kind == "normal":
+        return sign, (1 << m) | man, exp - bias - m
+    return sign, man, 1 - bias - m
 
 
 def ieee_add_modes(ra, rb, f, modes):
-    """Exact positive-normal addition, with IEEE rounding for each mode."""
-    ca = _finite_me_positive(ra, f)
-    cb = _finite_me_positive(rb, f)
-    if ca is None or cb is None:
+    """Exact IEEE-754 addition for all input classes and rounding modes."""
+    ca = classify(ra, f)
+    cb = classify(rb, f)
+    kind_a, sign_a = ca[0], ca[1]
+    kind_b, sign_b = cb[0], cb[1]
+
+    if kind_a == "nan" or kind_b == "nan":
         return [("nan", nan_bits(f)) for _ in modes]
-    Ma, Ea = ca
-    Mb, Eb = cb
+
+    if kind_a == "inf" and kind_b == "inf":
+        if sign_a != sign_b:
+            return [("nan", nan_bits(f)) for _ in modes]
+        return [("inf", inf_bits(sign_a, f)) for _ in modes]
+    if kind_a == "inf":
+        return [("inf", inf_bits(sign_a, f)) for _ in modes]
+    if kind_b == "inf":
+        return [("inf", inf_bits(sign_b, f)) for _ in modes]
+
+    if kind_a == "zero" and kind_b == "zero":
+        sign = sign_a if sign_a == sign_b else 0
+        out = []
+        for mode in modes:
+            zsign = 1 if (sign_a != sign_b and mode == "rd") else sign
+            out.append(("zero", zero_bits(zsign, f)))
+        return out
+    if kind_a == "zero":
+        return [("zero", rb) if kind_b == "zero" else
+                (classify(rb, f)[0], rb) for _ in modes]
+    if kind_b == "zero":
+        return [(classify(ra, f)[0], ra) for _ in modes]
+
+    va = _finite_me_signed(ra, f)
+    vb = _finite_me_signed(rb, f)
+    sign_a, Ma, Ea = va
+    sign_b, Mb, Eb = vb
     E = min(Ea, Eb)
-    M = (Ma << (Ea - E)) + (Mb << (Eb - E))
+    A = Ma << (Ea - E)
+    B = Mb << (Eb - E)
+    if sign_a == sign_b:
+        sign, M = sign_a, A + B
+    elif A > B:
+        sign, M = sign_a, A - B
+    elif B > A:
+        sign, M = sign_b, B - A
+    else:
+        # Exact cancellation: IEEE gives +0 except roundTowardNegative.
+        out = []
+        for mode in modes:
+            out.append(("zero", zero_bits(1 if mode == "rd" else 0, f)))
+        return out
+
     out = []
     for mode in modes:
-        status, mag = round_mag(M, E, f, mode, 0)
-        bits = mag << f["pad"]
+        status, mag = round_mag(M, E, f, mode, sign)
+        bits = (sign << (f["width"] - 1)) | (mag << f["pad"])
         if status == "overflow":
             out.append(("overflow", bits))
         else:
             out.append((_cat_from_mag(mag, f), bits))
     return out
+
 
 # ---------------------------------------------------------------------------
 # Self-test

@@ -122,6 +122,8 @@ def in_domain(version, f, a, b, z, flags):
     kz = ref.classify(z, f)[0]
 
     if profile.get("op") == "fadd":
+        if profile["full_domain"]:
+            return True
         if profile.get("positive_normal") and (
                 ka != "normal" or kb != "normal" or sa or sb):
             return False

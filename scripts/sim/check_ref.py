@@ -136,7 +136,31 @@ def _fadd_profile(version):
     )
 
 
-FADD_VERSIONS = {v: _fadd_profile(v) for v in discover_fadd_versions()}
+def _external_add_profile(version):
+    return dict(
+        module="",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
+        output_cats={"normal", "subnormal", "zero", "inf", "nan", "overflow"},
+        normal_only=False,
+        mode_invariant=False,
+        rtz_only=False,
+        subnormal_vectors=True,
+        special_vectors=True,
+        full_domain=True,
+        canonical_nan=True,
+        check_flags=False,
+        op="fadd",
+        positive_normal=False,
+    )
+
+
+FADD_VERSIONS = {}
+for _v in discover_fadd_versions():
+    if split_version(_v)[1].startswith("v"):
+        FADD_VERSIONS[_v] = _fadd_profile(_v)
+    else:
+        FADD_VERSIONS[_v] = _external_add_profile(_v)
 VERSIONS = {**MUL_VERSIONS, **FADD_VERSIONS}
 
 
@@ -496,9 +520,10 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         raise SystemExit("iverilog not found (install Icarus Verilog)")
 
     family, local = split_version(version)
-    if family == "fmul" and local in ("fudian", "hardfloat"):
-        module = ("FudianFMUL_" if local == "fudian"
-                  else "HardfloatFMUL_") + fmt_name
+    if local in ("fudian", "hardfloat"):
+        prefix = ("Fudian" if local == "fudian" else "Hardfloat")
+        op = "FADD" if family == "fadd" else "FMUL"
+        module = f"{prefix}{op}_{fmt_name}"
         ext_dir = ROOT / "third_party" / local / "generated" / "sv" / fmt_name
         duts = sorted(Path(p) for p in glob.glob(str(ext_dir / "*.sv")))
         incdirs = ()

@@ -45,7 +45,9 @@ def have_rtl():
         if local.startswith("v"):
             rtl.append((version, f"FMulV{local[1:]}.sv"))
     for version in discover_fadd_versions():
-        rtl.append((version, f"FAddV{version.split('.', 1)[1][1:]}.sv"))
+        _, local = split_version(version)
+        if local.startswith("v"):
+            rtl.append((version, f"FAddV{local[1:]}.sv"))
     return bool(rtl) and all(
         (ROOT / "generated" / "sv" / fmt / name).is_file()
         for fmt in ("fp32", "tf32", "fp16", "bf16")

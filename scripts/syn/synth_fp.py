@@ -104,6 +104,10 @@ def design_top(fmt, version):
             return f"CvfpuFMUL_{fmt}"
         return f"FMul{local.upper()}"
     if family == "fadd":
+        if local == "fudian":
+            return f"FudianFADD_{fmt}"
+        if local == "hardfloat":
+            return f"HardfloatFADD_{fmt}"
         return f"FAdd{local.upper()}"
     raise ValueError(f"unsupported version family: {version}")
 
@@ -111,7 +115,7 @@ def design_top(fmt, version):
 def design_sources(fmt, version, sv_root):
     top = design_top(fmt, version)
     family, local = split_version(version)
-    if family == "fmul" and local in ("fudian", "hardfloat"):
+    if local in ("fudian", "hardfloat"):
         d = os.path.join(ROOT, "third_party", local, "generated", "sv", fmt)
         paths = sorted(glob.glob(os.path.join(d, "*.sv")))
         if not paths:

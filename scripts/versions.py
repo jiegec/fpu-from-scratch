@@ -68,12 +68,16 @@ def _discover_fmul_sources() -> list[str]:
 
 
 def discover_fadd_versions() -> list[str]:
-    """Return fadd.vN for every FAddVn.scala under fpu/src/fpu."""
+    """Return fadd.vN plus generated external FAdd implementations."""
     versions = []
     for path in FADD_SRC.glob("FAddV*.scala"):
         m = re.fullmatch(r"FAddV(\d+)", path.stem)
         if m:
             versions.append(f"fadd.v{m.group(1)}")
+    if fudian_fadd_available():
+        versions.append("fadd.fudian")
+    if hardfloat_fadd_available():
+        versions.append("fadd.hardfloat")
     return sorted(set(versions), key=version_key)
 
 
@@ -87,6 +91,14 @@ def hardfloat_available() -> bool:
 
 def cvfpu_available() -> bool:
     return CVFPU_RTL.is_file()
+
+
+def fudian_fadd_available() -> bool:
+    return any(FUDIAN_SV.glob("*/FudianFADD_*.sv"))
+
+
+def hardfloat_fadd_available() -> bool:
+    return any(HARDFLOAT_SV.glob("*/HardfloatFADD_*.sv"))
 
 
 def discover_fmul_versions(

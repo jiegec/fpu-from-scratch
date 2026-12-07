@@ -68,7 +68,7 @@ class HardfloatFMULEmitter(
   io.flags_inexact := flags(0)
 }
 
-object HardfloatFMULEmit extends App {
+object HardfloatFMULEmit {
   val designs = Seq(
     // name, expWidth, sigWidth (including hidden bit), total width, lowPad
     ("bf16", 8, 8, 16, 0),
@@ -76,13 +76,16 @@ object HardfloatFMULEmit extends App {
     ("tf32", 8, 11, 32, 13),
     ("fp32", 8, 24, 32, 0)
   )
-  for ((name, exp, sig, width, lowPad) <- designs) {
-    val out = os.pwd / "generated" / "sv" / name
-    os.makeDir.all(out)
-    ChiselStage.emitSystemVerilogFile(
-      new HardfloatFMULEmitter(name, exp, sig, width, lowPad),
-      Array("--target-dir", out.toString),
-      Array("--disable-all-randomization")
-    )
+
+  def emit(outRoot: os.Path): Unit = {
+    for ((name, exp, sig, width, lowPad) <- designs) {
+      val out = outRoot / name
+      os.makeDir.all(out)
+      ChiselStage.emitSystemVerilogFile(
+        new HardfloatFMULEmitter(name, exp, sig, width, lowPad),
+        Array("--target-dir", out.toString),
+        Array("--disable-all-randomization")
+      )
+    }
   }
 }
