@@ -39,6 +39,7 @@ object FAdd {
     new File(out).mkdirs()
     val versions: Seq[FloatFmt => RawModule] = Seq(
       fmt => new FAddV1(fmt),
+      fmt => new FAddV2(fmt),
     )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/
