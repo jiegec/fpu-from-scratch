@@ -108,6 +108,8 @@ def design_top(fmt, version):
             return f"FudianFADD_{fmt}"
         if local == "hardfloat":
             return f"HardfloatFADD_{fmt}"
+        if local == "cvfpu":
+            return f"CvfpuFADD_{fmt}"
         return f"FAdd{local.upper()}"
     raise ValueError(f"unsupported version family: {version}")
 
@@ -123,7 +125,7 @@ def design_sources(fmt, version, sv_root):
         if not paths:
             raise FileNotFoundError(f"missing {version} RTL in {d}")
         return paths
-    if family == "fmul" and local == "cvfpu":
+    if local == "cvfpu":
         flist = os.path.join(ROOT, "third_party", "cvfpu", "filelist.f")
         paths = [os.path.join(ROOT, line.strip())
                  for line in open(flist) if line.strip()
@@ -135,7 +137,7 @@ def design_sources(fmt, version, sv_root):
 
 
 def design_incdirs(version):
-    if version == "fmul.cvfpu":
+    if split_version(version)[1] == "cvfpu":
         return [os.path.join(ROOT, "third_party", "cvfpu", "cvfpu",
                              "src", "common_cells", "include")]
     return []
@@ -383,7 +385,7 @@ def openroad_one(fmt, version, args):
                             design_incdirs(version))
     except Exception as exc:
         msg = str(exc)
-        if version == "fmul.cvfpu":
+        if split_version(version)[1] == "cvfpu":
             msg = "skip: " + msg
         return empty_result(fmt, version, args, msg, "openroad")
 
@@ -584,7 +586,7 @@ def dc_one(fmt, version, args):
         outdir, top, tcl = dc_tcl(fmt, version, args)
     except Exception as exc:
         msg = str(exc)
-        if version == "fmul.cvfpu":
+        if split_version(version)[1] == "cvfpu":
             msg = "skip: " + msg
         return empty_result(fmt, version, args, msg, "dc")
     log = os.path.join(outdir, "dc.log")

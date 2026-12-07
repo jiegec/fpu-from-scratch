@@ -7,3 +7,4 @@ third_party/cvfpu/cvfpu/src/fpnew_rounding.sv
 third_party/cvfpu/cvfpu/src/fpnew_fma.sv
 third_party/cvfpu/cvfpu/src/fpnew_fma_multi.sv
 third_party/cvfpu/rtl/cvfpu_fmul.sv
+third_party/cvfpu/rtl/cvfpu_fadd.sv

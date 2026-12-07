@@ -52,7 +52,7 @@ def supports_format(version: str, fmt: str) -> bool:
     """Whether an implementation provides the requested format."""
     family, local = split_version(version)
     # CVFPU's wrapper has no tf32 instance.
-    if family == "fmul" and local == "cvfpu" and fmt == "tf32":
+    if family in ("fmul", "fadd") and local == "cvfpu" and fmt == "tf32":
         return False
     return True
 
@@ -87,6 +87,8 @@ def discover_fadd_versions() -> list[str]:
         versions.append("fadd.fudian")
     if hardfloat_fadd_available():
         versions.append("fadd.hardfloat")
+    if cvfpu_fadd_available():
+        versions.append("fadd.cvfpu")
     return sorted(set(versions), key=version_key)
 
 
@@ -108,6 +110,10 @@ def fudian_fadd_available() -> bool:
 
 def hardfloat_fadd_available() -> bool:
     return any((HARDFLOAT_SV / "fadd").glob("*/HardfloatFADD_*.sv"))
+
+
+def cvfpu_fadd_available() -> bool:
+    return (ROOT / "third_party" / "cvfpu" / "rtl" / "cvfpu_fadd.sv").is_file()
 
 
 def discover_fmul_versions(
