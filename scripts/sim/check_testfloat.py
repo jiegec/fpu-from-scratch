@@ -9,22 +9,21 @@ TestFloat 3e has arithmetic only for f16/f32 (bf16 is conversion-only), so
 bf16/tf32 remain covered by scripts/sim/check_ref.py.
 
 Domains:
-  v1: normal inputs/results, RTZ
-  v2: normal inputs/results, all five rounding modes
-  v3: normal/subnormal inputs, normal/subnormal/zero results, all five modes
+  fmul.v1: normal inputs/results, RTZ
+  fmul.v2: normal inputs/results, all five rounding modes
+  fmul.v3: normal/subnormal inputs, normal/subnormal/zero results
       (overflow results and zero/inf/NaN inputs are skipped)
-  v4: all inputs and results, including overflow and special values; NaNs are
-      compared as "is NaN", ignoring payload and sign.
-  v5: same result domain as v4; under Verilator, the five exception flags are
-      compared against TestFloat too.
-  fudian: same result domain as v5; fixed after-rounding tininess.
-  hardfloat: same result domain as v5; both before/after tininess.
+  fmul.v4: all inputs and results, including overflow and special values;
+           NaNs are compared as "is NaN", ignoring payload and sign.
+  fmul.v5+: same domain; under Verilator, exception flags are also compared.
+  fmul.fudian: same result domain as fmul.v5; fixed after-rounding tininess.
+  fmul.hardfloat: same result domain as fmul.v5; both before/after tininess.
   fadd.v1: positive normal operands, RTZ, normal results only.
 
 Examples:
   scripts/sim/build_testfloat.sh
   python3 scripts/sim/check_testfloat.py
-  python3 scripts/sim/check_testfloat.py --version v3 --format fp32 --vectors 100000
+  python3 scripts/sim/check_testfloat.py --version fmul.v3 --format fp32 --vectors 100000
   python3 scripts/sim/check_testfloat.py --build
 """
 
