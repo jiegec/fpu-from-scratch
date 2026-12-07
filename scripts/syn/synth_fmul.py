@@ -802,47 +802,8 @@ def main():
               f"cores={args.dc_cores}")
 
     worker = dc_one if args.tool == "dc" else openroad_one
-    rows = []
-    with ThreadPoolExecutor(max_workers=args.jobs) as ex:
-        futs = [ex.submit(worker, f, v, args) for f, v in jobs]
-        for fut in as_completed(futs):
-            r = fut.result()
-            if r["error"]:
-                print(f"{r['format']}/{r['version']}: ERR={r['error']}")
-            elif r["tool"] == "dc":
-                print(
-                    f"{r['format']}/{r['version']}: "
-                    f"area={r['total_area_um2']}um2 "
-                    f"delay={r['opt_delay_ns']}ns "
-                    f"slack={r['opt_slack_ns']}ns"
-                )
-            else:
-                print(
-                    f"{r['format']}/{r['version']}: "
-                    f"area={r['total_area_um2']}um2 "
-                    f"delay={r['opt_delay_ns']}ns "
-                    f"slack={r['opt_slack_ns']}ns "
-                    f"buf={r['buffers_inserted']} "
-                    f"rsz={r['gates_resized']}"
-                )
-            rows.append(r)
-
     csv_path = os.path.join(args.out, "results.csv")
     os.makedirs(args.out, exist_ok=True)
-
-    def row_key(r):
-        return (r.get("tool", "openroad"), r.get("tech", "nangate45"),
-                r["format"], r["version"], str(r["registers"]))
-
-    # Merge earlier partial runs, keeping backends and technologies separate.
-    if os.path.exists(csv_path):
-        old = list(csv.DictReader(open(csv_path)))
-        for r in old:
-            r.setdefault("tool", "openroad")
-            r.setdefault("tech", "nangate45")
-        fresh = {row_key(r) for r in rows}
-        rows += [r for r in old if row_key(r) not in fresh]
-    rows.sort(key=row_key)
 
     fields = [
         "tool", "tech", "format", "version", "registers", "period_ns",
@@ -850,12 +811,42 @@ def main():
         "buffers_inserted", "gates_resized", "pins_swapped", "gates_cloned",
         "startpoint", "endpoint", "error",
     ]
+    completed = []
     with open(csv_path, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
-        w.writerows(rows)
+        f.flush()
+
+        with ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            futs = [ex.submit(worker, f, v, args) for f, v in jobs]
+            for fut in as_completed(futs):
+                r = fut.result()
+                completed.append(r)
+                # Write and flush every completed design so results.csv is
+                # usable while the remaining jobs are still running.
+                w.writerow(r)
+                f.flush()
+                if r["error"]:
+                    print(f"{r['format']}/{r['version']}: ERR={r['error']}")
+                elif r["tool"] == "dc":
+                    print(
+                        f"{r['format']}/{r['version']}: "
+                        f"area={r['total_area_um2']}um2 "
+                        f"delay={r['opt_delay_ns']}ns "
+                        f"slack={r['opt_slack_ns']}ns"
+                    )
+                else:
+                    print(
+                        f"{r['format']}/{r['version']}: "
+                        f"area={r['total_area_um2']}um2 "
+                        f"delay={r['opt_delay_ns']}ns "
+                        f"slack={r['opt_slack_ns']}ns "
+                        f"buf={r['buffers_inserted']} "
+                        f"rsz={r['gates_resized']}"
+                    )
     print("wrote", csv_path)
 
+    rows = completed
     if args.plot:
         good = [r for r in rows
                 if not r["error"]
