@@ -287,18 +287,21 @@ def main():
     for version in versions:
         smt2, module, fmt = build_smt2(version, fmt_name, args.yosys)
         family, local = split_version(version)
+        query_domain = (("normal-band" if args.domain == "auto"
+                         else args.domain) if family == "fadd"
+                        else args.domain)
         if family == "fadd":
             q = make_add_query(version, fmt_name, smt2, module, fmt,
-                               args.timeout * 1000, fp_eq, args.domain)
+                               args.timeout * 1000, fp_eq, query_domain)
         else:
             q = make_query(version, fmt_name, smt2, module, fmt,
-                           args.timeout * 1000, fp_eq, args.domain)
+                           args.timeout * 1000, fp_eq, query_domain)
         qpath = OUT / f"query_{module}_{fmt_name}.smt2"
         qpath.write_text(q)
         if args.domain != "auto":
             scope = args.domain
         elif family == "fadd":
-            scope = "positive-normal"
+            scope = "positive-normal-band"
         elif int(local[1:]) >= 4:
             scope = "full"
         elif local == "v3":

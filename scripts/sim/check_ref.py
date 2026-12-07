@@ -495,18 +495,19 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
     elif shutil.which("iverilog") is None:
         raise SystemExit("iverilog not found (install Icarus Verilog)")
 
-    if version in ("fudian", "hardfloat"):
-        module = ("FudianFMUL_" if version == "fudian"
+    family, local = split_version(version)
+    if family == "fmul" and local in ("fudian", "hardfloat"):
+        module = ("FudianFMUL_" if local == "fudian"
                   else "HardfloatFMUL_") + fmt_name
-        ext_dir = ROOT / "third_party" / version / "generated" / "sv" / fmt_name
+        ext_dir = ROOT / "third_party" / local / "generated" / "sv" / fmt_name
         duts = sorted(Path(p) for p in glob.glob(str(ext_dir / "*.sv")))
         incdirs = ()
         if not duts:
             raise SystemExit(
                 f"missing {ext_dir}/*.sv\n"
-                f"run `mill --no-daemon emit.run` in third_party/{version}"
+                f"run `mill --no-daemon emit.run` in third_party/{local}"
             )
-    elif version == "cvfpu":
+    elif family == "fmul" and local == "cvfpu":
         module = f"CvfpuFMUL_{fmt_name}"
         # The cvfpu filelist also gives the compile order for its packages.
         flist = ROOT / "third_party" / "cvfpu" / "filelist.f"
@@ -520,8 +521,9 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         module = VERSIONS[version]["module"]
         dut = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
         if not dut.exists():
+            build_cmd = ("fpu.FAdd" if family == "fadd" else "fpu.FMul")
             raise SystemExit(
-                f"missing {dut}\nrun `mill -i fpu.runMain fpu.FMul` or pass --build"
+                f"missing {dut}\nrun `mill -i fpu.runMain {build_cmd}` or pass --build"
             )
         duts = [dut]
         incdirs = ()
