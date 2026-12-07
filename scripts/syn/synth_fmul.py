@@ -505,8 +505,16 @@ def dc_tcl(fmt, version, args):
             f"set_app_var link_library [list {libs}]",
             "",
         ]
+    # DC has no read_file -incdir.  Expose the include tree in the run
+    # directory so `include "common_cells/..."` resolves there.
+    for incdir in design_incdirs(version):
+        for name in os.listdir(incdir):
+            dst = os.path.join(outdir, name)
+            if not os.path.exists(dst):
+                os.symlink(os.path.join(incdir, name), dst)
     for src in sources:
-        lines.append(f"read_file -format sverilog {{{src}}}")
+        lines.append(f"analyze -format sverilog {{{src}}}")
+    lines.append(f"elaborate {{{top}}}")
     lines += [
         "",
         f"if {{[llength [get_designs -exact {top}]] == 0}} {{",
