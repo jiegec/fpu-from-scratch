@@ -177,8 +177,8 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       // If the exact product is below the normal range, right-shift the
       // mantissa and derive new RS bits.
       //
-      // The shift is eMin - expMulAdj.  Since expAActual >= eMin - mBits,
-      // the shift is at most 2*mBits + bias - 1; all mantissa bits may be
+      // The shift is eMin - expMulAdj.  Since expAUnbiased >= eMin,
+      // the shift is at most mBits + bias - 1; all mantissa bits may be
       // shifted out.
       // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
       // Supported results: expMulAdjAfterShift in [-bias, eMax]
