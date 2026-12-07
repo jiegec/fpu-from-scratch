@@ -26,7 +26,7 @@ object fudian extends CommonModule {
 }
 
 /** Emitter for fudian's combinational FMUL, with the same port names as the
-  * local FMul modules so scripts/syn/synth_fmul.py can wrap it unchanged.
+  * local FMul modules so scripts/syn/synth_fp.py can wrap it unchanged.
   */
 object emit extends CommonModule {
   override def moduleDeps = Seq(fudian)

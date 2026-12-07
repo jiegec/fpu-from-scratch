@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Populate .cache/<tech> with the files used by synth_fmul.py.
+"""Populate .cache/<tech> with the files used by synth_fp.py.
 
 Supported technologies:
 
@@ -18,7 +18,7 @@ ASAP7 TT .db files) with lc_shell:
 
 If lc_shell is not available it falls back to dc_shell with
 `enable_write_lib_mode`.  If neither can convert Liberty, OpenROAD still works;
-use --db to copy existing .db files or pass --dc-lib in synth_fmul.py.
+use --db to copy existing .db files or pass --dc-lib in synth_fp.py.
 
 Examples:
 
@@ -305,12 +305,12 @@ def main():
 
     print("\nnext:")
     for tech in techs:
-        print(f"  python3 scripts/syn/synth_fmul.py --tech {tech} "
+        print(f"  python3 scripts/syn/synth_fp.py --tech {tech} "
               "--tool openroad --jobs 4")
         dbs = sorted(name for name in os.listdir(os.path.join(cache, tech))
                      if name.endswith(".db"))
         if dbs:
-            print(f"  python3 scripts/syn/synth_fmul.py --tech {tech} "
+            print(f"  python3 scripts/syn/synth_fp.py --tech {tech} "
                   "--tool dc --jobs 4")
         else:
             print(f"  ({tech}: DC needs .db files; pass --db or use --dc-lib)")
