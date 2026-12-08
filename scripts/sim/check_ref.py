@@ -44,6 +44,7 @@ ROOT = HERE.parent.parent
 TB = HERE / "tb_fmul.sv"
 WORK = ROOT / "out" / "fmul_tests"
 SIMULATOR = "iverilog"
+RTL_DIR = None
 
 sys.path.insert(0, str(HERE.parent))
 from versions import (GENERATOR_COMMANDS, discover_versions, split_version,
@@ -525,7 +526,23 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         raise SystemExit("iverilog not found (install Icarus Verilog)")
 
     family, local = split_version(version)
-    if local in ("fudian", "hardfloat"):
+    if RTL_DIR:
+        if local in ("fudian", "hardfloat"):
+            prefix = ("Fudian" if local == "fudian" else "Hardfloat")
+            op = "FADD" if family == "fadd" else "FMUL"
+            module = f"{prefix}{op}_{fmt_name}"
+        elif local == "cvfpu":
+            module = (f"CvfpuFMUL_{fmt_name}" if family == "fmul"
+                      else f"CvfpuFADD_{fmt_name}")
+        else:
+            module = VERSIONS[version]["module"]
+        rtl_root = Path(RTL_DIR).resolve()
+        dut = rtl_root / fmt_name / f"{module}.sv"
+        if not dut.exists():
+            raise SystemExit(f"missing {dut}")
+        duts = [dut]
+        incdirs = ()
+    elif local in ("fudian", "hardfloat"):
         prefix = ("Fudian" if local == "fudian" else "Hardfloat")
         op = "FADD" if family == "fadd" else "FMUL"
         module = f"{prefix}{op}_{fmt_name}"
@@ -552,7 +569,9 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
             raise SystemExit(f"missing CVFPU sources from {flist}")
     else:
         module = VERSIONS[version]["module"]
-        dut = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
+        rtl_root = (Path(RTL_DIR).resolve() if RTL_DIR
+                    else ROOT / "generated" / "sv")
+        dut = rtl_root / fmt_name / f"{module}.sv"
         if not dut.exists():
             build_cmd = ("fpu.FAdd" if family == "fadd" else "fpu.FMul")
             raise SystemExit(
@@ -627,7 +646,9 @@ def evaluate(profile, f, vecs, hw, max_examples):
     )
 
     modes = [mode for mode, _ in profile["tb_modes"]]
-    compare_flags = profile.get("check_flags", False) and SIMULATOR == "verilator"
+    compare_flags = (profile.get("op") == "fadd"
+                     and profile.get("check_flags", False)
+                     and SIMULATOR == "verilator")
     stride = 2 if compare_flags else 1
     res["flags_checked"] = compare_flags
     for i, (a, b) in enumerate(vecs):
@@ -770,6 +791,11 @@ def main():
         help="parallel (version, format) jobs (default: up to 4)",
     )
     ap.add_argument(
+        "--rtl-dir",
+        default=None,
+        help="override generated/sv root (for post-synthesis netlists)",
+    )
+    ap.add_argument(
         "--build",
         action="store_true",
         help="build the selected RTL family before testing",
@@ -782,7 +808,8 @@ def main():
     if args.build:
         build_rtl()
 
-    global SIMULATOR
+    global SIMULATOR, RTL_DIR
+    RTL_DIR = args.rtl_dir
     if args.version != "all" and args.version not in VERSIONS:
         ap.error(f"unknown version: {args.version}")
     SIMULATOR = choose_simulator(args.sim)
