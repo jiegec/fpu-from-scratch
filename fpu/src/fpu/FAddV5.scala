@@ -17,7 +17,7 @@ import chisel3.experimental.prefix
   * overflow       -- rounded exponent exceeds eMax
   * underflow      -- tiny (per io.tininessMode) and inexact
   * inexact        -- a discarded bit is non-zero, or overflow
-  * divide_by_zero -- always false for multiplication
+  * divide_by_zero -- always false for addition
   * }}}
   */
 class FAddV5(val fmt: FloatFmt) extends RawModule {
@@ -461,7 +461,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
-        io.flags.invalid := true.B
+        io.flags.invalid := step1.isSNaNA || step1.isSNanB
       }.elsewhen(step1.isInfA && step1.isInfB) {
         // A and B are both infinity: infinity if same sign, qNaN otherwise.
         when(step1.signA === step1.signB) {
