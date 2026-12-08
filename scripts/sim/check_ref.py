@@ -117,18 +117,18 @@ def _fadd_profile(version):
         module=f"FAdd{local.upper()}",
         tb_modes=([("rz", 1)] if n == 1 else
                   [(mode, bit) for bit, mode in ref.MODES]),
-        input_kinds={"normal"},
-        output_cats={"normal"},
+        input_kinds=({"normal", "subnormal"} if n >= 3 else {"normal"}),
+        output_cats=({"normal", "subnormal", "zero"} if n >= 3 else {"normal"}),
         normal_only=False,
         mode_invariant=n == 1,
         rtz_only=n == 1,
-        subnormal_vectors=False,
+        subnormal_vectors=n >= 3,
         special_vectors=False,
         full_domain=False,
         canonical_nan=False,
         check_flags=False,
         op="fadd",
-        positive_normal=True,
+        positive_normal=n <= 2,
     )
 
 

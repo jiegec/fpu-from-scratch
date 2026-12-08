@@ -43,9 +43,10 @@ import chisel3.experimental.prefix
   *
   * Close case: |expX - expY| <= 1
   *
-  * Cancellation may occur, but the exact sum can still be computed easily.
-  * Align the larger operand to expY, add or subtract exactly, and then
-  * normalize the result to a normal or subnormal number.
+  * This case handles both addition and subtraction; the far/close split depends
+  * only on expDiff, not on the operation.  Cancellation may occur, but the exact
+  * sum can still be computed easily.  Align X to expY, add or subtract exactly,
+  * and then normalize the result to a normal or subnormal number.
   */
 class FAddV3(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -267,8 +268,9 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
 
       // Compute absolute value, and negate result's sign if negative
       val sumNegative = sum < 0.S
-      // Considering absolute, only mBits+2 bits are needed.
-      val sumAbsolute = Mux(sumNegative, -sum, sum)(fmt.mBits + 1, 0)
+      // Subtraction needs mBits+2 bits.  Addition with expDiff = 1 can reach
+      // bit mBits+2, so keep mBits+3 bits here.
+      val sumAbsolute = Mux(sumNegative, -sum, sum)(fmt.mBits + 2, 0)
 
       // The result mantissa without leading one, width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
@@ -279,17 +281,25 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
-      // Case 1: sumAbsolute(mBits+1) == 1
-      when(sumAbsolute(fmt.mBits + 1)) {
+      val sumIsZero = sumAbsolute === 0.U
+
+      // Case 1: addition with expDiff = 1 overflowed into bit mBits+2.
+      when(sumAbsolute(fmt.mBits + 2)) {
+        resMan := sumAbsolute(fmt.mBits + 1, 2)
+        resExp := step1.expYActual + 2.S
+        roundBitAfterShift := sumAbsolute(1)
+        stickyBitAfterShift := sumAbsolute(0)
+      }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
+        // Case 2: sumAbsolute(mBits+1) == 1
         // Then, we can normalize easily:
         resMan := sumAbsolute(fmt.mBits, 1)
         resExp := step1.expYActual + 1.S
         roundBitAfterShift := sumAbsolute(0)
         stickyBitAfterShift := 0.U
       }.otherwise {
-        // Case 2: the leading one is lower or equal to mBits, the original location
+        // Case 3: the leading one is lower or equal to mBits, the original location
         // Count leading zeros in the range of (mBits, 0)
-        val leadingZeros = Wire(UInt(log2Ceil(fmt.mBits + 1).W))
+        val leadingZeros = Wire(UInt(log2Ceil(fmt.mBits + 2).W))
         // fallback when sumAbsolute === 0
         leadingZeros := (fmt.mBits + 1).U
         for (i <- 0 until (fmt.mBits + 1)) {
@@ -299,12 +309,20 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         }
 
         // The final exponent
+        // Use pad to avoid highest bit reused as sign bit
         // Use -& to handle potential overflow/underflow
-        val expNorm = step1.expYActual -& leadingZeros.asSInt
+        val expNorm = step1.expYActual -& leadingZeros
+          .pad(log2Ceil(fmt.mBits + 2) + 1)
+          .asSInt
 
-        // Check if in subnormal range
+        // Check if in subnormal range.  Exact cancellation must produce zero.
         val outputSubnormal = expNorm < fmt.eMin.S
-        when(outputSubnormal) {
+        when(sumIsZero) {
+          resMan := 0.U
+          resExp := (-fmt.bias).S
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }.elsewhen(outputSubnormal) {
           // in subnormal range, shift left
           val leftShift = (step1.expYActual - fmt.eMin.S).asUInt
           resMan := (sumAbsolute << leftShift)(fmt.mBits - 1, 0)
@@ -320,7 +338,11 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      val resSign = step1.signX ^ sumNegative
+      val resSign = Mux(
+        sumIsZero,
+        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
+        step1.signX ^ sumNegative
+      )
 
       // Decide whether to increment the truncated mantissa.  increment is
       // 1 bit; it may carry out of the mantissa.
@@ -352,17 +374,20 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // for a normal result the biased exponent is in [1, 2*bias]
       // (fp32: [1, 254]).
       val useFar = step1.expDiff >= 2.U
+
+      // Mux from far/close path
+      val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
       val resExp =
         Mux(useFar, step2_far.expAdj, step2_close.expAdj) + fmt.bias.S
+      val resManFinal =
+        Mux(useFar, step2_far.resManFinal, step2_close.resManFinal)
 
-      // The sign of results is the sign of X.
-      val resSign = step1.signX
       io.res := fmt.compose(
-        Mux(useFar, step2_far.resSign, step2_close.resSign),
+        resSign,
         // Keep the low eBits bits as the exponent field; results outside the
         // normal range are not handled here.
         resExp.asUInt(fmt.eBits - 1, 0),
-        Mux(useFar, step2_far.resManFinal, step2_close.resManFinal)
+        resManFinal
       )
 
       // Not implemented.
