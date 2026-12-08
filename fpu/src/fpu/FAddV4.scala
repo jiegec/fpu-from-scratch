@@ -4,12 +4,12 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FAdd V4: normal, subnormal, zero, infinity, and NaN operands, with five
-  * rounding modes.
+/** FAdd V4: full input domain (zero, normal, subnormal, infinity, NaN) and
+  * full result domain (including overflow), with five rounding modes.
   *
-  * V4 adds zero/infinity/NaN handling and overflow rounding to V3. NaNs are
-  * canonicalized to a positive quiet NaN; payloads and signs are ignored.
-  * Exception flags are not computed.
+  * Handles zero, infinity, NaN, and overflow.  NaNs are canonicalized to a
+  * positive quiet NaN; payloads and signs are ignored.  Exception flags are
+  * not implemented.
   */
 class FAddV4(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -136,7 +136,7 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
 
       // Mantissa bits of the result; width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // The exponent of the result, width: eBits+1, add extra bit to handle potential overflow.
+      // The exponent of the result, width: eBits+1 to preserve overflow.
       val resExp = Wire(SInt((fmt.eBits + 1).W))
 
       // Round/sticky bits after normalization.
@@ -148,7 +148,7 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       // Case 1: the leading one is at mBits+1.
       when(sum(fmt.mBits + 1)) {
         resMan := sum(fmt.mBits, 1)
-        // Use +& to handle overflow
+        // Use +& so the overflow bit is preserved.
         resExp := step1.expXActual +& 1.S
         // roundNew = the LSB shifted out.
         roundBitAfterShift := sum(0)
@@ -209,7 +209,7 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
 
       // Mantissa bits of the result; width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // The exponent of the result, width: eBits+1, to handle potential overflow.
+      // The exponent of the result, width: eBits+1 to preserve overflow.
       val resExp = Wire(SInt((fmt.eBits + 1).W))
 
       // Round/sticky bits selected by step3.
@@ -228,14 +228,14 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       }.elsewhen(sumAbsolute(fmt.mBits + 2)) {
         // Addition with expDiff = 1 overflowed into bit mBits+2.
         resMan := sumAbsolute(fmt.mBits + 1, 2)
-        // Use +& to handle potential overflow
+        // Use +& so the overflow bit is preserved.
         resExp := step1.expYActual +& 2.S
         roundBitAfterShift := sumAbsolute(1)
         stickyBitAfterShift := sumAbsolute(0)
       }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
         // Leading one at mBits+1; shift right by one and keep bit 0 as round.
         resMan := sumAbsolute(fmt.mBits, 1)
-        // Use +& to handle potential overflow
+        // Use +& so the overflow bit is preserved.
         resExp := step1.expYActual +& 1.S
         roundBitAfterShift := sumAbsolute(0)
         stickyBitAfterShift := 0.U
@@ -325,7 +325,7 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       val resManFinal =
         Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
 
-      // expAdj is the adjusted unbiased exponent, SInt(eBits).
+      // expAdj is the adjusted unbiased exponent, SInt(eBits+1).
       val expAdj =
         Mux(carryAfterPlus, resExp +& 1.S, resExp)
     }
@@ -333,10 +333,10 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
 
   val step4 = prefix("step4") {
     new {
-      // resExp: UInt(eBits). the biased exponent.
+      // Biased exponent of the finite result.
       val resExp = Wire(UInt(fmt.eBits.W))
 
-      // resManFinal: mBits; overflow uses all ones for maxFinite.
+      // Mantissa of the finite result; overflow uses the maxFinite mantissa.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
       // Handle exponent overflow.  Select infinity or the largest finite
@@ -347,6 +347,8 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       //   RDN: +maxFinite, -infinity
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
+      // step3.expAdj is one bit wider than the exponent field, so overflow is
+      // still visible here.
       when(step3.expAdj > fmt.eMax.S) {
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
@@ -420,7 +422,8 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
         finalExp := fmt.expInf
         finalMan := fmt.manInf
       }.elsewhen(step1.isZeroA && step1.isZeroB) {
-        // A and B are both zero.
+        // Both operands are zero: same-sign zeros keep their sign; opposite
+        // signs produce +0, except under RDN where the result is -0.
         when(step1.signA === step1.signB) {
           finalSign := step1.signA
           finalExp := fmt.expZero
@@ -441,7 +444,7 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
         finalExp := step1.expA
         finalMan := step1.manA
       }.otherwise {
-        // A is finite non-zero.
+        // Both operands are finite non-zero.
         finalSign := step3.resSign
         finalExp := resExp
         finalMan := resManFinal
