@@ -218,28 +218,6 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         stickyBitAfterShift := stickyBit
       }
 
-      // Decide whether to increment the truncated mantissa.  increment is
-      // 1 bit; it may carry out of the mantissa.
-      val increment = FMul.roundingLogic(
-        io.roundingMode,
-        step1.signX,
-        roundBitAfterShift,
-        stickyBitAfterShift,
-        resMan(0)
-      )
-      // resManAfterPlus: mBits + 1.
-      val resManAfterPlus = resMan +& increment
-
-      // On mantissa carry, clear the mantissa and increment the exponent.
-      // resManFinal: mBits.
-      val carryAfterPlus = resManAfterPlus(fmt.mBits)
-      val resManFinal =
-        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
-
-      // expAdj: SInt(eBits).  Underflow/overflow are ignored.
-      val expAdj =
-        Mux(carryAfterPlus, resExp + 1.S, resExp)
-
       // The sign of results is the sign of X.
       val resSign = step1.signX
     }
@@ -343,6 +321,27 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
         step1.signX ^ sumNegative
       )
+    }
+  }
+
+  // Select the far/close result, then round once for both paths.
+  val step3 = prefix("step3") {
+    new {
+      val useFar = step1.expDiff >= 2.U
+
+      val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
+      val resExp = Mux(useFar, step2_far.resExp, step2_close.resExp)
+      val resMan = Mux(useFar, step2_far.resMan, step2_close.resMan)
+      val roundBitAfterShift = Mux(
+        useFar,
+        step2_far.roundBitAfterShift,
+        step2_close.roundBitAfterShift
+      )
+      val stickyBitAfterShift = Mux(
+        useFar,
+        step2_far.stickyBitAfterShift,
+        step2_close.stickyBitAfterShift
+      )
 
       // Decide whether to increment the truncated mantissa.  increment is
       // 1 bit; it may carry out of the mantissa.
@@ -373,21 +372,14 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // Add the bias and pack the result.  resExp is eBits + 1 signed bits;
       // for a normal result the biased exponent is in [1, 2*bias]
       // (fp32: [1, 254]).
-      val useFar = step1.expDiff >= 2.U
-
-      // Mux from far/close path
-      val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
-      val resExp =
-        Mux(useFar, step2_far.expAdj, step2_close.expAdj) + fmt.bias.S
-      val resManFinal =
-        Mux(useFar, step2_far.resManFinal, step2_close.resManFinal)
+      val resExp = step3.expAdj + fmt.bias.S
 
       io.res := fmt.compose(
-        resSign,
+        step3.resSign,
         // Keep the low eBits bits as the exponent field; results outside the
         // normal range are not handled here.
         resExp.asUInt(fmt.eBits - 1, 0),
-        resManFinal
+        step3.resManFinal
       )
 
       // Not implemented.
