@@ -408,8 +408,8 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       // step3.expAdj is one bit wider than the exponent field, so overflow is
       // still visible here.
-      when(step3.expAdj > fmt.eMax.S) {
-        io.flags.overflow := true.B
+      val expOverflow = step3.expAdj > fmt.eMax.S
+      when(expOverflow) {
 
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
@@ -512,6 +512,8 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         finalExp := resExp
         finalMan := resManFinal
 
+        // Detect overflow
+        io.flags.overflow := expOverflow
         // Inexact when any bit was discarded, or on overflow.
         io.flags.inexact := step3.roundBitAfterShift || step3.stickyBitAfterShift || io.flags.overflow
         // IEEE 754 raises underflow only for a tiny result that is also
