@@ -81,7 +81,8 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from versions import (GENERATOR_COMMANDS, discover_versions, split_version,
+from versions import (FAMILIES, GENERATOR_COMMANDS, chisel_top,
+                      discover_versions, family_info, split_version,
                       supports_format, version_key)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -94,30 +95,21 @@ FORMAT_WIDTH = {"bf16": 16, "fp16": 16, "tf32": 32, "fp32": 32}
 
 def design_top(fmt, version):
     family, local = split_version(version)
-    if family == "fmul":
-        if local == "fudian":
-            return f"FudianFMUL_{fmt}"
-        if local == "hardfloat":
-            return f"HardfloatFMUL_{fmt}"
-        if local == "cvfpu":
-            return f"CvfpuFMUL_{fmt}"
-        return f"FMul{local.upper()}"
-    if family == "fadd":
-        if local == "fudian":
-            return f"FudianFADD_{fmt}"
-        if local == "hardfloat":
-            return f"HardfloatFADD_{fmt}"
-        if local == "cvfpu":
-            return f"CvfpuFADD_{fmt}"
-        return f"FAdd{local.upper()}"
-    raise ValueError(f"unsupported version family: {version}")
+    info = family_info(family)
+    if local == "fudian":
+        return f"Fudian{info['module_prefix']}_{fmt}"
+    if local == "hardfloat":
+        return f"Hardfloat{info['module_prefix']}_{fmt}"
+    if local == "cvfpu":
+        return f"Cvfpu{info['module_prefix']}_{fmt}"
+    return chisel_top(version)
 
 
 def design_sources(fmt, version, sv_root):
     top = design_top(fmt, version)
     family, local = split_version(version)
     if local in ("fudian", "hardfloat"):
-        op_dir = "fadd" if family == "fadd" else "fmul"
+        op_dir = family_info(family)["sv_subdir"]
         d = os.path.join(ROOT, "third_party", local, "generated", "sv",
                          op_dir, fmt)
         paths = sorted(glob.glob(os.path.join(d, "*.sv")))
@@ -252,7 +244,8 @@ def generate_sv():
     env.setdefault("COURSIER_ARCHIVE_CACHE", os.path.join(CACHE, "coursier-arc"))
     for cmd in GENERATOR_COMMANDS:
         print("generating SystemVerilog:", " ".join(cmd))
-        family = "fadd" if cmd[-1].endswith("FAdd") else "fmul"
+        family = next(name for name, info in FAMILIES.items()
+                      if cmd[-1].endswith(info["build_main"].split(".")[-1]))
         log = os.path.join(OUT_ROOT, "logs", f"generate_{family}.log")
         rc, text = run(cmd, log_path=log, env=env)
         if rc != 0:
@@ -712,7 +705,7 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
     label = "Design Compiler compile_ultra" if tool == "dc" else "OpenROAD"
-    family = "FAdd" if split_version(versions[0])[0] == "fadd" else "FMul"
+    family = family_info(split_version(versions[0])[0])["chisel_module"]
     fig.suptitle(f"{family} on {tech_name}\n{label}, {period:g} ns target",
                  fontsize=11)
     fig.tight_layout(rect=(0, 0, 1, 0.94))

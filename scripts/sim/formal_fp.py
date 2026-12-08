@@ -47,7 +47,7 @@ ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "formal"
 
 sys.path.insert(0, str(HERE.parent))
-from versions import discover_versions, split_version, version_key
+from versions import chisel_top, discover_versions, family_info, split_version, version_key
 
 FORMATS = {
     "bf16": dict(width=16, eBits=8, sBits=8, expHi=14, expLo=7),
@@ -70,12 +70,8 @@ def run(cmd, timeout=None):
 def build_smt2(version, fmt_name, yosys):
     fmt = FORMATS[fmt_name]
     family, local = split_version(version)
-    if family == "fadd":
-        module = f"FAddV{local[1:]}"
-        build_cmd = "mill -i fpu.runMain fpu.FAdd"
-    else:
-        module = f"FMulV{local[1:]}"
-        build_cmd = "mill -i fpu.runMain fpu.FMul"
+    module = chisel_top(version)
+    build_cmd = f"mill -i fpu.runMain {family_info(family)['build_main']}"
     sv = ROOT / "generated" / "sv" / fmt_name / f"{module}.sv"
     if not sv.is_file():
         raise SystemExit(f"missing {sv}; run `{build_cmd}` first")

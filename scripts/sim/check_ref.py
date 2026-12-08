@@ -47,8 +47,9 @@ SIMULATOR = "iverilog"
 RTL_DIR = None
 
 sys.path.insert(0, str(HERE.parent))
-from versions import (GENERATOR_COMMANDS, discover_versions, split_version,
-                      supports_format, version_key)
+from versions import (GENERATOR_COMMANDS, chisel_top, discover_versions,
+                      family_info, split_version, supports_format,
+                      version_key)
 
 
 def choose_simulator(requested):
@@ -529,13 +530,11 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
     if RTL_DIR:
         if local in ("fudian", "hardfloat"):
             prefix = ("Fudian" if local == "fudian" else "Hardfloat")
-            op = "FADD" if family == "fadd" else "FMUL"
-            module = f"{prefix}{op}_{fmt_name}"
+            module = f"{prefix}{family_info(family)['module_prefix']}_{fmt_name}"
         elif local == "cvfpu":
-            module = (f"CvfpuFMUL_{fmt_name}" if family == "fmul"
-                      else f"CvfpuFADD_{fmt_name}")
+            module = f"Cvfpu{family_info(family)['module_prefix']}_{fmt_name}"
         else:
-            module = VERSIONS[version]["module"]
+            module = VERSIONS[version]["module"] or chisel_top(version)
         rtl_root = Path(RTL_DIR).resolve()
         dut = rtl_root / fmt_name / f"{module}.sv"
         if not dut.exists():
@@ -544,9 +543,8 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         incdirs = ()
     elif local in ("fudian", "hardfloat"):
         prefix = ("Fudian" if local == "fudian" else "Hardfloat")
-        op = "FADD" if family == "fadd" else "FMUL"
-        module = f"{prefix}{op}_{fmt_name}"
-        op_dir = "fadd" if family == "fadd" else "fmul"
+        module = f"{prefix}{family_info(family)['module_prefix']}_{fmt_name}"
+        op_dir = family_info(family)["sv_subdir"]
         ext_dir = (ROOT / "third_party" / local / "generated" / "sv"
                    / op_dir / fmt_name)
         duts = sorted(Path(p) for p in glob.glob(str(ext_dir / "*.sv")))
@@ -557,8 +555,7 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
                 f"run `mill --no-daemon emit.run` in third_party/{local}"
             )
     elif local == "cvfpu":
-        module = (f"CvfpuFMUL_{fmt_name}" if family == "fmul"
-                  else f"CvfpuFADD_{fmt_name}")
+        module = f"Cvfpu{family_info(family)['module_prefix']}_{fmt_name}"
         # The cvfpu filelist also gives the compile order for its packages.
         flist = ROOT / "third_party" / "cvfpu" / "filelist.f"
         duts = [ROOT / p.strip() for p in flist.read_text().splitlines()
@@ -573,7 +570,7 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
                     else ROOT / "generated" / "sv")
         dut = rtl_root / fmt_name / f"{module}.sv"
         if not dut.exists():
-            build_cmd = ("fpu.FAdd" if family == "fadd" else "fpu.FMul")
+            build_cmd = family_info(family)["build_main"]
             raise SystemExit(
                 f"missing {dut}\nrun `mill -i fpu.runMain {build_cmd}` or pass --build"
             )

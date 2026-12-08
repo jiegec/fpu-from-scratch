@@ -20,14 +20,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent))
-from versions import discover_versions, split_version, version_key
-
-MODULE = {"fmul": "FMul", "fadd": "FAdd"}
+from versions import chisel_top, discover_versions, split_version, version_key
 
 
 def netlist(version, fmt):
-    family, local = split_version(version)
-    top = f"{MODULE[family]}{local.upper()}"
+    top = chisel_top(version)
     src = ROOT / "generated" / "sv" / fmt / f"{top}.sv"
     outdir = ROOT / "synth" / "postsim" / fmt
     outdir.mkdir(parents=True, exist_ok=True)

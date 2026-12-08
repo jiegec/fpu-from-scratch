@@ -36,7 +36,7 @@ from pathlib import Path
 
 import check_ref as base
 import fp_ref as ref
-from versions import version_key
+from versions import family_info, version_key
 
 PROFILES = {**base.MUL_VERSIONS, **base.FADD_VERSIONS}
 
@@ -91,7 +91,7 @@ def generate(binary, fmt_name, mode, n, seed, level, tininess, op="mul"):
         "-level",
         str(level),
         f"-tininess{tininess}",
-        f"{tf_fmt}_{ {'fmul': 'mul', 'fadd': 'add'}[op] }",
+        f"{tf_fmt}_{family_info(op)['testfloat_op']}",
     ]
     cp = subprocess.run(cmd, text=True, capture_output=True)
     if cp.returncode != 0:
