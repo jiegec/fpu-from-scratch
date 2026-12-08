@@ -4,8 +4,8 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FAdd V3: normal/subnormal operands and normal/subnormal/zero results, with
-  * five rounding modes.
+/** FAdd V3: normal and subnormal operands and normal, subnormal, or zero
+  * results, with five rounding modes.
   *
   * Compared with V2, V3 supports negative inputs and adds subnormal handling.
   * When the operands have different signs, their mantissas are subtracted
@@ -39,7 +39,7 @@ import chisel3.experimental.prefix
   *     lsbNew = guard, roundNew = round, and stickyNew = sticky. This is why
   *     the extra guard bit is required.
   *
-  * The final increment is then determined from roundNew and stickyNew using the
+  * The final increment is determined from roundNew and stickyNew using the
   * same rounding logic as FMul.
   *
   * Close case: |expX - expY| <= 1
@@ -65,8 +65,9 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         fmt.classify(expB, manB)
 
       // Convert the biased exponent field to an unbiased exponent.
-      // expAActual/expBActual: SInt(eBits), range [eMin, eMax] =
-      // [1 - bias, bias] for normal/subnormal inputs.  For fp32: 8 bits, [-126, 127].
+      // expAActual/expBActual are SInt(eBits), ranging over [eMin, eMax] =
+      // [1 - bias, bias] for normal/subnormal inputs.  For fp32: 8 bits,
+      // [-126, 127].
       val expAActual =
         Mux(isSubnormalA, (1 - fmt.bias).S, expA.asSInt - fmt.bias.S)
       val expBActual =
@@ -77,15 +78,15 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       val manAActual = Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
       val manBActual = Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
 
-      // Sort A and B by exponent: the larger becomes X, the smaller becomes Y.
-      // At the subnormal/min-normal boundary the exponent fields can differ
-      // while the actual exponents are equal; expDiff is still computed from
-      // the actual exponents below.
+      // Sort A and B by exponent field: A becomes X on ties.  At the
+      // subnormal/min-normal boundary the exponent fields can differ while the
+      // actual exponents are equal; expDiff is still computed from the actual
+      // exponents below.
       val signX = Wire(UInt(1.W))
-      val signY = Wire(UInt(1.W))
       val expXActual = Wire(SInt(fmt.eBits.W))
-      val expYActual = Wire(SInt(fmt.eBits.W))
       val manXActual = Wire(UInt((fmt.mBits + 1).W))
+      val signY = Wire(UInt(1.W))
+      val expYActual = Wire(SInt(fmt.eBits.W))
       val manYActual = Wire(UInt((fmt.mBits + 1).W))
       val expDiff = Wire(UInt(fmt.eBits.W))
       val bLarger = expA < expB
@@ -99,7 +100,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         manYActual := manAActual
         expDiff := (expBActual - expAActual).asUInt
       }.otherwise {
-        // A has the larger exponent field.
+        // A has the larger or equal exponent field.
         signX := signA
         expXActual := expAActual
         manXActual := manAActual
@@ -114,11 +115,11 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
     }
   }
 
-  // far case: expDiff >= 2
+  // Far case: expDiff >= 2
   val step2_far = prefix("step2_far") {
     new {
-      // Both operands fit in mBits+2 bits.  X is used as an unsigned addend;
-      // Y needs the extra sign bit for negation and arithmetic right shift.
+      // Both X and Y fit in mBits+2 bits.  X is used as an unsigned addend;
+      // Y keeps the extra sign bit for negation and arithmetic right shift.
       val manXSigned =
         step1.manXActual.pad(fmt.mBits + 2)
       // For subtraction, negate Y.
@@ -128,11 +129,10 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         step1.manYActual.pad(fmt.mBits + 2)
       )
 
-      // Align Y to X: right-shift Y by expDiff.
-      // The shifted-out part of Y contributes
-      // `guardBit` (the first discarded bit), `roundBit` (the second discarded
-      // bit) and `stickyBit` (the OR of all lower discarded bits). Use signed
-      // right shift.
+      // Align Y to X by right-shifting it by expDiff.  The shifted-out part
+      // of Y contributes guardBit (the first discarded bit), roundBit (the
+      // second discarded bit), and stickyBit (the OR of all lower discarded
+      // bits).  Use an arithmetic right shift.
       val manYAfterShift =
         (manYSigned.asSInt >> step1.expDiff).asUInt
 
@@ -181,30 +181,31 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
-      // Three cases: the leading one is at bit mBits-1, mBits, or mBits+1.
-      // Case 1: the leading one bit is at mBits+1.
+      // Normalize according to the position of the leading one.  It can be at
+      // bit mBits-1, mBits, or mBits+1.
+      // Case 1: the leading one is at mBits+1.
       when(sum(fmt.mBits + 1)) {
         resMan := sum(fmt.mBits, 1)
         resExp := step1.expXActual + 1.S
-        // roundNew = the LSB shifted out
+        // roundNew = the LSB shifted out.
         roundBitAfterShift := sum(0)
-        // stickyNew = sticky | round | guard
+        // stickyNew = sticky | round | guard.
         stickyBitAfterShift := stickyBit | roundBit | guardBit
       }.elsewhen(sum(fmt.mBits)) {
-        // Case 2: the leading one bit is at mBits.
+        // Case 2: the leading one is at mBits.
         resMan := sum(fmt.mBits - 1, 0)
         resExp := step1.expXActual
-        // roundNew = guard
+        // roundNew = guard.
         roundBitAfterShift := guardBit
-        // stickyNew = sticky | round
+        // stickyNew = sticky | round.
         stickyBitAfterShift := stickyBit | roundBit
       }.otherwise {
-        // Case 3: the leading one bit is at mBits - 1.
+        // Case 3: the leading one is at mBits-1.
         resMan := Cat(sum(fmt.mBits - 2, 0), guardBit)
         resExp := step1.expXActual - 1.S
-        // roundNew = round
+        // roundNew = round.
         roundBitAfterShift := roundBit
-        // stickyNew = sticky
+        // stickyNew = sticky.
         stickyBitAfterShift := stickyBit
       }
 
@@ -213,13 +214,13 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
     }
   }
 
-  // close case: expDiff <= 1
+  // Close case: expDiff <= 1
   val step2_close = prefix("step2_close") {
     new {
-      // Align both mantissas to expY.  X is shifted left by expDiff (0 or
-      // 1), so X needs at most mBits+2 bits; pad it to mBits+3 for the sign.
-      // Y fits in mBits+3 as a signed value.  The addition uses +& because the
-      // expDiff = 1 addition result needs one more bit than either operand.
+      // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
+      // so X needs at most mBits+2 bits; pad it to mBits+3 for the sign.  Y
+      // fits in mBits+3 as a signed value.  Use +& because the expDiff = 1
+      // addition result needs one more bit than either operand.
       val manXSigned = Mux(
         step1.expDiff === 0.U,
         step1.manXActual,
@@ -237,10 +238,10 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // expDiff = 1 addition case.
       val sum = manXSigned +& manYSigned
 
-      // Compute absolute value, and negate result's sign if negative
+      // Compute the magnitude of the exact sum and the result sign.
       val sumNegative = sum < 0.S
-      // Subtraction needs mBits+2 bits.  Addition with expDiff = 1 can reach
-      // bit mBits+2, so keep mBits+3 bits here.
+      // sumAbsolute holds the magnitude.  Subtraction needs mBits+2 bits;
+      // addition with expDiff = 1 can reach bit mBits+2, so keep mBits+3.
       val sumAbsolute = Mux(sumNegative, -sum, sum)(fmt.mBits + 2, 0)
 
       // Mantissa bits of the result; width: mBits.
@@ -248,7 +249,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // The exponent of the result, width: eBits.
       val resExp = Wire(SInt(fmt.eBits.W))
 
-      // The final round/sticky bits for step3.
+      // Round/sticky bits selected by step3.
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
@@ -257,7 +258,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // Exact cancellation must produce zero, regardless of expNorm.
       when(sumIsZero) {
         resMan := 0.U
-        // -bias makes step4's `+ bias` produce exponent field 0.
+        // -bias makes step4's + bias produce exponent field 0.
         resExp := (-fmt.bias).S
         roundBitAfterShift := 0.U
         stickyBitAfterShift := 0.U
@@ -275,10 +276,10 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         stickyBitAfterShift := 0.U
       }.otherwise {
         // Leading one at mBits or below; normalize by shifting left.
-        // Count leading zeros in the range (mBits, 0).
+        // Count leading zeros in the range [0, mBits].
         val leadingZeros = Wire(UInt(log2Ceil(fmt.mBits + 2).W))
-        // Defensive fallback; exact zero was handled above.
-        leadingZeros := (fmt.mBits + 1).U
+        // Exact zero was handled above, so at least one bit is 1.
+        leadingZeros := DontCare
         for (i <- 0 until (fmt.mBits + 1)) {
           when(sumAbsolute(i)) {
             leadingZeros := (fmt.mBits - i).U
@@ -298,7 +299,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
           // is already aligned to expY, so no round/sticky bits are needed.
           val leftShift = (step1.expYActual - fmt.eMin.S).asUInt
           resMan := (sumAbsolute << leftShift)(fmt.mBits - 1, 0)
-          // -bias makes step4's `+ bias` produce exponent field 0.
+          // -bias makes step4's + bias produce exponent field 0.
           resExp := (-fmt.bias).S
           roundBitAfterShift := 0.U
           stickyBitAfterShift := 0.U
@@ -341,8 +342,8 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         step2_close.stickyBitAfterShift
       )
 
-      // Decide whether to increment the truncated mantissa.  increment is one
-      // bit and may carry out of the mantissa.
+      // Decide whether to increment the truncated mantissa.  The increment is
+      // one bit and may carry out of the mantissa.
       val increment = FMul.roundingLogic(
         io.roundingMode,
         resSign,
@@ -350,7 +351,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         stickyBitAfterShift,
         resMan(0)
       )
-      // resManAfterPlus: mBits + 1.
+      // resManAfterPlus: mBits+1.
       val resManAfterPlus = resMan +& increment
 
       // On mantissa carry, clear the mantissa and increment the exponent.
@@ -359,7 +360,8 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       val resManFinal =
         Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
 
-      // expAdj: SInt(eBits).  Underflow/overflow are ignored.
+      // expAdj is the adjusted unbiased exponent, SInt(eBits).
+      // Underflow/overflow are ignored.
       val expAdj =
         Mux(carryAfterPlus, resExp + 1.S, resExp)
     }
