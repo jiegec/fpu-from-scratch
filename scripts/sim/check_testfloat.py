@@ -122,14 +122,14 @@ def in_domain(version, f, a, b, z, flags):
     kz = ref.classify(z, f)[0]
 
     if profile.get("op") == "fadd":
-        if profile["full_domain"]:
-            return True
+        if ka not in profile["input_kinds"] or kb not in profile["input_kinds"]:
+            return False
         if profile.get("positive_normal") and (
                 ka != "normal" or kb != "normal" or sa or sb):
             return False
-        if flags & FLAG_OVERFLOW:
+        if flags & FLAG_OVERFLOW and "overflow" not in profile["output_cats"]:
             return False
-        return kz == "normal"
+        return kz in profile["output_cats"]
 
     if profile["normal_only"]:
         # normal operands, and an exact product that is normal

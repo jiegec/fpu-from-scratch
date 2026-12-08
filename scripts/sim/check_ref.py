@@ -131,7 +131,7 @@ def _fadd_profile(version):
         special_vectors=n >= 4,
         full_domain=n >= 4,
         canonical_nan=n >= 4,
-        check_flags=False,
+        check_flags=n >= 5,
         op="fadd",
         positive_normal=n <= 2,
     )
@@ -622,9 +622,14 @@ def evaluate(profile, f, vecs, hw, max_examples):
         examples=[],
         per=Counter(),
         per_bad=Counter(),
+        flag_bad=0,
+        flags_checked=False,
     )
 
     modes = [mode for mode, _ in profile["tb_modes"]]
+    compare_flags = profile.get("check_flags", False) and SIMULATOR == "verilator"
+    stride = 2 if compare_flags else 1
+    res["flags_checked"] = compare_flags
     for i, (a, b) in enumerate(vecs):
         ka = ref.classify(a, f)[0]
         kb = ref.classify(b, f)[0]
@@ -655,17 +660,32 @@ def evaluate(profile, f, vecs, hw, max_examples):
                 continue
             res["tested"] += 1
             res["per"][(cat, mode)] += 1
-            if hw[i][bit] != expect:
+            got = hw[i][bit * stride]
+            if got != expect:
                 res["bad"] += 1
                 res["per_bad"][(cat, mode)] += 1
                 if len(res["examples"]) < max_examples:
                     w = f["width"] // 4
                     res["examples"].append(
                         f"a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
-                        f"dut=0x{hw[i][bit]:0{w}x} ref=0x{expect:0{w}x} "
-                        f"({ref.raw_to_float(hw[i][bit], f):+.8g} vs "
+                        f"dut=0x{got:0{w}x} ref=0x{expect:0{w}x} "
+                        f"({ref.raw_to_float(got, f):+.8g} vs "
                         f"{ref.raw_to_float(expect, f):+.8g})"
                     )
+            if compare_flags:
+                inv, ov, un, ix = ref.add_flags(a, b, f, mode)
+                exp_flags = ((1 if inv else 0) << 4) | (
+                    (1 if ov else 0) << 2) | ((1 if un else 0) << 1) | (
+                    1 if ix else 0)
+                got_flags = hw[i][bit * stride + 1]
+                if got_flags != exp_flags:
+                    res["flag_bad"] += 1
+                    if len(res["examples"]) < max_examples:
+                        w = f["width"] // 4
+                        res["examples"].append(
+                            f"flags a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
+                            f"dut=0x{got_flags:02x} ref=0x{exp_flags:02x}"
+                        )
     return res
 
 
@@ -701,7 +721,9 @@ def report(version, fmt_name, res):
             tested = sum(res["per"][(cat, mode)] for _, mode in ref.MODES)
             bad = sum(res["per_bad"][(cat, mode)] for _, mode in ref.MODES)
             parts.append(f"{cat}:{bad}/{tested}")
-        ok = res["bad"] == 0
+        if res["flags_checked"]:
+            parts.append(f"flags:{res['flag_bad']}")
+        ok = res["bad"] == 0 and res["flag_bad"] == 0
         print(
             f"[{version}] {fmt_name:4s}: vectors={res['vectors']:,} "
             f"skipped={skipped:,} " + " ".join(parts) + f" {'PASS' if ok else 'FAIL'}"
@@ -716,8 +738,10 @@ def run_one_job(job):
     f = ref.FMTS[fmt_name]
     rng = random.Random(seed + idx * 1000003)
     vecs = gen_vectors(version, f, rng, n_random)
-    hw = run_dut(version, fmt_name, vecs)
-    res = evaluate(VERSIONS[version], f, vecs, hw, max_examples)
+    profile = VERSIONS[version]
+    show_flags = profile.get("check_flags", False) and SIMULATOR == "verilator"
+    hw = run_dut(version, fmt_name, vecs, show_flags=show_flags)
+    res = evaluate(profile, f, vecs, hw, max_examples)
     return version, fmt_name, res
 
 
@@ -791,7 +815,7 @@ def main():
     failures = 0
     for version, fmt_name, res in results:
         report(version, fmt_name, res)
-        if res["bad"] or res["mode_diff"]:
+        if res["bad"] or res["mode_diff"] or res["flag_bad"]:
             failures += 1
 
     print(f"\nwork files: {WORK.relative_to(ROOT)}")

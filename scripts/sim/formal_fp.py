@@ -260,22 +260,56 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
         q += f"(define-fun pad_ok () Bool (= ((_ extract {pad - 1} 0) res) (_ bv0 {pad})))\n"
     else:
         q += "(define-fun pad_ok () Bool true)\n"
-    q += """(assert (= ((_ extract %d %d) a) #b0))
+    if ver >= 4:
+        # Full input/result domain.  V4/V5 canonicalize NaN, so compare
+        # NaN-ness instead of payload and sign.
+        if fp_eq:
+            q += """(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= rf ref))))))
+"""
+        else:
+            q += f"""(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= {res_bits} (fp.to_ieee_bv ref)))))))
+"""
+    elif ver == 3:
+        # V3 supports non-zero normal/subnormal inputs.  Bound both exponent
+        # fields one below maxFinite so that addition cannot overflow; this is
+        # a conditional proof on the no-overflow subset of the V3 domain.
+        bound = (1 << eb) - 3
+        q += f"""(assert (or (fp.isNormal fa) (fp.isSubnormal fa)))
+(assert (or (fp.isNormal fb) (fp.isSubnormal fb)))
+(assert (bvule ea (_ bv{bound} {eb})))
+(assert (bvule ebv (_ bv{bound} {eb})))
+"""
+        if fp_eq:
+            q += "(assert (not (and pad_ok (= rf ref))))\n"
+        else:
+            q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
+    else:
+        q += """(assert (= ((_ extract %d %d) a) #b0))
 (assert (= ((_ extract %d %d) b) #b0))
 (assert (fp.isNormal fa))
 (assert (fp.isNormal fb))
 (assert (fp.isNormal ref))
 """ % (w - 1, w - 1, w - 1, w - 1)
-    if domain == "normal-band":
-        bias = (1 << (eb - 1)) - 1
-        band_lo, band_hi = bias - 4, bias + 4
-        q += f"""(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
+        if domain == "normal-band":
+            bias = (1 << (eb - 1)) - 1
+            band_lo, band_hi = bias - 4, bias + 4
+            q += f"""(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
 (assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
 """
-    if fp_eq:
-        q += "(assert (not (and pad_ok (= rf ref))))\n"
-    else:
-        q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
+        if fp_eq:
+            q += "(assert (not (and pad_ok (= rf ref))))\n"
+        else:
+            q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
     q += "(check-sat)\n"
     if not fp_eq:
         q += "(get-info :reason-unknown)\n"
@@ -330,7 +364,12 @@ def main():
         if args.domain != "auto":
             scope = args.domain
         elif family == "fadd":
-            scope = "positive-normal-band"
+            if int(local[1:]) >= 4:
+                scope = "full"
+            elif int(local[1:]) == 3:
+                scope = "supported-domain"
+            else:
+                scope = "positive-normal-band"
         elif int(local[1:]) >= 4:
             scope = "full"
         elif local == "v3":

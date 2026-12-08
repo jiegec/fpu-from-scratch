@@ -336,6 +336,86 @@ def _finite_me_signed(raw, f):
     return sign, man, 1 - bias - m
 
 
+
+def is_snan(raw, f):
+    """Return True for a signaling NaN."""
+    kind, sign, exp, man = classify(raw, f)
+    if kind != "nan" or man == 0:
+        return False
+    return ((man >> (f["mBits"] - 1)) & 1) == 0
+
+
+def _same_rounded_mag(M, E, mag, f):
+    """Check whether exact M*2**E equals the rounded magnitude field."""
+    if mag == 0:
+        return M == 0
+    m = f["mBits"]
+    field = mag >> m
+    if field == 0:
+        full = mag
+        e = 1 - f["bias"] - m
+    else:
+        full = (1 << m) | (mag & ((1 << m) - 1))
+        e = field - f["bias"] - m
+    if E == e:
+        return M == full
+    if E > e:
+        return (M << (E - e)) == full
+    return M == (full << (e - E))
+
+
+def add_flags(ra, rb, f, mode, tininess="after"):
+    """Return (invalid, overflow, underflow, inexact) for one FP add."""
+    kind_a, sign_a = classify(ra, f)[:2]
+    kind_b, sign_b = classify(rb, f)[:2]
+
+    invalid = is_snan(ra, f) or is_snan(rb, f)
+    if kind_a == "nan" or kind_b == "nan":
+        return (invalid, False, False, False)
+    if kind_a == "inf" and kind_b == "inf":
+        if sign_a != sign_b:
+            return (True, False, False, False)
+        return (False, False, False, False)
+    if kind_a == "inf" or kind_b == "inf":
+        return (False, False, False, False)
+    if kind_a == "zero" and kind_b == "zero":
+        return (False, False, False, False)
+    if kind_a == "zero" or kind_b == "zero":
+        return (False, False, False, False)
+
+    va = _finite_me_signed(ra, f)
+    vb = _finite_me_signed(rb, f)
+    sign_a, Ma, Ea = va
+    sign_b, Mb, Eb = vb
+    E = min(Ea, Eb)
+    A = Ma << (Ea - E)
+    B = Mb << (Eb - E)
+    if sign_a == sign_b:
+        sign, M = sign_a, A + B
+    elif A > B:
+        sign, M = sign_a, A - B
+    elif B > A:
+        sign, M = sign_b, B - A
+    else:
+        return (False, False, False, False)
+
+    status, mag = round_mag(M, E, f, mode, sign)
+    overflow = status == "overflow"
+    inexact = overflow or not _same_rounded_mag(M, E, mag, f)
+    if overflow:
+        return (False, True, False, True)
+
+    eMin = 1 - f["bias"]
+    L = M.bit_length()
+    k = E + L - 1
+    tiny_before = (k < eMin) or (
+        k == eMin and M < (1 << (eMin - E))
+    )
+    tiny_after = _cat_from_mag(mag, f) in ("subnormal", "zero")
+    tiny = tiny_after if tininess == "after" else tiny_before
+    underflow = tiny and inexact
+    return (False, False, underflow, inexact)
+
 def ieee_add_modes(ra, rb, f, modes):
     """Exact IEEE-754 addition for all input classes and rounding modes."""
     ca = classify(ra, f)
