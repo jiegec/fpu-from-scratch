@@ -218,23 +218,24 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
     new {
       // Align both mantissas to expY.  X is shifted left by expDiff (0 or
       // 1), so X needs at most mBits+2 bits; pad it to mBits+3 for the sign.
-      // Y is padded to mBits+4 so that negation and the addition result both
-      // fit without truncation.
+      // Y fits in mBits+3 as a signed value.  The addition uses +& because the
+      // expDiff = 1 addition result needs one more bit than either operand.
       val manXSigned = Mux(
         step1.expDiff === 0.U,
         step1.manXActual,
         step1.manXActual << 1
       ).pad(fmt.mBits + 3).asSInt
 
-      // Y is padded to the same width.  For subtraction, negate Y.
+      // For subtraction, negate Y.
       val manYSigned = Mux(
         step1.subtract,
-        -step1.manYActual.pad(fmt.mBits + 4),
-        step1.manYActual.pad(fmt.mBits + 4)
+        -step1.manYActual.pad(fmt.mBits + 3),
+        step1.manYActual.pad(fmt.mBits + 3)
       ).asSInt
 
-      // Compute sum
-      val sum = manXSigned + manYSigned
+      // Compute the exact sum.  +& preserves the carry bit needed by the
+      // expDiff = 1 addition case.
+      val sum = manXSigned +& manYSigned
 
       // Compute absolute value, and negate result's sign if negative
       val sumNegative = sum < 0.S
