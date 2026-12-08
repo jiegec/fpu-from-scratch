@@ -344,7 +344,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
 
       // Decide whether to increment the truncated mantissa.  The increment is
       // one bit and may carry out of the mantissa.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         resSign,
         roundBitAfterShift,

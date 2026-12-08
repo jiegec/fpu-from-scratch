@@ -93,7 +93,7 @@ class FMulV2(val fmt: FloatFmt) extends RawModule {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; the bit shifted out during normalization is
       // already included in the RS bits above.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         step1.resSign,
         step3.roundBit,

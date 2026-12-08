@@ -9,8 +9,8 @@ import chisel3.experimental.prefix
   *
   * Compared with V1, V2 keeps two rounding bits for every discarded part:
   * `roundBit` is the first discarded bit (half an LSB), and `stickyBit` is the
-  * OR of all lower discarded bits.  This is enough for RNE, RUP, RDN, and RNA
-  * in addition to RTZ.  Overflow is not handled.
+  * OR of all lower discarded bits. This is enough for RNE, RUP, RDN, and RNA in
+  * addition to RTZ. Overflow is not handled.
   */
 class FAddV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -117,7 +117,7 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
         Mux(carry, step2.stickyBit | step2.roundBit, step2.stickyBit)
       // Decide whether to increment the truncated mantissa.  The increment is
       // one bit and may carry out of the mantissa.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         step1.signA,
         roundBit,

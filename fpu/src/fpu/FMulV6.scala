@@ -237,7 +237,7 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; bits shifted out by the subnormal adjustment
       // are already reflected in the RS bits.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         step1.resSign,
         step4.roundBitAfterShift,
@@ -292,7 +292,7 @@ class FMulV6(val fmt: FloatFmt) extends RawModule {
         when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
           // Recompute the increment from step3 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
-          val incrementForTiny = FMul.roundingLogic(
+          val incrementForTiny = Common.roundingLogic(
             io.roundingMode,
             step1.resSign,
             step3.roundBit,

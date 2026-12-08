@@ -344,7 +344,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         when(resMan === ((1 << fmt.mBits) - 1).U) {
           // Recompute the increment from step3 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
-          val incrementForTiny = FMul.roundingLogic(
+          val incrementForTiny = Common.roundingLogic(
             io.roundingMode,
             resSign,
             roundBitAfterShift,
@@ -365,7 +365,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
 
       // Decide whether to increment the truncated mantissa.  The increment is
       // one bit and may carry out of the mantissa.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         resSign,
         roundBitAfterShift,

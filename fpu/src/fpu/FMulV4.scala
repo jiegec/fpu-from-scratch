@@ -205,7 +205,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // Decide whether to increment the truncated mantissa.  The increment can
       // carry into the exponent; bits shifted out by the subnormal adjustment
       // are already reflected in the RS bits.
-      val increment = FMul.roundingLogic(
+      val increment = Common.roundingLogic(
         io.roundingMode,
         step1.resSign,
         step4.roundBitAfterShift,
