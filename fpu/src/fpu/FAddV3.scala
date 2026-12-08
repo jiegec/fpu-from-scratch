@@ -9,9 +9,9 @@ import chisel3.experimental.prefix
   *
   * Compared with V2, V3 supports negative inputs and adds subnormal handling.
   * When the operands have different signs, their mantissas are subtracted
-  * instead of added. If the result is negative, its sign bit is flipped.
-  * Zero, infinity and NaN inputs are not handled; the zero result produced by
-  * exact cancellation is handled.
+  * instead of added. If the result is negative, its sign bit is flipped. Zero,
+  * infinity and NaN inputs are not handled; the zero result produced by exact
+  * cancellation is handled.
   *
   * Rounding is handled differently for the far and close cases. Assume that
   * expX >= expY.
@@ -31,14 +31,13 @@ import chisel3.experimental.prefix
   * all remaining lower bits. They are updated according to where the leading
   * one moves:
   *
-  *   - If the leading one moves one bit left (shift the mantissa right by
-  *     one): roundNew = the LSB shifted out, and stickyNew = sticky | round |
-  *     guard.
+  *   - If the leading one moves one bit left (shift the mantissa right by one):
+  *     roundNew = the LSB shifted out, and stickyNew = sticky | round | guard.
   *   - If the leading one stays unchanged: roundNew = guard, and stickyNew =
   *     sticky | round.
-  *   - If the leading one moves one bit right (shift the mantissa left by
-  *     one): lsbNew = guard, roundNew = round, and stickyNew = sticky. This is
-  *     why the extra guard bit is required.
+  *   - If the leading one moves one bit right (shift the mantissa left by one):
+  *     lsbNew = guard, roundNew = round, and stickyNew = sticky. This is why
+  *     the extra guard bit is required.
   *
   * The final increment is then determined from roundNew and stickyNew using the
   * same rounding logic as FMul.
@@ -118,15 +117,15 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
   // far case: expDiff >= 2
   val step2_far = prefix("step2_far") {
     new {
-      // manXSigned/manYSigned are mBits+3 bits: mBits+1 mantissa bits, one
-      // carry bit, and one sign bit.
+      // Both operands fit in mBits+2 bits.  X is used as an unsigned addend;
+      // Y needs the extra sign bit for negation and arithmetic right shift.
       val manXSigned =
-        step1.manXActual.pad(fmt.mBits + 3)
+        step1.manXActual.pad(fmt.mBits + 2)
       // For subtraction, negate Y.
       val manYSigned = Mux(
         step1.subtract,
-        -step1.manYActual.pad(fmt.mBits + 3),
-        step1.manYActual.pad(fmt.mBits + 3)
+        -step1.manYActual.pad(fmt.mBits + 2),
+        step1.manYActual.pad(fmt.mBits + 2)
       )
 
       // Align Y to X: right-shift Y by expDiff.
@@ -139,37 +138,38 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
 
       // guardBit is Y's first discarded bit, at position expDiff-1.
       val guardBit = WireInit(false.B)
-      for (i <- 0 until (fmt.mBits + 3)) {
+      for (i <- 0 until (fmt.mBits + 2)) {
         when(step1.expDiff === (i + 1).U) {
           guardBit := manYSigned(i)
         }
       }
       // If expDiff shifts out the whole operand, all discarded bits are sign
       // extension, so use the sign bit.
-      when(step1.expDiff >= (fmt.mBits + 4).U) {
-        guardBit := manYSigned(fmt.mBits + 2)
+      when(step1.expDiff >= (fmt.mBits + 3).U) {
+        guardBit := manYSigned(fmt.mBits + 1)
       }
 
       // roundBit is Y's second discarded bit, at position expDiff-2.
       val roundBit = WireInit(false.B)
-      for (i <- 0 until (fmt.mBits + 3)) {
+      for (i <- 0 until (fmt.mBits + 2)) {
         when(step1.expDiff === (i + 2).U) {
           roundBit := manYSigned(i)
         }
       }
       // Same sign-extension rule as guardBit.
-      when(step1.expDiff >= (fmt.mBits + 5).U) {
-        roundBit := manYSigned(fmt.mBits + 2)
+      when(step1.expDiff >= (fmt.mBits + 4).U) {
+        roundBit := manYSigned(fmt.mBits + 1)
       }
 
       // stickyBit is the OR of all Y bits below the round bit.
       val stickyBit = (Seq
-        .tabulate(fmt.mBits + 3) { i =>
+        .tabulate(fmt.mBits + 2) { i =>
           Mux(step1.expDiff > (i + 2).U, manYSigned(i), false.B)
         })
         .reduce(_ || _)
 
-      // Add the aligned mantissas.  Width: mBits+3.
+      // Add the aligned mantissas.  Both operands and the sum fit in mBits+2
+      // bits; expDiff >= 2 keeps the positive sum below 2^(mBits+2).
       val sum = manXSigned + manYAfterShift
 
       // Mantissa bits of the result; width: mBits.
@@ -217,10 +217,14 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
   val step2_close = prefix("step2_close") {
     new {
       // Align both mantissas to expY.  X is shifted left by expDiff (0 or
-      // 1), so X needs at most mBits+2 bits.  Leave room for the addition
-      // overflow and the sign bit by padding both operands to mBits+4 bits.
-      val manXSigned =
-        (step1.manXActual.pad(fmt.mBits + 4) << step1.expDiff).asSInt
+      // 1), so X needs at most mBits+2 bits; pad it to mBits+3 for the sign.
+      // Y is padded to mBits+4 so that negation and the addition result both
+      // fit without truncation.
+      val manXSigned = Mux(
+        step1.expDiff === 0.U,
+        step1.manXActual,
+        step1.manXActual << 1
+      ).pad(fmt.mBits + 3).asSInt
 
       // Y is padded to the same width.  For subtraction, negate Y.
       val manYSigned = Mux(
