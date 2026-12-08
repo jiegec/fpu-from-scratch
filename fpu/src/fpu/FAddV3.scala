@@ -44,7 +44,7 @@ import chisel3.experimental.prefix
   * Close case: |expX - expY| <= 1
   *
   * Cancellation may occur, but the exact sum can still be computed easily.
-  * Align the smaller operand to expY, add or subtract exactly, and then
+  * Align the larger operand to expY, add or subtract exactly, and then
   * normalize the result to a normal or subnormal number.
   */
 class FAddV3(val fmt: FloatFmt) extends RawModule {
@@ -119,22 +119,22 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         manYActual := manBActual
         expDiff := (expAActual - expBActual).asUInt
       }
+
+      // Next, when the signs are different, we need to subtract instead of add.
+      val subtract = signA =/= signB
     }
   }
 
   // far case: expDiff >= 2
   val step2_far = prefix("step2_far") {
     new {
-      // Next, when the signs are different, we need to subtract instead of add.
-      val subtract = step1.signA =/= step1.signB
-
       // manXSigned/manYSigned: mBits + 3. The raw mantissa is mBits + 1 bits wide.
       // Considering potential mBits + 2 bits wide. Add sign bit, so mBits + 3 bits.
       val manXSigned =
         step1.manXActual.pad(fmt.mBits + 3)
       // For subtraction, negate.
       val manYSigned = Mux(
-        subtract,
+        step1.subtract,
         -step1.manYActual.pad(fmt.mBits + 3),
         step1.manYActual.pad(fmt.mBits + 3)
       )
@@ -238,6 +238,111 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // expAdj: SInt(eBits).  Underflow/overflow are ignored.
       val expAdj =
         Mux(carryAfterPlus, resExp + 1.S, resExp)
+
+      // The sign of results is the sign of X.
+      val resSign = step1.signX
+    }
+  }
+
+  // close case: expDiff <= 1
+  val step2_close = prefix("step2_close") {
+    new {
+      // Align both mantissa to expY
+      // For X, shift left by expDiff
+      // How many bits are required? manXActual is mBits+1 bits.
+      // Consider left shift by one: mBits+2 bits. Consider overflow: mBits+3 bits. Consider sign bit: mBits+4 bits.
+      val manXSigned =
+        (step1.manXActual.pad(fmt.mBits + 4) << step1.expDiff).asSInt
+
+      // For Y, also mBits+3 bits.
+      // For subtraction, negate.
+      val manYSigned = Mux(
+        step1.subtract,
+        -step1.manYActual.pad(fmt.mBits + 4),
+        step1.manYActual.pad(fmt.mBits + 4)
+      ).asSInt
+
+      // Compute sum
+      val sum = manXSigned + manYSigned
+
+      // Compute absolute value, and negate result's sign if negative
+      val sumNegative = sum < 0.S
+      // Considering absolute, only mBits+2 bits are needed.
+      val sumAbsolute = Mux(sumNegative, -sum, sum)(fmt.mBits + 1, 0)
+
+      // The result mantissa without leading one, width: mBits.
+      val resMan = Wire(UInt(fmt.mBits.W))
+      // The exponent of the result, width: eBits.
+      val resExp = Wire(SInt(fmt.eBits.W))
+
+      // The round/sticky bit after shift
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+
+      // Case 1: sumAbsolute(mBits+1) == 1
+      when(sumAbsolute(fmt.mBits + 1)) {
+        // Then, we can normalize easily:
+        resMan := sumAbsolute(fmt.mBits, 1)
+        resExp := step1.expYActual + 1.S
+        roundBitAfterShift := sumAbsolute(0)
+        stickyBitAfterShift := 0.U
+      }.otherwise {
+        // Case 2: the leading one is lower or equal to mBits, the original location
+        // Count leading zeros in the range of (mBits, 0)
+        val leadingZeros = Wire(UInt(log2Ceil(fmt.mBits + 1).W))
+        // fallback when sumAbsolute === 0
+        leadingZeros := (fmt.mBits + 1).U
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(sumAbsolute(i)) {
+            leadingZeros := (fmt.mBits - i).U
+          }
+        }
+
+        // The final exponent
+        // Use -& to handle potential overflow/underflow
+        val expNorm = step1.expYActual -& leadingZeros.asSInt
+
+        // Check if in subnormal range
+        val outputSubnormal = expNorm < fmt.eMin.S
+        when(outputSubnormal) {
+          // in subnormal range, shift left
+          val leftShift = (step1.expYActual - fmt.eMin.S).asUInt
+          resMan := (sumAbsolute << leftShift)(fmt.mBits - 1, 0)
+          resExp := (-fmt.bias).S
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }.otherwise {
+          // in normal range, normalize
+          resMan := (sumAbsolute << leadingZeros)(fmt.mBits - 1, 0)
+          resExp := expNorm
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }
+      }
+
+      val resSign = step1.signX ^ sumNegative
+
+      // Decide whether to increment the truncated mantissa.  increment is
+      // 1 bit; it may carry out of the mantissa.
+      val increment = FMul.roundingLogic(
+        io.roundingMode,
+        resSign,
+        roundBitAfterShift,
+        stickyBitAfterShift,
+        resMan(0)
+      )
+      // resManAfterPlus: mBits + 1.
+      val resManAfterPlus = resMan +& increment
+
+      // On mantissa carry, clear the mantissa and increment the exponent.
+      // resManFinal: mBits.
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
+
+      // expAdj: SInt(eBits).  Underflow/overflow are ignored.
+      val expAdj =
+        Mux(carryAfterPlus, resExp + 1.S, resExp)
     }
   }
 
@@ -246,16 +351,18 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // Add the bias and pack the result.  resExp is eBits + 1 signed bits;
       // for a normal result the biased exponent is in [1, 2*bias]
       // (fp32: [1, 254]).
-      val resExp = step2_far.expAdj + fmt.bias.S
+      val useFar = step1.expDiff >= 2.U
+      val resExp =
+        Mux(useFar, step2_far.expAdj, step2_close.expAdj) + fmt.bias.S
 
       // The sign of results is the sign of X.
       val resSign = step1.signX
       io.res := fmt.compose(
-        resSign,
+        Mux(useFar, step2_far.resSign, step2_close.resSign),
         // Keep the low eBits bits as the exponent field; results outside the
         // normal range are not handled here.
         resExp.asUInt(fmt.eBits - 1, 0),
-        step2_far.resManFinal
+        Mux(useFar, step2_far.resManFinal, step2_close.resManFinal)
       )
 
       // Not implemented.
