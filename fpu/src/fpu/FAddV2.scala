@@ -31,7 +31,7 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
       val expY = Wire(UInt(fmt.eBits.W))
       val manY = Wire(UInt(fmt.mBits.W))
       when(expA < expB) {
-        // B is the larger one
+        // B is the larger one, only considering the exponent
         signX := signB
         expX := expB
         manX := manB

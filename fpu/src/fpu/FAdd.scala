@@ -40,6 +40,7 @@ object FAdd {
     val versions: Seq[FloatFmt => RawModule] = Seq(
       fmt => new FAddV1(fmt),
       fmt => new FAddV2(fmt),
+      fmt => new FAddV3(fmt),
     )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/
