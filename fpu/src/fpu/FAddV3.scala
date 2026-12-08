@@ -8,7 +8,7 @@ import chisel3.experimental.prefix
   * five rounding modes.
   *
   * Compared with V2, V3 supports negative inputs and adds subnormal handling.
-  * When the operands have different signs, their significands are subtracted
+  * When the operands have different signs, their mantissas are subtracted
   * instead of added. If the result is negative, its sign bit is flipped.
   * Zero, infinity and NaN inputs are not handled; the zero result produced by
   * exact cancellation is handled.
@@ -31,12 +31,12 @@ import chisel3.experimental.prefix
   * all remaining lower bits. They are updated according to where the leading
   * one moves:
   *
-  *   - If the leading one moves one bit left (shift the significand right by
+  *   - If the leading one moves one bit left (shift the mantissa right by
   *     one): roundNew = the LSB shifted out, and stickyNew = sticky | round |
   *     guard.
   *   - If the leading one stays unchanged: roundNew = guard, and stickyNew =
   *     sticky | round.
-  *   - If the leading one moves one bit right (shift the significand left by
+  *   - If the leading one moves one bit right (shift the mantissa left by
   *     one): lsbNew = guard, roundNew = round, and stickyNew = sticky. This is
   *     why the extra guard bit is required.
   *
@@ -110,7 +110,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         expDiff := (expAActual - expBActual).asUInt
       }
 
-      // Different signs mean that the significands are subtracted.
+      // Different signs mean that the mantissas are subtracted.
       val subtract = signA =/= signB
     }
   }
@@ -118,7 +118,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
   // far case: expDiff >= 2
   val step2_far = prefix("step2_far") {
     new {
-      // manXSigned/manYSigned are mBits+3 bits: mBits+1 significand bits, one
+      // manXSigned/manYSigned are mBits+3 bits: mBits+1 mantissa bits, one
       // carry bit, and one sign bit.
       val manXSigned =
         step1.manXActual.pad(fmt.mBits + 3)
@@ -169,10 +169,10 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         })
         .reduce(_ || _)
 
-      // Add the aligned significands.  Width: mBits+3.
+      // Add the aligned mantissas.  Width: mBits+3.
       val sum = manXSigned + manYAfterShift
 
-      // Fraction bits of the result; width: mBits.
+      // Mantissa bits of the result; width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
       // The exponent of the result, width: eBits.
       val resExp = Wire(SInt(fmt.eBits.W))
@@ -216,7 +216,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
   // close case: expDiff <= 1
   val step2_close = prefix("step2_close") {
     new {
-      // Align both significands to expY.  X is shifted left by expDiff (0 or
+      // Align both mantissas to expY.  X is shifted left by expDiff (0 or
       // 1), so X needs at most mBits+2 bits.  Leave room for the addition
       // overflow and the sign bit by padding both operands to mBits+4 bits.
       val manXSigned =
@@ -238,7 +238,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // bit mBits+2, so keep mBits+3 bits here.
       val sumAbsolute = Mux(sumNegative, -sum, sum)(fmt.mBits + 2, 0)
 
-      // Fraction bits of the result; width: mBits.
+      // Mantissa bits of the result; width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
       // The exponent of the result, width: eBits.
       val resExp = Wire(SInt(fmt.eBits.W))
@@ -336,8 +336,8 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
         step2_close.stickyBitAfterShift
       )
 
-      // Decide whether to increment the truncated fraction.  increment is one
-      // bit and may carry out of the fraction.
+      // Decide whether to increment the truncated mantissa.  increment is one
+      // bit and may carry out of the mantissa.
       val increment = FMul.roundingLogic(
         io.roundingMode,
         resSign,
@@ -348,7 +348,7 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       // resManAfterPlus: mBits + 1.
       val resManAfterPlus = resMan +& increment
 
-      // On fraction carry, clear the fraction and increment the exponent.
+      // On mantissa carry, clear the mantissa and increment the exponent.
       // resManFinal: mBits.
       val carryAfterPlus = resManAfterPlus(fmt.mBits)
       val resManFinal =
