@@ -11,7 +11,10 @@ Bitwuzla uses FP equality instead of Z3's non-standard fp.to_ieee_bv.  It is
 useful for fp16 (Float16 is a standard format); this Bitwuzla build does not
 enable the experimental bf16 format.
 
-FAddV1 is checked on positive normal operands where the exact sum is normal.
+FAdd is checked on positive normal operands where the exact sum is normal.
+FAddV1 is RTZ-only; FAddV2+ are checked for all five rounding modes by
+mapping the local rm encoding (RNE=0, RTZ=1, RUP=2, RDN=3, RNA=4) to
+SMT-LIB's RNE/RTZ/RTP/RTN/RNA.
 
 FMul domains:
   v1/v2: normal operands with a safe exponent band, so the exact product is
@@ -215,6 +218,29 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
         a_ref, b_ref, res_bits = "a", "b", "res"
         res_fp = f"((_ to_fp {eb} {sb}) res)"
 
+    _, local = split_version(version)
+    ver = int(local[1:])
+    if ver == 1:
+        rm_defs = ""
+        ref_def = "(define-fun ref () (_ FloatingPoint %d %d) (fp.add RTZ fa fb))" % (eb, sb)
+    else:
+        # FAddV2+ use the local rounding encoding:
+        #   RNE=0, RTZ=1, RUP=2, RDN=3, RNA=4.
+        # SMT-LIB names are RNE, RTZ, RTP, RTN, RNA.
+        rm_defs = f"""(define-fun rm () (_ BitVec 3) (|{module}_n io_roundingMode| st))
+(assert (bvule rm #b100))
+(define-fun rne () (_ FloatingPoint {eb} {sb}) (fp.add RNE fa fb))
+(define-fun rtz () (_ FloatingPoint {eb} {sb}) (fp.add RTZ fa fb))
+(define-fun rup () (_ FloatingPoint {eb} {sb}) (fp.add RTP fa fb))
+(define-fun rdn () (_ FloatingPoint {eb} {sb}) (fp.add RTN fa fb))
+(define-fun rna () (_ FloatingPoint {eb} {sb}) (fp.add RNA fa fb))
+"""
+        ref_def = f"""(define-fun ref () (_ FloatingPoint {eb} {sb})
+  (ite (= rm #b000) rne
+    (ite (= rm #b001) rtz
+      (ite (= rm #b010) rup
+        (ite (= rm #b011) rdn rna)))))"""
+
     q = f"""(set-logic ALL)
 (set-option :timeout {timeout_ms})
 {body}
@@ -226,7 +252,7 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
 (define-fun ebv () (_ BitVec {eb}) ((_ extract {hi} {lo}) b))
 (define-fun fa () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {a_ref}))
 (define-fun fb () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {b_ref}))
-(define-fun ref () (_ FloatingPoint {eb} {sb}) (fp.add RTZ fa fb))
+{rm_defs}{ref_def}
 (define-fun rf () (_ FloatingPoint {eb} {sb}) {res_fp})
 """
     if "refHi" in fmt:
