@@ -669,11 +669,14 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         print(f"skip plot: {exc}", file=sys.stderr)
         return
 
-    fmts = ["bf16", "fp16", "tf32", "fp32"]
+    fmts = [f for f in ("bf16", "fp16", "tf32", "fp32")
+            if any(r["format"] == f for r in rows)]
     versions = sorted({r["version"] for r in rows}, key=version_key)
     by_key = {(r["format"], r["version"]): r for r in rows}
     x = np.arange(len(versions))
-    fig, axes = plt.subplots(2, 4, figsize=(17, 7.5))
+    short = [v.split(".", 1)[1] for v in versions]
+    fig, axes = plt.subplots(2, len(fmts),
+                             figsize=(4.8 * len(fmts), 7.5), squeeze=False)
     for col, fmt in enumerate(fmts):
         entries = [by_key[(fmt, v)] for v in versions if (fmt, v) in by_key]
         if len(entries) != len(versions):
@@ -689,6 +692,7 @@ def plot_results(rows, path, tool="openroad", period=0.5,
             ax.text(i, val, f"{val:.0f}", ha="center", va="bottom",
                     fontsize=8)
         ax.set_title(fmt)
+        ax.set_xticks(x, short, rotation=45, ha="right")
         if col == 0:
             ax.set_ylabel("total area (um^2)")
         ax.grid(axis="y", alpha=0.3)
@@ -697,19 +701,21 @@ def plot_results(rows, path, tool="openroad", period=0.5,
         ax = axes[1, col]
         label = "repair_timing" if tool == "openroad" else "compile_ultra"
         ax.bar(x, opt, 0.5, color="#C44E52", label=label)
-        ax.set_xticks(x, versions)
+        ax.set_xticks(x, short, rotation=45, ha="right")
         ax.axhline(period, color="#333333", linestyle="--", linewidth=1.0)
-        ax.text(len(versions) - 0.55, period, f"{period:g} ns target",
-                ha="right", va="bottom", fontsize=8)
+        ax.text(0.02, period, f"{period:g} ns target",
+                transform=ax.get_yaxis_transform(),
+                ha="left", va="bottom", fontsize=8)
         if col == 0:
             ax.set_ylabel("path delay (ns)")
             ax.legend(fontsize=8, loc="upper left")
         ax.grid(axis="y", alpha=0.3)
         ax.set_axisbelow(True)
     label = "Design Compiler compile_ultra" if tool == "dc" else "OpenROAD"
-    fig.suptitle(f"FMul {', '.join(versions)} on {tech_name}, {label}, "
-                 f"{period:g} ns target")
-    fig.tight_layout()
+    family = "FAdd" if split_version(versions[0])[0] == "fadd" else "FMul"
+    fig.suptitle(f"{family} on {tech_name}\n{label}, {period:g} ns target",
+                 fontsize=11)
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
     fig.savefig(path, dpi=160)
     print("wrote", path)
 
