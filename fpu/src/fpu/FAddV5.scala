@@ -461,7 +461,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
-        io.flags.invalid := step1.isSNaNA || step1.isSNanB
+        io.flags.invalid := step1.isSNaNA || step1.isSNaNB
       }.elsewhen(step1.isInfA && step1.isInfB) {
         // A and B are both infinity: infinity if same sign, qNaN otherwise.
         when(step1.signA === step1.signB) {
