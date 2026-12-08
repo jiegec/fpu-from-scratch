@@ -221,14 +221,28 @@ DC_ARRIVAL_RE = re.compile(r"^\s*data arrival time\s+([0-9.]+)\s*$", re.M)
 
 
 def run(cmd, log_path=None, env=None, cwd=ROOT, stdin=None):
-    proc = subprocess.run(
-        cmd, cwd=cwd, env=env, capture_output=True, text=True, stdin=stdin
-    )
-    text = proc.stdout + proc.stderr
+    """Run a tool, streaming both stdout and stderr to ``log_path``."""
+    log_file = None
     if log_path:
-        with open(log_path, "w") as f:
-            f.write(text)
-    return proc.returncode, text
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+        log_file = open(log_path, "w", buffering=1)
+    try:
+        proc = subprocess.Popen(
+            cmd, cwd=cwd, env=env, stdin=stdin,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, bufsize=1,
+        )
+        parts = []
+        for line in proc.stdout:
+            parts.append(line)
+            if log_file:
+                log_file.write(line)
+                log_file.flush()
+        proc.wait()
+        return proc.returncode, "".join(parts)
+    finally:
+        if log_file:
+            log_file.close()
 
 
 def generate_sv():
@@ -238,18 +252,20 @@ def generate_sv():
     env.setdefault("COURSIER_ARCHIVE_CACHE", os.path.join(CACHE, "coursier-arc"))
     for cmd in GENERATOR_COMMANDS:
         print("generating SystemVerilog:", " ".join(cmd))
-        rc, text = run(cmd, env=env)
+        family = "fadd" if cmd[-1].endswith("FAdd") else "fmul"
+        log = os.path.join(OUT_ROOT, "logs", f"generate_{family}.log")
+        rc, text = run(cmd, log_path=log, env=env)
         if rc != 0:
             sys.exit("mill failed:\n" + text[-4000:])
 
 
 def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib,
-              incdirs=()):
-    """Map one design (FMul + RTL wrapper) to the target technology."""
+              incdirs=(), log_path=None):
+    """Map one design (FMul/FAdd + RTL wrapper) to the target technology."""
     os.makedirs(outdir, exist_ok=True)
     netlist = os.path.join(outdir, "netlist.v")
     constr = os.path.join(outdir, "abc.constr")
-    log = os.path.join(outdir, "yosys.log")
+    log = log_path or os.path.join(outdir, "yosys.log")
     with open(constr, "w") as f:
         f.write(f"set_driving_cell {driving_cell}\nset_load {load}\n")
 
@@ -379,9 +395,10 @@ def openroad_one(fmt, version, args):
     top = write_rtl_reg_wrapper(wrapper, top, width)
     sources.append(wrapper)
     try:
-        netlist = yosys_map(sources, top, outdir, args.load,
-                            args.driving_cell, args.libs, args.dff_lib,
-                            design_incdirs(version))
+        netlist = yosys_map(
+            sources, top, outdir, args.load, args.driving_cell,
+            args.libs, args.dff_lib, design_incdirs(version),
+            os.path.join(outdir, f"yosys_{fmt}_{version}.log"))
     except Exception as exc:
         msg = str(exc)
         if split_version(version)[1] == "cvfpu":
@@ -430,7 +447,7 @@ def openroad_one(fmt, version, args):
     with open(tcl, "w") as f:
         f.write("\n".join(commands))
 
-    log = os.path.join(outdir, "openroad.log")
+    log = os.path.join(outdir, f"openroad_{fmt}_{version}.log")
     rc, text = run([args.openroad_bin, "-no_init", "-exit", tcl], log)
 
     arrivals = [float(x) / args.time_scale
@@ -588,7 +605,7 @@ def dc_one(fmt, version, args):
         if split_version(version)[1] == "cvfpu":
             msg = "skip: " + msg
         return empty_result(fmt, version, args, msg, "dc")
-    log = os.path.join(outdir, "dc.log")
+    log = os.path.join(outdir, f"dc_{fmt}_{version}.log")
     rc, text = run([args.dc_shell, "-f", tcl], log,
                    cwd=outdir, stdin=subprocess.DEVNULL)
 
