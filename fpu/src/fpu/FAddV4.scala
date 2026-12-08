@@ -136,8 +136,8 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
 
       // Mantissa bits of the result; width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // The exponent of the result, width: eBits.
-      val resExp = Wire(SInt(fmt.eBits.W))
+      // The exponent of the result, width: eBits+1, add extra bit to handle potential overflow.
+      val resExp = Wire(SInt((fmt.eBits + 1).W))
 
       // Round/sticky bits after normalization.
       val roundBitAfterShift = Wire(Bool())
@@ -148,7 +148,8 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       // Case 1: the leading one is at mBits+1.
       when(sum(fmt.mBits + 1)) {
         resMan := sum(fmt.mBits, 1)
-        resExp := step1.expXActual + 1.S
+        // Use +& to handle overflow
+        resExp := step1.expXActual +& 1.S
         // roundNew = the LSB shifted out.
         roundBitAfterShift := sum(0)
         // stickyNew = sticky | round | guard.
@@ -208,8 +209,8 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
 
       // Mantissa bits of the result; width: mBits.
       val resMan = Wire(UInt(fmt.mBits.W))
-      // The exponent of the result, width: eBits.
-      val resExp = Wire(SInt(fmt.eBits.W))
+      // The exponent of the result, width: eBits+1, to handle potential overflow.
+      val resExp = Wire(SInt((fmt.eBits + 1).W))
 
       // Round/sticky bits selected by step3.
       val roundBitAfterShift = Wire(Bool())
@@ -227,13 +228,15 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       }.elsewhen(sumAbsolute(fmt.mBits + 2)) {
         // Addition with expDiff = 1 overflowed into bit mBits+2.
         resMan := sumAbsolute(fmt.mBits + 1, 2)
-        resExp := step1.expYActual + 2.S
+        // Use +& to handle potential overflow
+        resExp := step1.expYActual +& 2.S
         roundBitAfterShift := sumAbsolute(1)
         stickyBitAfterShift := sumAbsolute(0)
       }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
         // Leading one at mBits+1; shift right by one and keep bit 0 as round.
         resMan := sumAbsolute(fmt.mBits, 1)
-        resExp := step1.expYActual + 1.S
+        // Use +& to handle potential overflow
+        resExp := step1.expYActual +& 1.S
         roundBitAfterShift := sumAbsolute(0)
         stickyBitAfterShift := 0.U
       }.otherwise {
@@ -323,18 +326,65 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
         Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
 
       // expAdj is the adjusted unbiased exponent, SInt(eBits).
-      // Underflow/overflow are ignored.
       val expAdj =
-        Mux(carryAfterPlus, resExp + 1.S, resExp)
+        Mux(carryAfterPlus, resExp +& 1.S, resExp)
     }
   }
 
   val step4 = prefix("step4") {
     new {
-      // Add the bias and pack the result.  For normal results, step3.expAdj is
-      // the unbiased exponent.  For subnormal/zero results it is -bias, so the
-      // biased exponent is 0.
-      val resExp = (step3.expAdj + fmt.bias.S).asUInt(fmt.eBits - 1, 0)
+      // resExp: UInt(eBits). the biased exponent.
+      val resExp = Wire(UInt(fmt.eBits.W))
+
+      // resManFinal: mBits; overflow uses all ones for maxFinite.
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+
+      // Handle exponent overflow.  Select infinity or the largest finite
+      // value from the rounding mode and result sign:
+      //   RNE: infinity
+      //   RNA: infinity
+      //   RUP: +infinity, -maxFinite
+      //   RDN: +maxFinite, -infinity
+      //   RTZ: maxFinite
+      // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
+      when(step3.expAdj > fmt.eMax.S) {
+        // Overflow result depends on the rounding mode and sign.
+        when(io.roundingMode === RoundingMode.RDN) {
+          // Toward negative infinity.
+          when(step3.resSign === 0.U) {
+            // Positive result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }.otherwise {
+            // Negative result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+          // Toward positive infinity.
+          when(step3.resSign === 0.U) {
+            // Positive result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }.otherwise {
+            // Negative result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+          // Toward zero: maxFinite.
+          resExp := fmt.expMaxFinite
+          resManFinal := fmt.manMaxFinite
+        }.otherwise {
+          // RNE/RNA: infinity.
+          resExp := fmt.expInf
+          resManFinal := fmt.manInf
+        }
+      }.otherwise {
+        // Convert the unbiased exponent back to the biased field.
+        resExp := (step3.expAdj + fmt.bias.S).asUInt
+        resManFinal := step3.resManFinal
+      }
 
       // Select the final result from the special-value cases.  NaN has
       // priority, then infinity, then zero; otherwise use the finite path.
@@ -369,11 +419,32 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
         finalSign := step1.signB
         finalExp := fmt.expInf
         finalMan := fmt.manInf
+      }.elsewhen(step1.isZeroA && step1.isZeroB) {
+        // A and B are both zero.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.otherwise {
+          finalSign := io.roundingMode === RoundingMode.RDN
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }
+      }.elsewhen(step1.isZeroA) {
+        // A is zero, B is not: use B.
+        finalSign := step1.signB
+        finalExp := step1.expB
+        finalMan := step1.manB
+      }.elsewhen(step1.isZeroB) {
+        // B is zero, A is not: use A.
+        finalSign := step1.signA
+        finalExp := step1.expA
+        finalMan := step1.manA
       }.otherwise {
-        // A is finite or zero.
+        // A is finite non-zero.
         finalSign := step3.resSign
         finalExp := resExp
-        finalMan := step3.resManFinal
+        finalMan := resManFinal
       }
       io.res := fmt.compose(
         finalSign,
