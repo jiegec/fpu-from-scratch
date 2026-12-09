@@ -25,8 +25,8 @@ object BarrelShift {
     val dataBits = data.getWidth
     val shiftBits = shift.getWidth
     // value and sticky of each step
-    val value = Vec(shiftBits, UInt(dataBits.W))
-    val sticky = Vec(shiftBits, UInt(1.W))
+    val value = Wire(Vec(shiftBits, UInt(dataBits.W)))
+    val sticky = Wire(Vec(shiftBits, UInt(1.W)))
     for (i <- 0 until shiftBits) {
       val bit = shift(shiftBits - 1 - i)
       val shiftAmount = 1 << (shiftBits - 1 - i)
