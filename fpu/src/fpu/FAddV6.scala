@@ -75,7 +75,7 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
     }
   }
 
-  // Far case: expDiff >= 2
+  // Far case: expDiff >= 2, or addition when expDiff <= 1
   val step2_far = prefix("step2_far") {
     new {
       // Both X and Y fit in mBits+2 bits.  X is used as an unsigned addend;
@@ -129,7 +129,7 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         .reduce(_ || _)
 
       // Add the aligned mantissas.  Both operands and the sum fit in mBits+2
-      // bits; expDiff >= 2 keeps the positive sum below 2^(mBits+2).
+      // bits.
       val sum = manXSigned + manYAfterShift
 
       // Mantissa bits of the result; width: mBits.
@@ -170,12 +170,26 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         stickyBitAfterShift := stickyBit
       }
 
+      // Both operands subnormal (and therefore expDiff = 0): the exact sum
+      // has no hidden leading one.  If it reaches bit mBits the result is the
+      // smallest normal; otherwise it is already a subnormal.  No rounding or
+      // normalization is needed in either case.
+      val bothSubnormal = step1.isSubnormalA && step1.isSubnormalB
+      when(bothSubnormal) {
+        resMan := sum(fmt.mBits - 1, 0)
+        resExp := Mux(sum(fmt.mBits),
+                      (1 - fmt.bias).S,   // smallest normal
+                      (-fmt.bias).S)      // subnormal
+        roundBitAfterShift := false.B
+        stickyBitAfterShift := false.B
+      }
+
       // The result has the sign of X.
       val resSign = step1.signX
     }
   }
 
-  // Close case: expDiff <= 1
+  // Close case: expDiff <= 1 and subtraction
   val step2_close = prefix("step2_close") {
     new {
       // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
@@ -186,28 +200,24 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         step1.manXActual,
         step1.manXActual << 1
       ).pad(fmt.mBits + 3).asSInt
-
       val manYSigned = step1.manYActual.pad(fmt.mBits + 3).asSInt
 
-      // Compute the exact sum, both X+Y, X-Y and Y-X.  +& preserves the carry bit needed by the
+      // Compute the exact sum, both X-Y and Y-X.  +& preserves the carry bit needed by the
       // expDiff = 1 addition case.
       // Compute the magnitude of the exact sum and the result sign.
       // sumAbsolute holds the magnitude.  Subtraction needs mBits+2 bits;
       // addition with expDiff = 1 can reach bit mBits+2, so keep mBits+3.
       val sumNegative = Wire(Bool())
       val sumAbsolute = Wire(UInt((fmt.mBits + 3).W))
-      when(step1.subtract) {
-        val sum1 = manXSigned -& manYSigned
-        val sum2 = manYSigned -& manXSigned
-        when(sum1 < 0.S) {
-          sumAbsolute := sum2.asUInt
-          sumNegative := true.B
-        }.otherwise {
-          sumAbsolute := sum1.asUInt
-          sumNegative := false.B
-        }
+      // Compute both differences and keep the non-negative one.  This avoids a
+      // post-addition absolute-value step on the close path.
+      val sum1 = manXSigned -& manYSigned
+      val sum2 = manYSigned -& manXSigned
+      when(sum1 < 0.S) {
+        sumAbsolute := sum2.asUInt
+        sumNegative := true.B
       }.otherwise {
-        sumAbsolute := (manXSigned +& manYSigned).asUInt
+        sumAbsolute := sum1.asUInt
         sumNegative := false.B
       }
 
@@ -292,9 +302,10 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
   // Select the far/close result, then round once for both paths.
   val step3 = prefix("step3") {
     new {
-      // The only path-selection criterion is expDiff; close handles both
-      // addition and subtraction.
-      val useFar = step1.expDiff >= 2.U
+      // Path-selection criteria:
+      //   far:   expDiff >= 2, or any addition
+      //   close: expDiff <= 1 and subtraction
+      val useFar = step1.expDiff >= 2.U || !step1.subtract
 
       val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
       val resExp = Mux(useFar, step2_far.resExp, step2_close.resExp)
