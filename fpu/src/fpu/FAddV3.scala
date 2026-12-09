@@ -39,8 +39,8 @@ import chisel3.experimental.prefix
   *     lsbNew = guard, roundNew = round, and stickyNew = sticky. This is why
   *     the extra guard bit is required.
   *
-  * The final increment is determined from roundNew and stickyNew using the
-  * same rounding logic as FMul.
+  * The final increment is determined from roundNew and stickyNew using the same
+  * rounding logic as FMul.
   *
   * Close case: |expX - expY| <= 1
   *
@@ -253,9 +253,8 @@ class FAddV3(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
-      val sumIsZero = sumAbsolute === 0.U
-
       // Exact cancellation must produce zero, regardless of expNorm.
+      val sumIsZero = sumAbsolute === 0.U
       when(sumIsZero) {
         resMan := 0.U
         // -bias makes step4's + bias produce exponent field 0.

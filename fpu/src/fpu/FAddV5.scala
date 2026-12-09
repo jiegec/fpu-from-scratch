@@ -19,6 +19,12 @@ import chisel3.experimental.prefix
   * inexact        -- a discarded bit is non-zero, or overflow
   * divide_by_zero -- always false for addition
   * }}}
+  *
+  * IEEE 754 raises underflow only for a tiny result that is also inexact; an
+  * exact subnormal has no underflow. For floating point addition, underflow is
+  * never signalled: If the result is subnormal, it must be the result of a
+  * close path. And, it is always exact if so. So, tiny can be true, but tiny &&
+  * !inexact is always false.
   */
 class FAddV5(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -221,10 +227,6 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
       // The exponent of the result, width: eBits+1 to preserve overflow.
       val resExp = Wire(SInt((fmt.eBits + 1).W))
 
-      // Set for every exact product below 2^eMin.
-      // This is the tininess-before-rounding candidate used in step4.
-      val tinyAfterShift = WireDefault(false.B)
-
       // Round/sticky bits selected by step3.
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
@@ -280,10 +282,6 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
           resExp := (-fmt.bias).S
           roundBitAfterShift := 0.U
           stickyBitAfterShift := 0.U
-
-          // The exact product is below 2^eMin; rounding may still promote it
-          // to the smallest normal.
-          tinyAfterShift := true.B
         }.otherwise {
           // Normal result: left-normalize the exact sum.  No bits are lost.
           resMan := (sumAbsolute << leadingZeros)(fmt.mBits - 1, 0)
@@ -323,46 +321,6 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         step2_close.stickyBitAfterShift
       )
 
-      // Tininess after rounding.
-      //
-      // IEEE 754 rounds at the destination precision with an unbounded
-      // exponent before testing for tininess.  This is not the same as the
-      // coarser subnormal grid used by step4, so decide from step3:
-      //
-      //   expMulAdj <  eMin - 1: always tiny
-      //   expMulAdj >  eMin - 1: never tiny
-      //   expMulAdj == eMin - 1: only an all-ones resMan can carry into 2.0
-      val tinyAfterRound = Wire(Bool())
-      when(resExp < (fmt.eMin - 1).S) {
-        // Strictly below half the smallest normal: always tiny.
-        tinyAfterRound := true.B
-      }.elsewhen(resExp > (fmt.eMin - 1).S) {
-        // At or above the smallest normal: never tiny.
-        tinyAfterRound := false.B
-      }.otherwise {
-        // expMulAdj == eMin - 1: only an all-ones significand can carry.
-        when(resMan === ((1 << fmt.mBits) - 1).U) {
-          // Recompute the increment from step3 RS at normal precision.
-          // This is the rounding that can cross into the smallest normal.
-          val incrementForTiny = Common.roundingLogic(
-            io.roundingMode,
-            resSign,
-            roundBitAfterShift,
-            stickyBitAfterShift,
-            resMan(0)
-          )
-
-          // Increment => carry to 2.0, i.e. the smallest normal, so not
-          // tiny.  No increment => the unbounded result is still below the
-          // smallest normal, so tiny.
-          tinyAfterRound := !incrementForTiny
-        }.otherwise {
-          // No carry is possible, so the unbounded result remains below the
-          // smallest normal.
-          tinyAfterRound := true.B
-        }
-      }
-
       // Decide whether to increment the truncated mantissa.  The increment is
       // one bit and may carry out of the mantissa.
       val increment = Common.roundingLogic(
@@ -395,9 +353,6 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
       // Mantissa of the finite result; overflow uses the maxFinite mantissa.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
-      // Start with all flags clear.
-      io.flags := FloatFlags.zero
-
       // Handle exponent overflow.  Select infinity or the largest finite
       // value from the rounding mode and result sign:
       //   RNE: infinity
@@ -410,7 +365,6 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
       // still visible here.
       val expOverflow = step3.expAdj > fmt.eMax.S
       when(expOverflow) {
-
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
           // Toward negative infinity.
@@ -448,6 +402,9 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         resExp := (step3.expAdj + fmt.bias.S).asUInt
         resManFinal := step3.resManFinal
       }
+
+      // Start with all flags clear.
+      io.flags := FloatFlags.zero
 
       // Select the final result from the special-value cases.  NaN has
       // priority, then infinity, then zero; otherwise use the finite path.
@@ -516,20 +473,13 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         io.flags.overflow := expOverflow
         // Inexact when any bit was discarded, or on overflow.
         io.flags.inexact := step3.roundBitAfterShift || step3.stickyBitAfterShift || io.flags.overflow
-        // IEEE 754 raises underflow only for a tiny result that is also
-        // inexact; an exact subnormal has no underflow.
-        when(io.tininessMode === TininessMode.Before) {
-          // far path never signals tiny, only close path can
-          io.flags.underflow := step2_close.tinyAfterShift && io.flags.inexact
-        }.otherwise {
-          io.flags.underflow := step3.tinyAfterRound && io.flags.inexact
-        }
       }
       io.res := fmt.compose(
         finalSign,
         finalExp,
         finalMan
       )
+
     }
   }
 }

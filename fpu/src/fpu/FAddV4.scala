@@ -4,12 +4,12 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FAdd V4: full input domain (zero, normal, subnormal, infinity, NaN) and
-  * full result domain (including overflow), with five rounding modes.
+/** FAdd V4: full input domain (zero, normal, subnormal, infinity, NaN) and full
+  * result domain (including overflow), with five rounding modes.
   *
-  * Handles zero, infinity, NaN, and overflow.  NaNs are canonicalized to a
-  * positive quiet NaN; payloads and signs are ignored.  Exception flags are
-  * not implemented.
+  * Handles zero, infinity, NaN, and overflow. NaNs are canonicalized to a
+  * positive quiet NaN; payloads and signs are ignored. Exception flags are not
+  * implemented.
   */
 class FAddV4(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -216,9 +216,8 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
 
-      val sumIsZero = sumAbsolute === 0.U
-
       // Exact cancellation must produce zero, regardless of expNorm.
+      val sumIsZero = sumAbsolute === 0.U
       when(sumIsZero) {
         resMan := 0.U
         // -bias makes step4's + bias produce exponent field 0.
