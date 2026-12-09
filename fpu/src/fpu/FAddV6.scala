@@ -93,34 +93,21 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         -step1.manYActual.pad(fmt.mBits + 2),
         step1.manYActual.pad(fmt.mBits + 2)
       )
+      // Append two bits for guard and round
+      val manYSignedPad = Cat(manYSigned, 0.U(2.W))
+      val manYAfterShiftPad = (manYSignedPad.asSInt >> step1.expDiff).asUInt
 
       // Align Y to X by right-shifting it by expDiff.  The shifted-out part
       // of Y contributes guardBit (the first discarded bit), roundBit (the
       // second discarded bit), and stickyBit (the OR of all lower discarded
       // bits).  Use an arithmetic right shift.
-      val manYAfterShift =
-        (manYSigned.asSInt >> step1.expDiff).asUInt
+      val manYAfterShift = manYAfterShiftPad(fmt.mBits + 3, 2)
 
-      // guardBit is Y's first discarded bit, at position expDiff-1.
-      val guardBit = Wire(Bool())
-      // If expDiff shifts out the whole operand, all discarded bits are sign
-      // extension, so use the sign bit in fallback.
-      guardBit := manYSigned(fmt.mBits + 1)
-      for (i <- 0 until (fmt.mBits + 2)) {
-        when(step1.expDiff === (i + 1).U) {
-          guardBit := manYSigned(i)
-        }
-      }
+      // guardBit is Y's first discarded bit.
+      val guardBit = manYAfterShiftPad(1)
 
-      // roundBit is Y's second discarded bit, at position expDiff-2.
-      val roundBit = Wire(Bool())
-      // Same sign-extension fallback as guardBit.
-      roundBit := manYSigned(fmt.mBits + 1)
-      for (i <- 0 until (fmt.mBits + 2)) {
-        when(step1.expDiff === (i + 2).U) {
-          roundBit := manYSigned(i)
-        }
-      }
+      // roundBit is Y's second discarded bit.
+      val roundBit = manYAfterShiftPad(0)
 
       // stickyBit is the OR of all Y bits below the round bit.
       val stickyBit = (Seq
