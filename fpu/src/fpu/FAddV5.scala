@@ -197,8 +197,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
     new {
       // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
       // so X needs at most mBits+2 bits; pad it to mBits+3 for the sign.  Y
-      // fits in mBits+3 as a signed value.  Use +& because the expDiff = 1
-      // addition result needs one more bit than either operand.
+      // fits in mBits+3 as a signed value.
       val manXSigned = Mux(
         step1.expDiff === 0.U,
         step1.manXActual,
