@@ -757,7 +757,13 @@ def run_one_job(job):
     rng = random.Random(seed + idx * 1000003)
     vecs = gen_vectors(version, f, rng, n_random)
     profile = VERSIONS[version]
-    show_flags = profile.get("check_flags", False) and SIMULATOR == "verilator"
+    # evaluate() only implements flag checking for fadd; do not request the
+    # interleaved flag words for fmul, or the result stride is misinterpreted.
+    show_flags = (
+        profile.get("check_flags", False)
+        and profile.get("op") == "fadd"
+        and SIMULATOR == "verilator"
+    )
     hw = run_dut(version, fmt_name, vecs, show_flags=show_flags)
     res = evaluate(profile, f, vecs, hw, max_examples)
     return version, fmt_name, res
