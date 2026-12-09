@@ -13,18 +13,18 @@ import chisel3.experimental.prefix
   * Flags:
   *
   * {{{
-  * invalid        -- sNaN input, or -infinity + infinity, or infinity - infinity
+  * invalid        -- sNaN input, or opposite-signed infinities
   * overflow       -- rounded exponent exceeds eMax
-  * underflow      -- tiny (per io.tininessMode) and inexact
+  * underflow      -- never raised for addition; see below
   * inexact        -- a discarded bit is non-zero, or overflow
   * divide_by_zero -- always false for addition
   * }}}
   *
-  * IEEE 754 raises underflow only for a tiny result that is also inexact; an
-  * exact subnormal has no underflow. For floating point addition, underflow is
-  * never signalled: If the result is subnormal, it must be the result of a
-  * close path. And, it is always exact if so. So, tiny can be true, but tiny &&
-  * !inexact is always false.
+  * Underflow is never raised for addition or subtraction.  Every finite value
+  * in a format is an integer multiple of the smallest subnormal quantum, so
+  * the exact sum is too.  If that sum is subnormal, it fits the subnormal
+  * field exactly; a tiny result is therefore also exact and cannot signal
+  * underflow.  io.tininessMode is consequently ignored by FAdd.
   */
 class FAddV5(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -362,7 +362,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       // step3.expAdj is one bit wider than the exponent field, so overflow is
-      // still visible here.
+      // still visible here.  Keep the decision for the flags below.
       val expOverflow = step3.expAdj > fmt.eMax.S
       when(expOverflow) {
         // Overflow result depends on the rounding mode and sign.
@@ -403,7 +403,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         resManFinal := step3.resManFinal
       }
 
-      // Start with all flags clear.
+      // Default every flag to zero; only the branches below raise one.
       io.flags := FloatFlags.zero
 
       // Select the final result from the special-value cases.  NaN has
@@ -418,6 +418,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
+        // A signaling NaN makes the operation invalid; a quiet NaN does not.
         io.flags.invalid := step1.isSNaNA || step1.isSNaNB
       }.elsewhen(step1.isInfA && step1.isInfB) {
         // A and B are both infinity: infinity if same sign, qNaN otherwise.
@@ -429,6 +430,7 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
+          // Adding opposite-signed infinities is invalid.
           io.flags.invalid := true.B
         }
       }.elsewhen(step1.isInfA) {
@@ -469,10 +471,12 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
         finalExp := resExp
         finalMan := resManFinal
 
-        // Detect overflow
+        // Overflow is always inexact; otherwise any discarded bit is.
         io.flags.overflow := expOverflow
-        // Inexact when any bit was discarded, or on overflow.
-        io.flags.inexact := step3.roundBitAfterShift || step3.stickyBitAfterShift || io.flags.overflow
+        io.flags.inexact := step3.roundBitAfterShift ||
+          step3.stickyBitAfterShift || io.flags.overflow
+        // Underflow is not assigned: for addition it is always zero, as
+        // explained in the class comment.
       }
       io.res := fmt.compose(
         finalSign,
