@@ -7,8 +7,8 @@ import chisel3.experimental.prefix
 /** FAdd V7: full input domain (zero, normal, subnormal, infinity, NaN) and full
   * result domain (including overflow), with five rounding modes.
   *
-  * V7 adds the more timing optimizations (expDiff LSB check, exponent-only
-  * subnormal detection, and padded guard/round extraction).
+  * V7 adds two timing optimizations: the expDiff LSB check and exponent-only
+  * subnormal detection.
   */
 class FAddV7(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -94,21 +94,38 @@ class FAddV7(val fmt: FloatFmt) extends RawModule {
         -step1.manYActual.pad(fmt.mBits + 2),
         step1.manYActual.pad(fmt.mBits + 2)
       )
-      // Append two bits for guard and round
-      val manYSignedPad = Cat(manYSigned, 0.U(2.W))
-      val manYAfterShiftPad = (manYSignedPad.asSInt >> step1.expDiff).asUInt
 
       // Align Y to X by right-shifting it by expDiff.  The shifted-out part
       // of Y contributes guardBit (the first discarded bit), roundBit (the
       // second discarded bit), and stickyBit (the OR of all lower discarded
       // bits).  Use an arithmetic right shift.
-      val manYAfterShift = manYAfterShiftPad(fmt.mBits + 3, 2)
+      val manYAfterShift =
+        (manYSigned.asSInt >> step1.expDiff).asUInt
 
-      // guardBit is Y's first discarded bit.
-      val guardBit = manYAfterShiftPad(1)
+      // guardBit is Y's first discarded bit, at position expDiff-1.
+      val guardBit = WireInit(false.B)
+      for (i <- 0 until (fmt.mBits + 2)) {
+        when(step1.expDiff === (i + 1).U) {
+          guardBit := manYSigned(i)
+        }
+      }
+      // If expDiff shifts out the whole operand, all discarded bits are sign
+      // extension, so use the sign bit.
+      when(step1.expDiff >= (fmt.mBits + 3).U) {
+        guardBit := manYSigned(fmt.mBits + 1)
+      }
 
-      // roundBit is Y's second discarded bit.
-      val roundBit = manYAfterShiftPad(0)
+      // roundBit is Y's second discarded bit, at position expDiff-2.
+      val roundBit = WireInit(false.B)
+      for (i <- 0 until (fmt.mBits + 2)) {
+        when(step1.expDiff === (i + 2).U) {
+          roundBit := manYSigned(i)
+        }
+      }
+      // Same sign-extension rule as guardBit.
+      when(step1.expDiff >= (fmt.mBits + 4).U) {
+        roundBit := manYSigned(fmt.mBits + 1)
+      }
 
       // stickyBit is the OR of all Y bits below the round bit.
       val stickyBit = (Seq
