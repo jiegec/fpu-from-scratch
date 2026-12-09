@@ -220,7 +220,9 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
       // so it can occupy mBits+2 bits; a signed value needs one more bit for
       // the sign.  Y fits in mBits+3 as a signed value.
       val manXSigned = Mux(
-        step1.expDiff === 0.U,
+        step1.expDiff(
+          0
+        ) === 0.U, // since expDiff can only be 0 or 1, checking the LSB is enough
         step1.manXActual,
         step1.manXActual << 1
       ).pad(fmt.mBits + 3).asSInt
