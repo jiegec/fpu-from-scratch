@@ -65,4 +65,31 @@ object BarrelShift {
     */
   def rightShiftWithStickySigned(data: SInt, shift: UInt): (UInt, UInt) =
     rightShiftWithSticky(data.asUInt, shift, signed = true)
+
+  /** Arithmetic right shift of a signed value, without sticky generation. */
+  def rightShift(data: UInt, shift: UInt, signed: Boolean = false): UInt = {
+    val dataBits = data.getWidth
+    val shiftBits = shift.getWidth
+    val sign = data(dataBits - 1)
+    val value = Wire(Vec(shiftBits, UInt(dataBits.W)))
+    for (i <- 0 until shiftBits) {
+      val bit = shift(shiftBits - 1 - i)
+      val shiftAmount = 1 << (shiftBits - 1 - i)
+      val prevValue = if (i == 0) data else value(i - 1)
+      val shifted =
+        if (shiftAmount >= dataBits) {
+          if (signed) Fill(dataBits, sign) else 0.U(dataBits.W)
+        } else if (signed) {
+          Cat(Fill(shiftAmount, sign), prevValue(dataBits - 1, shiftAmount))
+        } else {
+          prevValue(dataBits - 1, shiftAmount)
+        }
+      value(i) := Mux(bit, shifted, prevValue)
+    }
+    value(shiftBits - 1)
+  }
+
+  def rightShiftSigned(data: SInt, shift: UInt): UInt =
+    rightShift(data.asUInt, shift, signed = true)
+
 }
