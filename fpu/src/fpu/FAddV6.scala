@@ -193,8 +193,8 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
   val step2_close = prefix("step2_close") {
     new {
       // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
-      // so X needs at most mBits+2 bits; pad it to mBits+3 for the sign.  Y
-      // fits in mBits+3 as a signed value.
+      // so it can occupy mBits+2 bits; a signed value needs one more bit for
+      // the sign.  Y fits in mBits+3 as a signed value.
       val manXSigned = Mux(
         step1.expDiff === 0.U,
         step1.manXActual,
@@ -202,13 +202,12 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
       ).pad(fmt.mBits + 3).asSInt
       val manYSigned = step1.manYActual.pad(fmt.mBits + 3).asSInt
 
-      // Compute the exact sum, both X-Y and Y-X.  +& preserves the carry bit needed by the
-      // expDiff = 1 addition case.
-      // Compute the magnitude of the exact sum and the result sign.
-      // sumAbsolute holds the magnitude.  Subtraction needs mBits+2 bits;
-      // addition with expDiff = 1 can reach bit mBits+2, so keep mBits+3.
+      // Compute both X-Y and Y-X, then keep the non-negative difference.
+      // Close is subtraction only and |X<<expDiff - Y| < 2^(mBits+2), so the
+      // magnitude fits in mBits+2 bits.  The signed differences still need
+      // mBits+3 bits for their sign.
       val sumNegative = Wire(Bool())
-      val sumAbsolute = Wire(UInt((fmt.mBits + 3).W))
+      val sumAbsolute = Wire(UInt((fmt.mBits + 2).W))
       // Compute both differences and keep the non-negative one.  This avoids a
       // post-addition absolute-value step on the close path.
       val sum1 = manXSigned -& manYSigned
@@ -238,13 +237,6 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         resExp := (-fmt.bias).S
         roundBitAfterShift := 0.U
         stickyBitAfterShift := 0.U
-      }.elsewhen(sumAbsolute(fmt.mBits + 2)) {
-        // Addition with expDiff = 1 overflowed into bit mBits+2.
-        resMan := sumAbsolute(fmt.mBits + 1, 2)
-        // Use +& so the overflow bit is preserved.
-        resExp := step1.expYActual +& 2.S
-        roundBitAfterShift := sumAbsolute(1)
-        stickyBitAfterShift := sumAbsolute(0)
       }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
         // Leading one at mBits+1; shift right by one and keep bit 0 as round.
         resMan := sumAbsolute(fmt.mBits, 1)
