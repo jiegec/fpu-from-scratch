@@ -10,7 +10,11 @@ object BarrelShift {
     *
     * Returns (shifted, sticky)
     */
-  def rightShiftWithSticky(data: UInt, shift: UInt): (UInt, UInt) = {
+  def rightShiftWithSticky(
+      data: UInt,
+      shift: UInt,
+      signed: Boolean = false
+  ): (UInt, UInt) = {
     // barrel shifter:
     // If shift has 3 bits, then:
     // step 1:
@@ -24,6 +28,7 @@ object BarrelShift {
     // sticky = sticky3 = Mux(shift(0), value2(0), 0.U) | sticky2
     val dataBits = data.getWidth
     val shiftBits = shift.getWidth
+    val sign = data(dataBits - 1)
     // value and sticky of each step
     val value = Wire(Vec(shiftBits, UInt(dataBits.W)))
     val sticky = Wire(Vec(shiftBits, UInt(1.W)))
@@ -36,17 +41,28 @@ object BarrelShift {
       val prevSticky = if (i == 0) false.B else sticky(i - 1)
 
       // handler shift overflow
-      val (shifted, dropped) =
-        if (shiftAmount >= dataBits) (0.U(dataBits.W), prevValue.orR)
-        else
-          (
-            prevValue(dataBits - 1, shiftAmount),
-            prevValue(shiftAmount - 1, 0).orR
-          )
+      val shifted =
+        if (shiftAmount >= dataBits) {
+          if (signed) Fill(dataBits, sign) else 0.U(dataBits.W)
+        } else if (signed) {
+          // Explicit sign fill: Chisel's SInt >> Int emits a logical shift.
+          Cat(Fill(shiftAmount, sign), prevValue(dataBits - 1, shiftAmount))
+        } else {
+          prevValue(dataBits - 1, shiftAmount)
+        }
+      val dropped =
+        if (shiftAmount >= dataBits) prevValue.orR
+        else prevValue(shiftAmount - 1, 0).orR
 
       value(i) := Mux(bit, shifted, prevValue)
       sticky(i) := Mux(bit, dropped, false.B) | prevSticky
     }
     (value(shiftBits - 1), sticky(shiftBits - 1))
   }
+
+  /** Arithmetic right shift of a signed value, with the OR of the discarded low
+    * bits as sticky. The result stays data-width, sign-extended.
+    */
+  def rightShiftWithStickySigned(data: SInt, shift: UInt): (UInt, UInt) =
+    rightShiftWithSticky(data.asUInt, shift, signed = true)
 }
