@@ -217,6 +217,14 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
 
       // Exact cancellation must produce zero, regardless of expNorm.
       val sumIsZero = sumAbsolute === 0.U
+
+      // Exact cancellation gives +0, except under RDN where it gives -0.
+      val resSign = Mux(
+        sumIsZero,
+        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
+        step1.signX ^ sumNegative
+      )
+
       when(sumIsZero) {
         resMan := 0.U
         // -bias makes step4's + bias produce exponent field 0.
@@ -274,13 +282,6 @@ class FAddV4(val fmt: FloatFmt) extends RawModule {
           stickyBitAfterShift := 0.U
         }
       }
-
-      // Exact cancellation gives +0, except under RDN where it gives -0.
-      val resSign = Mux(
-        sumIsZero,
-        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
-        step1.signX ^ sumNegative
-      )
     }
   }
 

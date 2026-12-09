@@ -20,11 +20,11 @@ import chisel3.experimental.prefix
   * divide_by_zero -- always false for addition
   * }}}
   *
-  * Underflow is never raised for addition or subtraction.  Every finite value
-  * in a format is an integer multiple of the smallest subnormal quantum, so
-  * the exact sum is too.  If that sum is subnormal, it fits the subnormal
-  * field exactly; a tiny result is therefore also exact and cannot signal
-  * underflow.  io.tininessMode is consequently ignored by FAdd.
+  * Underflow is never raised for addition or subtraction. Every finite value in
+  * a format is an integer multiple of the smallest subnormal quantum, so the
+  * exact sum is too. If that sum is subnormal, it fits the subnormal field
+  * exactly; a tiny result is therefore also exact and cannot signal underflow.
+  * io.tininessMode is consequently ignored by FAdd.
   */
 class FAddV5(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -232,6 +232,14 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
 
       // Exact cancellation must produce zero, regardless of expNorm.
       val sumIsZero = sumAbsolute === 0.U
+
+      // Exact cancellation gives +0, except under RDN where it gives -0.
+      val resSign = Mux(
+        sumIsZero,
+        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
+        step1.signX ^ sumNegative
+      )
+
       when(sumIsZero) {
         resMan := 0.U
         // -bias makes step4's + bias produce exponent field 0.
@@ -289,13 +297,6 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
           stickyBitAfterShift := 0.U
         }
       }
-
-      // Exact cancellation gives +0, except under RDN where it gives -0.
-      val resSign = Mux(
-        sumIsZero,
-        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
-        step1.signX ^ sumNegative
-      )
     }
   }
 

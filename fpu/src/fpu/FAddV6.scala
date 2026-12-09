@@ -177,15 +177,39 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
       val bothSubnormal = step1.isSubnormalA && step1.isSubnormalB
       when(bothSubnormal) {
         resMan := sum(fmt.mBits - 1, 0)
-        resExp := Mux(sum(fmt.mBits),
-                      (1 - fmt.bias).S,   // smallest normal
-                      (-fmt.bias).S)      // subnormal
+        resExp := Mux(
+          sum(fmt.mBits),
+          (1 - fmt.bias).S, // smallest normal
+          (-fmt.bias).S
+        ) // subnormal
         roundBitAfterShift := false.B
         stickyBitAfterShift := false.B
       }
 
       // The result has the sign of X.
       val resSign = step1.signX
+
+      // Decide whether to increment the truncated mantissa.  The increment is
+      // one bit and may carry out of the mantissa.
+      val increment = Common.roundingLogic(
+        io.roundingMode,
+        resSign,
+        roundBitAfterShift,
+        stickyBitAfterShift,
+        resMan(0)
+      )
+      // resManAfterPlus: mBits+1.
+      val resManAfterPlus = resMan +& increment
+
+      // On mantissa carry, clear the mantissa and increment the exponent.
+      // resManFinal: mBits.
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
+      val resManFinal =
+        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
+
+      // expAdj is the adjusted unbiased exponent, SInt(eBits+1).
+      val expAdj =
+        Mux(carryAfterPlus, resExp +& 1.S, resExp)
     }
   }
 
@@ -231,19 +255,39 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
 
       // Exact cancellation must produce zero, regardless of expNorm.
       val sumIsZero = sumAbsolute === 0.U
+
+      // Exact cancellation gives +0, except under RDN where it gives -0.
+      val resSign = Mux(
+        sumIsZero,
+        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
+        step1.signX ^ sumNegative
+      )
+
       when(sumIsZero) {
         resMan := 0.U
         // -bias makes step4's + bias produce exponent field 0.
         resExp := (-fmt.bias).S
+        // result is exact
         roundBitAfterShift := 0.U
         stickyBitAfterShift := 0.U
       }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
         // Leading one at mBits+1; shift right by one and keep bit 0 as round.
-        resMan := sumAbsolute(fmt.mBits, 1)
+        val man = sumAbsolute(fmt.mBits, 1)
         // Use +& so the overflow bit is preserved.
         resExp := step1.expYActual +& 1.S
+
+        // Consider potential rounding here
         roundBitAfterShift := sumAbsolute(0)
         stickyBitAfterShift := 0.U
+        val increment = Common.roundingLogic(
+          io.roundingMode,
+          resSign,
+          roundBitAfterShift,
+          stickyBitAfterShift,
+          man(0)
+        )
+        // It is impossible to overflow, because of subtraction.
+        resMan := Mux(increment, man + 1.U, man)
       }.otherwise {
         // Leading one at mBits or below; normalize by shifting left.
         // Count leading zeros in the range [0, mBits].
@@ -271,27 +315,23 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
           resMan := (sumAbsolute << leftShift)(fmt.mBits - 1, 0)
           // -bias makes step4's + bias produce exponent field 0.
           resExp := (-fmt.bias).S
+          // result is exact
           roundBitAfterShift := 0.U
           stickyBitAfterShift := 0.U
         }.otherwise {
           // Normal result: left-normalize the exact sum.  No bits are lost.
           resMan := (sumAbsolute << leadingZeros)(fmt.mBits - 1, 0)
           resExp := expNorm
+          // result is exact
           roundBitAfterShift := 0.U
           stickyBitAfterShift := 0.U
         }
       }
 
-      // Exact cancellation gives +0, except under RDN where it gives -0.
-      val resSign = Mux(
-        sumIsZero,
-        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
-        step1.signX ^ sumNegative
-      )
     }
   }
 
-  // Select the far/close result, then round once for both paths.
+  // Select the far/close result.
   val step3 = prefix("step3") {
     new {
       // Path-selection criteria:
@@ -300,8 +340,12 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
       val useFar = step1.expDiff >= 2.U || !step1.subtract
 
       val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
-      val resExp = Mux(useFar, step2_far.resExp, step2_close.resExp)
-      val resMan = Mux(useFar, step2_far.resMan, step2_close.resMan)
+
+      // Select result man and exp.
+      val resManFinal = Mux(useFar, step2_far.resManFinal, step2_close.resMan)
+      val expAdj = Mux(useFar, step2_far.expAdj, step2_close.resExp)
+
+      // Select round/sticky bit for inexact detection.
       val roundBitAfterShift = Mux(
         useFar,
         step2_far.roundBitAfterShift,
@@ -312,28 +356,6 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         step2_far.stickyBitAfterShift,
         step2_close.stickyBitAfterShift
       )
-
-      // Decide whether to increment the truncated mantissa.  The increment is
-      // one bit and may carry out of the mantissa.
-      val increment = Common.roundingLogic(
-        io.roundingMode,
-        resSign,
-        roundBitAfterShift,
-        stickyBitAfterShift,
-        resMan(0)
-      )
-      // resManAfterPlus: mBits+1.
-      val resManAfterPlus = resMan +& increment
-
-      // On mantissa carry, clear the mantissa and increment the exponent.
-      // resManFinal: mBits.
-      val carryAfterPlus = resManAfterPlus(fmt.mBits)
-      val resManFinal =
-        Mux(carryAfterPlus, 0.U(fmt.mBits.W), resManAfterPlus(fmt.mBits - 1, 0))
-
-      // expAdj is the adjusted unbiased exponent, SInt(eBits+1).
-      val expAdj =
-        Mux(carryAfterPlus, resExp +& 1.S, resExp)
     }
   }
 
