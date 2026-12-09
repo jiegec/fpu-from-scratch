@@ -24,19 +24,24 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
       val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
         fmt.classify(expB, manB)
 
+      // Use isSubnormalOrZeroA instead of isSubnormalA has better timing: only need to check against exp, not man
+      // Also useful when zero is not considered and subnormal must be detected, e.g. in far path.
+      val isSubnormalOrZeroA = expA === 0.U
+      val isSubnormalOrZeroB = expB === 0.U
+
       // Convert the biased exponent field to an unbiased exponent.
       // expAActual/expBActual are SInt(eBits), ranging over [eMin, eMax] =
       // [1 - bias, bias] for normal/subnormal inputs.  For fp32: 8 bits,
       // [-126, 127].
       val expAActual =
-        Mux(isSubnormalA, (1 - fmt.bias).S, expA.asSInt - fmt.bias.S)
+        Mux(isSubnormalOrZeroA, (1 - fmt.bias).S, expA.asSInt - fmt.bias.S)
       val expBActual =
-        Mux(isSubnormalB, (1 - fmt.bias).S, expB.asSInt - fmt.bias.S)
+        Mux(isSubnormalOrZeroB, (1 - fmt.bias).S, expB.asSInt - fmt.bias.S)
 
       // Restore the implicit leading one for normal inputs.  manAActual and
       // manBActual are mBits+1 bits wide; normal values have bit mBits set.
-      val manAActual = Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
-      val manBActual = Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
+      val manAActual = Mux(isSubnormalOrZeroA, manA, manA + (1 << fmt.mBits).U)
+      val manBActual = Mux(isSubnormalOrZeroB, manB, manB + (1 << fmt.mBits).U)
 
       // Sort A and B by exponent field: A becomes X on ties.  At the
       // subnormal/min-normal boundary the exponent fields can differ while the
@@ -97,28 +102,24 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
         (manYSigned.asSInt >> step1.expDiff).asUInt
 
       // guardBit is Y's first discarded bit, at position expDiff-1.
-      val guardBit = WireInit(false.B)
+      val guardBit = Wire(Bool())
+      // If expDiff shifts out the whole operand, all discarded bits are sign
+      // extension, so use the sign bit in fallback.
+      guardBit := manYSigned(fmt.mBits + 1)
       for (i <- 0 until (fmt.mBits + 2)) {
         when(step1.expDiff === (i + 1).U) {
           guardBit := manYSigned(i)
         }
       }
-      // If expDiff shifts out the whole operand, all discarded bits are sign
-      // extension, so use the sign bit.
-      when(step1.expDiff >= (fmt.mBits + 3).U) {
-        guardBit := manYSigned(fmt.mBits + 1)
-      }
 
       // roundBit is Y's second discarded bit, at position expDiff-2.
-      val roundBit = WireInit(false.B)
+      val roundBit = Wire(Bool())
+      // Same sign-extension fallback as guardBit.
+      roundBit := manYSigned(fmt.mBits + 1)
       for (i <- 0 until (fmt.mBits + 2)) {
         when(step1.expDiff === (i + 2).U) {
           roundBit := manYSigned(i)
         }
-      }
-      // Same sign-extension rule as guardBit.
-      when(step1.expDiff >= (fmt.mBits + 4).U) {
-        roundBit := manYSigned(fmt.mBits + 1)
       }
 
       // stickyBit is the OR of all Y bits below the round bit.
@@ -174,7 +175,9 @@ class FAddV6(val fmt: FloatFmt) extends RawModule {
       // has no hidden leading one.  If it reaches bit mBits the result is the
       // smallest normal; otherwise it is already a subnormal.  No rounding or
       // normalization is needed in either case.
-      val bothSubnormal = step1.isSubnormalA && step1.isSubnormalB
+      // Use isSubnormalOrZeroA instead of isSubnormalA for better timing. Since
+      // zero is handled separately, it is okay to do so.
+      val bothSubnormal = step1.isSubnormalOrZeroA && step1.isSubnormalOrZeroB
       when(bothSubnormal) {
         resMan := sum(fmt.mBits - 1, 0)
         resExp := Mux(
