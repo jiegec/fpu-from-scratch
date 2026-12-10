@@ -45,6 +45,7 @@ object FAdd {
       fmt => new FAddV5(fmt),
       fmt => new FAddV6(fmt),
       fmt => new FAddV7(fmt),
+      fmt => new FAddV8(fmt),
     )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/
