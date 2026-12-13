@@ -35,8 +35,10 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // subnormal uses eMin = 1 - bias, whose biased value is 1.
       // expABiased/expBBiased: UInt(eBits); range [0, 2 * bias] (0 only for a
       // zero operand, whose datapath result is never used).
-      val expABiased = Mux(isSubnormalA, 1.U, expA)
-      val expBBiased = Mux(isSubnormalB, 1.U, expB)
+      val isSubnormalOrZeroA = expA === 0.U
+      val isSubnormalOrZeroB = expB === 0.U
+      val expABiased = expA + isSubnormalOrZeroA
+      val expBBiased = expB + isSubnormalOrZeroB
 
       // Select the subnormal mantissa whose leading zeros determine the
       // exponent correction.  If both operands are subnormal, the result is
