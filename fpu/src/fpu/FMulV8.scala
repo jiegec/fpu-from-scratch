@@ -335,9 +335,8 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
       // eMax has biased exponent 2 * bias - 1; anything above it overflows.
-      when(expMulAdjAfterPlus > (fmt.eMax + fmt.bias).S) {
-        io.flags.overflow := true.B
-
+      val overflow = expMulAdjAfterPlus > (fmt.eMax + fmt.bias).S
+      when(overflow) {
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
           // Toward negative infinity.
@@ -448,8 +447,10 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
           finalSign := step1.resSign
           finalExp := resExp
           finalMan := resManFinal
+          // Overflow when the rounded exponent is above eMax.
+          io.flags.overflow := overflow
           // Inexact when any bit was discarded, or on overflow.
-          io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
+          io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || overflow
           // IEEE 754 raises underflow only for a tiny result that is also
           // inexact; an exact subnormal has no underflow.
           when(io.tininessMode === TininessMode.Before) {
