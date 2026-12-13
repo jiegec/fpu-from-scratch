@@ -7,16 +7,15 @@ import chisel3.experimental.prefix
 /** FMul V8: normal, subnormal, zero, infinity, and NaN operands, with five
   * rounding modes.
   *
-  * V8 merges the two variable shifts of V7 into one.  V7 normalized a
-  * subnormal input by shifting the product left and then shifted it right
-  * again for a subnormal output; V8 never materializes the left shift:
+  * V8 places the mantissa with a single variable shift, so the left shift that
+  * normalizes a subnormal input never has to be materialized:
   *
   *   - carry is a single bit selected from the unshifted product, because the
   *     normalized product's MSB is either at 2^(mBits+i) or 2^(mBits+i+1),
   *     where 2^i is the MSB of the (single) subnormal significand;
   *   - appending mBits zeros to the product, i.e. lifting it by mBits, lets a
   *     single right shift place the mantissa and drop the round/sticky bits,
-  *     with the left shift folded into that shift amount;
+  *     with the subnormal normalization folded into that shift amount;
   *   - the same shift also yields the rounding one bit finer, which is what
   *     tininess after rounding has to use.
   */
@@ -87,9 +86,9 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // Normal x normal: the product is in [1, 4) x 2^(expA + expB).
       // Normal x subnormal: the subnormal significand is left unnormalized,
       // so the product is scaled down by 2^manLeftShift.
-      // V8 differs from V7 here in that it never materializes the left shift:
-      // both carry and the final right shift are derived from the unshifted
-      // product, which step4 turns into a single right shift.
+      // The left shift that normalizes it is never materialized: both carry
+      // and the right shift amount are derived from the unshifted product, so
+      // step4 can place the mantissa with a single right shift.
       val carry = Wire(Bool())
 
       // manLeftShift is the number of left shifts needed to move the highest
