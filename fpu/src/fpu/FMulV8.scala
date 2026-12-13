@@ -58,11 +58,10 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       val manSubnormal = Mux(isSubnormalA, manA, manB)
 
       // Keep the subnormal mantissa unnormalized; for normal inputs, restore
-      // the hidden leading one.  manAActual is mBits + 1 bits wide.
-      val manAActual =
-        Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
-      val manBActual =
-        Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
+      // the hidden leading one.  manAActual is mBits + 1 bits wide, and the
+      // hidden one is just the new top bit, so no adder is needed.
+      val manAActual = Cat(!isSubnormalA, manA)
+      val manBActual = Cat(!isSubnormalB, manB)
 
       // Result sign.
       val resSign = signA ^ signB
@@ -149,9 +148,12 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       //   R = 2*mBits + carry - manLeftShift.
       // Subnormal result: the LSB weight is fixed at 2^(eMin - mBits) and
       // expMulAdj is forced to -bias, hence
-      //   R = 2*mBits + 1 - bias - expMul,
-      // which is independent of carry and manLeftShift.
-      val outputSubnormal = Wire(Bool())
+      //   R = 2*mBits + 1 - bias - expMul.
+      //
+      // Only the normal result depends on carry, and it does so by exactly one
+      // bit.  So the shift itself is done without carry (R0 below, known from
+      // the exponents and manLeftShift alone, i.e. long before the product),
+      // and the carry case takes the shifted value one bit lower in step4.
       // Number of right shifts.  The largest value is
       // 2*mBits + 1 - bias - 2*(1 - bias) = 2*mBits + bias - 1, i.e. one bit
       // wider than the biased exponent field.
@@ -163,33 +165,38 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       val subnormalRightShift =
         (2 * fmt.mBits + 1 - fmt.bias).S((fmt.eBits + 2).W) -&
           step2.expMul.pad(fmt.eBits + 2).asSInt
+
+      // A product below 2^eMin: expMulAdj = expMul - manLeftShift + carry, so
+      // expMulAdj < eMin <=> expMul < eMin - carry + manLeftShift.  Comparing
+      // against that threshold (which only needs manLeftShift) instead of
+      // against expMulAfterLeftShift keeps the comparison off the
+      // expMul - manLeftShift path, so the shift amount below is ready long
+      // before the product.
+      val subnormalThreshold = Wire(SInt((fmt.eBits + 2).W))
+      subnormalThreshold := (fmt.eMin - 1).S + Mux(carry, 0.S, 1.S) +
+        manLeftShift.pad(fmt.eBits + 2).asSInt
+      val outputSubnormal = step2.expMul < subnormalThreshold
+
       when(carry) {
         // Product in [2, 4).
         expMulAdj := expMulAfterLeftShift + 1.S
-        // expMulAdj = expMulAfterLeftShift + 1, so
-        // expMulAdj < eMin  <=>  expMulAfterLeftShift < -bias.
-        outputSubnormal := expMulAfterLeftShift < (-fmt.bias).S
-        when(!outputSubnormal) {
-          // Output is normal, carry = 1.
-          rightShift := (2 * fmt.mBits + 1).U - manLeftShift
-        }.otherwise {
-          // Output is subnormal, carry = 1.
-          rightShift := subnormalRightShift.asUInt
-        }
       }.otherwise {
         // Product in [1, 2).
         expMulAdj := expMulAfterLeftShift
-        // expMulAdj = expMulAfterLeftShift, so
-        // expMulAdj < eMin  <=>  expMulAfterLeftShift < 1 - bias.
-        outputSubnormal := expMulAfterLeftShift < (1 - fmt.bias).S
-        when(!outputSubnormal) {
-          // Output is normal, carry = 0.
-          rightShift := (2 * fmt.mBits).U - manLeftShift
-        }.otherwise {
-          // Output is subnormal, carry = 0.
-          rightShift := subnormalRightShift.asUInt
-        }
       }
+
+      // Shift amount without the carry adjustment: mBits less than the normal
+      // result needs, and exactly the subnormal result needs.
+      when(outputSubnormal) {
+        rightShift := subnormalRightShift.asUInt
+      }.otherwise {
+        rightShift := (2 * fmt.mBits).U - manLeftShift
+      }
+
+      // Set when the normalized (carry = 1) product is one bit further up than
+      // the shift above assumed.  A subnormal result does not depend on carry:
+      // its exponent is forced, so only the normal case is affected.
+      val shiftOne = carry && !outputSubnormal
     }
   }
 
@@ -200,43 +207,60 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       val tinyAfterShift = step3.outputSubnormal
 
       // The single right shift: it places the mantissa with the subnormal
-      // adjustment already applied and drops everything below it.
+      // adjustment already applied and drops everything below it.  The carry
+      // case is one bit more, which only moves the window one bit up.
+      val shifted = step3.mulPadded >> step3.rightShift
+
       // resManAfterShift: mBits, without the implicit leading one.
       val resManAfterShift =
-        (step3.mulPadded >> step3.rightShift)(fmt.mBits - 1, 0)
+        Mux(
+          step3.shiftOne,
+          shifted(fmt.mBits, 1),
+          shifted(fmt.mBits - 1, 0)
+        )
 
-      // mulPadded is the product shifted up by mBits, so bits [0, mBits) are
-      // the zero padding and only [mBits, 3*mBits + 1] can be non-zero; the
-      // loops below start at mBits for that reason.
-
-      // RS: roundBitAfterShift is the first discarded bit (1/2 LSB);
-      // stickyBitAfterShift is the OR of all remaining discarded bits.  This
-      // is sufficient for all five rounding modes.
+      // RS: roundBit is the first discarded bit (1/2 LSB); sticky is the OR of
+      // all remaining discarded bits.  This is sufficient for all five
+      // rounding modes.
+      //
+      // mulPadded holds the product shifted up by mBits, so its non-zero bits
+      // are [mBits, 3*mBits + 1] and everything below is the zero padding; the
+      // loops start at mBits for that reason.
       //
       // round = mantissa bit (rightShift - 1).
-      val roundBitAfterShift = Wire(Bool())
-      roundBitAfterShift := false.B
+      val roundBitNoShiftOne = Wire(Bool())
+      roundBitNoShiftOne := false.B
       for (i <- fmt.mBits until (3 * fmt.mBits + 2)) {
         when(step3.rightShift === (i + 1).U) {
-          roundBitAfterShift := step3.mulPadded(i)
+          roundBitNoShiftOne := step3.mulPadded(i)
         }
       }
+      // One bit further up when the shift is one bit more.
+      val roundBitAfterShift =
+        Mux(step3.shiftOne, shifted(0), roundBitNoShiftOne)
 
       // sticky = all mantissa bits below round (index < rightShift - 1).
-      val stickyBitAfterShift = (fmt.mBits until (3 * fmt.mBits + 2))
+      val stickyNoShiftOne = (fmt.mBits until (3 * fmt.mBits + 2))
         .map { i =>
           Mux(step3.rightShift > (i + 1).U, step3.mulPadded(i), false.B)
         }
         .reduce(_ || _)
+      // With the shift one bit more, the round bit joins the sticky.
+      val stickyBitAfterShift =
+        Mux(
+          step3.shiftOne,
+          stickyNoShiftOne | roundBitNoShiftOne,
+          stickyNoShiftOne
+        )
 
       // The same rounding one bit finer, i.e. at the unbounded exponent.
       // Tininess after rounding needs it because IEEE 754 rounds at the
-      // destination precision before testing for tininess, which is finer
-      // than the subnormal grid this step rounds on.  It is only used when
-      // the product sits exactly half a step below the smallest normal, where
-      // rightShift is at most 2*mBits + 1, so the loops can stop there.
+      // destination precision before testing for tininess, which is finer than
+      // the subnormal grid above.  It is only used when the product sits
+      // exactly half a step below the smallest normal, where shiftOne is clear
+      // and the shift amount already is the finer one.
       //
-      // roundForTiny = mantissa bit (rightShift - 2).
+      // round = mantissa bit (rightShift - 2).
       val roundBitForTiny = Wire(Bool())
       roundBitForTiny := false.B
       for (i <- fmt.mBits until (2 * fmt.mBits + 2)) {
@@ -244,16 +268,14 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
           roundBitForTiny := step3.mulPadded(i)
         }
       }
-
-      // stickyForTiny = all mantissa bits below roundForTiny
+      // sticky = all mantissa bits below roundForTiny
       // (index < rightShift - 2).
       val stickyBitForTiny = (fmt.mBits until (2 * fmt.mBits + 2))
         .map { i =>
           Mux(step3.rightShift > (i + 2).U, step3.mulPadded(i), false.B)
         }
         .reduce(_ || _)
-
-      // resManForTiny = mantissa with the right shift one less.
+      // The mantissa with the shift one less.
       val resManForTiny = Wire(UInt(fmt.mBits.W))
       resManForTiny := 0.U
       for (i <- fmt.mBits until (2 * fmt.mBits + 2)) {
