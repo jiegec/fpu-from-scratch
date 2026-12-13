@@ -61,10 +61,8 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
 
       // Keep the subnormal mantissa unnormalized; for normal inputs, restore
       // the hidden leading one.  manAActual is mBits + 1 bits wide.
-      val manAActual =
-        Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
-      val manBActual =
-        Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
+      val manAActual = Cat(!isSubnormalOrZeroA, manA)
+      val manBActual = Cat(!isSubnormalOrZeroB, manB)
 
       // Result sign.
       val resSign = signA ^ signB
