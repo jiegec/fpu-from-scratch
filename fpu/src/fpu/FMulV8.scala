@@ -31,17 +31,12 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
         fmt.classify(expB, manB)
 
-      // Use isSubnormalOrZeroA instead of isSubnormalA has better timing: only need to check against exp, not man
-      // Also useful when zero is not considered and subnormal must be detected.
-      val isSubnormalOrZeroA = expA === 0.U
-      val isSubnormalOrZeroB = expB === 0.U
-
-      // Biased exponent of the operand: the exponent field, except that a
-      // zero field (subnormal or zero) uses eMin = 1 - bias, whose biased
-      // value is 1.
-      // expABiased/expBBiased: UInt(eBits); range [1, 2 * bias].
-      val expABiased = expA + isSubnormalOrZeroA
-      val expBBiased = expB + isSubnormalOrZeroB
+      // Biased exponent of the operand: its exponent field, except that a
+      // subnormal uses eMin = 1 - bias, whose biased value is 1.
+      // expABiased/expBBiased: UInt(eBits); range [0, 2 * bias] (0 only for a
+      // zero operand, whose datapath result is never used).
+      val expABiased = Mux(isSubnormalA, 1.U, expA)
+      val expBBiased = Mux(isSubnormalB, 1.U, expB)
 
       // Select the subnormal mantissa whose leading zeros determine the
       // exponent correction.  If both operands are subnormal, the result is
@@ -64,8 +59,10 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
 
       // Keep the subnormal mantissa unnormalized; for normal inputs, restore
       // the hidden leading one.  manAActual is mBits + 1 bits wide.
-      val manAActual = Cat(!isSubnormalOrZeroA, manA)
-      val manBActual = Cat(!isSubnormalOrZeroB, manB)
+      val manAActual =
+        Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
+      val manBActual =
+        Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
 
       // Result sign.
       val resSign = signA ^ signB
