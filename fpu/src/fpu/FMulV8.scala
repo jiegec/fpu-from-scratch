@@ -29,12 +29,13 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       val isSubnormalOrZeroA = expA === 0.U
       val isSubnormalOrZeroB = expB === 0.U
 
-      // Convert the exponent field to an unbiased exponent.  Subnormals use
-      // eMin = 1 - bias.
-      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
-      // [eMin, eMax].
-      val expAUnbiased = expA.asSInt - fmt.bias.S + isSubnormalOrZeroA.asSInt
-      val expBUnbiased = expB.asSInt - fmt.bias.S + isSubnormalOrZeroB.asSInt
+      // Compute the biased exponent for subnormals.
+      // Subnormals use
+      // eMin = 1 - bias, so their biased exponent is 1.
+      // expABiased/expBBiased: UInt(eBits); range
+      // [1, 2 * bias].
+      val expABiased = expA + isSubnormalOrZeroA
+      val expBBiased = expB + isSubnormalOrZeroB
 
       // Select the subnormal mantissa whose leading zeros determine the
       // exponent correction.  If both operands are subnormal, the result is
@@ -44,6 +45,7 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // manLeftShift is the number of left shifts needed to move the highest
       // set bit of manSubnormal to bit mBits.  The same value is subtracted
       // from the product exponent after the product is shifted left.
+      // range: [0, mBits]
       val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
       for (i <- 0 until fmt.mBits) {
         when(manSubnormal(i) === 1.U) {
@@ -69,10 +71,14 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // Multiply the mantissas (including the hidden one).  mul is 2 * mBits +
       // 2 bits wide and lies in [2^mBits, 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
-      // Unbiased product exponent.  Both unbiased exponents are eBits wide;
-      // use +& to preserve the extra carry bit.
-      val expMul = Wire(SInt((fmt.eBits + 1).W))
-      expMul := step1.expAUnbiased +& step1.expBUnbiased
+      // Biased product exponent.  Both biased exponents are eBits wide;
+      // use +& to preserve the extra carry bit. Subtract bias to drop the extra bias added.
+      // So expMul is bias larger than the actual exponent.
+      // range: [2 - bias, 3 * bias]
+      val expMul = Wire(SInt((fmt.eBits + 2).W))
+      expMul := (step1.expABiased +& step1.expBBiased)
+        .pad(fmt.eBits + 2)
+        .asSInt - fmt.bias.S
     }
   }
 
@@ -84,13 +90,14 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // manLeftShift and the exponent is corrected by the same amount.
       val mulLeftShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
       // A normal x subnormal product can be as small as
-      // 2^(2*eMin - mBits), so keep one extra exponent bit.
+      // TODO, so keep one extra exponent bit to make it signed.
+      // range: [2 - mBits, 4 * bias]
       val expMulAfterLeftShift = Wire(SInt((fmt.eBits + 2).W))
       when(step1.isSubnormalA || step1.isSubnormalB) {
         mulLeftShifted := step2.mul << step1.manLeftShift
         // manLeftShift is unsigned; zero-extend it before converting to
         // SInt so the shift amount is treated as a positive value.
-        expMulAfterLeftShift := step2.expMul -% step1.manLeftShift
+        expMulAfterLeftShift := step2.expMul.asSInt -% step1.manLeftShift
           .pad(fmt.eBits + 2)
           .asSInt
       }.otherwise {
@@ -109,8 +116,8 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // resMan: mBits, without the implicit leading one.
       val resMan = Wire(UInt(fmt.mBits.W))
       // expMulAdj: SInt(eBits + 2).  Normal x normal products use
-      // [2*eMin, 2*eMax + 1]; normal x subnormal products extend the low end
-      // to 2*eMin - mBits.
+      // [2, 4 * bias]; normal x subnormal products extend the low end
+      // to 2 - mBits.
       val expMulAdj = Wire(SInt((fmt.eBits + 2).W))
 
       // RS: roundBit is the first discarded bit (1/2 LSB); stickyBit is the
@@ -126,6 +133,7 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // Compute the subnormal decision and shift amount here, in parallel
       // with the product normalization.  The subnormal result is provisional
       // because rounding may still promote it to the smallest normal.
+      // Note that expMulAdj is biased by 2*bias.
       val outputSubnormal = Wire(Bool())
       // Number of right shifts for a subnormal result: eMin - expMulAdj.
       // Range: [1, mBits + bias - 1] (fp32: [1, 149]).
@@ -138,12 +146,12 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
         stickyBit := mulLeftShifted(fmt.mBits - 1, 0).orR
         expMulAdj := expMulAfterLeftShift + 1.S
         // expMulAdj = expMulAfterLeftShift + 1, so
-        // expMulAdj < eMin  <=>  expMulAfterLeftShift < -bias.
-        outputSubnormal := expMulAfterLeftShift < (-fmt.bias).S
-        // rightShift = eMin - expMulAdj
-        //            = (1 - bias) - (expMulAfterLeftShift + 1)
-        //            = -bias - expMulAfterLeftShift.
-        rightShift := (-fmt.bias.S - expMulAfterLeftShift).asUInt
+        // expMulAdj - 2 * bias < eMin  <=>  expMulAfterLeftShift < bias.
+        outputSubnormal := expMulAfterLeftShift < fmt.bias.S
+        // rightShift = eMin - (expMulAdj - 2 * bias)
+        //            = (1 - bias) - (expMulAfterLeftShift + 1 - 2 * bias)
+        //            = bias - expMulAfterLeftShift.
+        rightShift := (fmt.bias.S - expMulAfterLeftShift).asUInt
       }.otherwise {
         // Product in [1, 2): keep the leading one and the next mBits.
         resMan := mulLeftShifted(fmt.mBits * 2 - 1, fmt.mBits)
@@ -151,11 +159,11 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
         stickyBit := mulLeftShifted(fmt.mBits - 2, 0).orR
         expMulAdj := expMulAfterLeftShift
         // expMulAdj = expMulAfterLeftShift, so
-        // expMulAdj < eMin  <=>  expMulAfterLeftShift < 1 - bias.
-        outputSubnormal := expMulAfterLeftShift < (1 - fmt.bias).S
-        // rightShift = eMin - expMulAdj
-        //            = (1 - bias) - expMulAfterLeftShift.
-        rightShift := ((1 - fmt.bias).S - expMulAfterLeftShift).asUInt
+        // expMulAdj - 2 * bias < eMin  <=>  expMulAfterLeftShift < 1 + bias.
+        outputSubnormal := expMulAfterLeftShift < (1 + fmt.bias).S
+        // rightShift = eMin - (expMulAdj - 2 * bias)
+        //            = (1 + bias) - expMulAfterLeftShift.
+        rightShift := ((1 + fmt.bias).S - expMulAfterLeftShift).asUInt
       }
     }
   }
@@ -165,12 +173,12 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       // If the exact product is below the normal range, right-shift the
       // mantissa and derive new RS bits.
       //
-      // The shift is eMin - expMulAdj.  Since expAUnbiased >= eMin,
+      // The shift is eMin - expMulAdj + 2 * bias.  Since expABiased >= 1,
       // the shift is at most mBits + bias - 1; all mantissa bits may be
       // shifted out.
       // resManAfterShift: mBits; expMulAdjAfterShift: SInt(eBits + 1).
-      // Supported results: expMulAdjAfterShift in [-bias, eMax]
-      // (fp32: [-127, 127]).
+      // Supported results: expMulAdjAfterShift in [0, 2 * bias]
+      // (fp32: [0, 254]).
       val resManAfterShift = Wire(UInt(fmt.mBits.W))
       val expMulAdjAfterShift = Wire(SInt((1 + fmt.eBits).W))
       val roundBitAfterShift = Wire(Bool())
@@ -208,8 +216,8 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
           })
           .reduce(_ || _)
 
-        // A subnormal result uses unbiased exponent -bias (biased field 0).
-        expMulAdjAfterShift := (0 - fmt.bias).S
+        // A subnormal result uses biased exponent 0.
+        expMulAdjAfterShift := 0.S
       }.otherwise {
         // Normal result: keep the product and its RS.
         resManAfterShift := step3.resMan
@@ -269,10 +277,10 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       //   expMulAdj >  eMin - 1: never tiny
       //   expMulAdj == eMin - 1: only an all-ones resMan can carry into 2.0
       val tinyAfterRound = Wire(Bool())
-      when(step3.expMulAdj < (fmt.eMin - 1).S) {
+      when(step3.expMulAdj < (fmt.eMin - 1 + 2 * fmt.bias).S) {
         // Strictly below half the smallest normal: always tiny.
         tinyAfterRound := true.B
-      }.elsewhen(step3.expMulAdj > (fmt.eMin - 1).S) {
+      }.elsewhen(step3.expMulAdj > (fmt.eMin - 1 + 2 * fmt.bias).S) {
         // At or above the smallest normal: never tiny.
         tinyAfterRound := false.B
       }.otherwise {
@@ -351,8 +359,8 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
           resManFinal := fmt.manInf
         }
       }.otherwise {
-        // Convert the unbiased exponent back to the biased field.
-        resExp := (expMulAdjAfterPlus + fmt.bias.S).asUInt
+        // Convert the double biased exponent back to the biased field.
+        resExp := (expMulAdjAfterPlus - fmt.bias.S).asUInt
         resManFinal := Mux(
           carryAfterPlus,
           0.U,
