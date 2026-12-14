@@ -146,14 +146,15 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // range: [1, mBits + bias - 1]
       val subnormalRightShift = Wire(SInt((fmt.eBits + 2).W))
       subnormalRightShift := (fmt.mBits + 1).S((fmt.eBits + 2).W) - step2.expMul
-      // Set while the product is at or below the smallest normal, i.e. while
-      // the biased exponent expMulAfterShift is at or below 0 (unbiased
-      // eMin - 1).  The subnormal shift candidate is the larger one exactly
-      // then, so this single comparison picks the shift.
-      // It deliberately ignores the carry: the shifter must not wait for it.  A
-      // product exactly on the boundary therefore counts as subnormal here, and
-      // the bit that the carry would add is already part of this shift amount.
-      // step4 decides the actual result with the carry in hand.
+      // Set while the normalized product's biased exponent, without the carry,
+      // is at or below 0 (unbiased eMin - 1), i.e. while the product is below
+      // the smallest normal.  Everything below the smallest normal needs its
+      // LSB on the subnormal grid, and the subnormal shift candidate is the
+      // larger one exactly then, so this single comparison picks the shift.
+      // It deliberately ignores the carry, since the shifter must not wait for
+      // it.  A product exactly on the boundary therefore counts as subnormal
+      // here; the bit that the carry adds is already part of this shift amount,
+      // and step4 decides the actual result with the carry in hand.
       val outputSubnormal = Wire(Bool())
       outputSubnormal := expMulAfterShift <= 0.S
       // range: [0, mBits + bias - 1] (fp32: [0, 149])
@@ -189,11 +190,12 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // bit.
       val shifted = Cat(step2.mul, 0.U(2.W)) >> step3.rightShift
 
-      // carry: the product is in [2, 4), i.e. its MSB sits one bit above
-      // 2^(mBits + i), where 2^i is the highest set bit of manSubnormal.  The
-      // carry is then bit mBits + 1 + i of the product.  With both operands
-      // normal the MSB is at 2*mBits or 2^(mBits*2 + 1) instead, so the carry
-      // is bit 2*mBits + 1 and no scan is needed.
+      // carry: set when the product is in [2, 4) rather than [1, 2).  That is
+      // one product bit.  With both operands normal the product spans
+      // [2^(2*mBits), 2^(2*mBits + 2)), so it is bit 2*mBits + 1.  With a
+      // subnormal operand whose significand has its MSB at 2^i, the product's
+      // MSB is at 2^(mBits + i) or one bit above it, so the carry is bit
+      // mBits + 1 + i.
       // Either way it is a single product bit, selected without a shifter, so
       // it is ready as soon as the product is, in parallel with the shift
       // above.  The priority scan over manSubnormal is repeated here rather
@@ -268,12 +270,11 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // The same rounding one bit finer, i.e. at the unbounded exponent.
       // Tininess after rounding needs it because IEEE 754 rounds at the
       // destination precision before testing for tininess, which is finer than
-      // the subnormal grid above.  It only changes the outcome when the product
-      // sits in the binade below the smallest normal with an all-ones coarser
-      // mantissa, where shiftOne is clear and the shift amount already is the
-      // finer one.  All three values are slices of the same shifted word:
-      // round is one bit below the output round bit and the mantissa window is
-      // one bit lower.
+      // the subnormal grid above.  It only changes the outcome when the coarser
+      // mantissa is all ones, i.e. when the product is within one
+      // subnormal-grid step of the smallest normal, and shiftOne is clear
+      // there, so the finer values are fixed slices as well: round is one bit
+      // below the output round bit, and the mantissa window is one bit lower.
       val roundBitForTiny = shifted(0)
       // The lifted product holds the coarser round bit in its top bit, so
       // dropping that bit leaves the OR of the bits below the finer round bit.
