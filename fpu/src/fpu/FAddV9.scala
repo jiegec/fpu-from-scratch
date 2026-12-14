@@ -219,17 +219,12 @@ class FAddV9(val fmt: FloatFmt) extends RawModule {
           val roundBit = sig(2)
           val stickyBit = sig(1) || sig(0)
           val inexact = roundBit || stickyBit
-          val increment = MuxLookup(
+          val increment = Common.roundingLogic(
             io.roundingMode,
-            false.B
-          )(
-            Seq(
-              RoundingMode.RNE -> (roundBit && (stickyBit || frac(0))),
-              RoundingMode.RTZ -> false.B,
-              RoundingMode.RUP -> (inexact && !resSign(0)),
-              RoundingMode.RDN -> (inexact && resSign(0)),
-              RoundingMode.RNA -> roundBit
-            )
+            resSign,
+            roundBit,
+            stickyBit,
+            frac(0)
           )
           val carry = increment && frac.andR
           val roundedFrac = frac + increment
