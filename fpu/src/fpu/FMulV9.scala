@@ -430,7 +430,9 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
         // The biased exponent is precomputed; only the rounding carry is left.
         // It also promotes a rounded subnormal result from field 0 to 1, i.e.
         // to the smallest normal.
-        resExp := (step4.expMulAdjAfterShift + carryAfterPlus.asSInt).asUInt
+        // carryAfterPlus is added as an unsigned 0 or 1: converting the one-bit
+        // Bool to SInt sign-extends it, so a carry would subtract instead.
+        resExp := (step4.expMulAdjAfterShift + Mux(carryAfterPlus, 1.S, 0.S)).asUInt
         resManFinal := Mux(
           carryAfterPlus,
           0.U,
