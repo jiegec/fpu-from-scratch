@@ -58,6 +58,22 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // already known to be zero or the smallest subnormal, so one operand is
       // sufficient for the main datapath.  manSubnormal is mBits wide.
       val manSubnormal = Mux(isSubnormalA, manA, manB)
+      // manLeftShift is the number of left shifts needed to move the highest
+      // set bit of manSubnormal to bit mBits.  The same value is taken out of
+      // the product exponent in step3 and out of the right shift in step4, so
+      // no left shift is ever built.
+      // range: [0, mBits]
+      val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
+      when(isSubnormalA || isSubnormalB) {
+        for (i <- 0 until fmt.mBits) {
+          when(manSubnormal(i) === 1.U) {
+            // The last matching assignment wins, so the highest set bit
+            // determines the shift: bit i moves to bit mBits after shifting by
+            // mBits - i.
+            manLeftShift := (fmt.mBits - i).U
+          }
+        }
+      }
 
       // Keep the subnormal mantissa unnormalized; for normal inputs, restore
       // the hidden leading one.  manAActual is mBits + 1 bits wide.
@@ -93,30 +109,13 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // would normalize it is never materialized: the same amount is taken out
       // of the right shift in step4, so one right shift places the mantissa.
 
-      // manLeftShift is the number of left shifts needed to move the highest
-      // set bit of manSubnormal to bit mBits, and zero when neither operand is
-      // subnormal.  A zero operand never contributes a set bit to
-      // manSubnormal, and a product with a zero operand takes the special-value
-      // path in step6 instead of using this datapath result.
-      // range: [0, mBits]
-      val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
-      when(step1.isSubnormalA || step1.isSubnormalB) {
-        for (i <- 0 until fmt.mBits) {
-          when(step1.manSubnormal(i) === 1.U) {
-            // The last matching assignment wins, so the highest set bit
-            // determines the shift.
-            manLeftShift := (fmt.mBits - i).U
-          }
-        }
-      }
-
       // Biased exponent of the product as if the subnormal significand had been
       // normalized.  A normal x subnormal product can be as small as
       // 2^(2*eMin - mBits), so keep one extra exponent bit.  The subnormal
       // boundary eMin - 1 is biased 0.
       // range: [2 - bias - mBits, 3*bias]
       val expMulAfterShift = Wire(SInt((fmt.eBits + 2).W))
-      expMulAfterShift := step2.expMul - manLeftShift
+      expMulAfterShift := step2.expMul - step1.manLeftShift
         .pad(fmt.eBits + 2)
         .asSInt
 
@@ -139,7 +138,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // shifter starts as soon as the product is ready.
       // Right shift of a normal result, still without the carry.
       // range: [0, mBits]
-      val normalRightShift = fmt.mBits.U - manLeftShift
+      val normalRightShift = fmt.mBits.U - step1.manLeftShift
       // Right shift of a subnormal result.  step2.expMul is already biased, so
       // mBits + 1 - bias - expMul (unbiased) is mBits + 1 - expMul (biased).
       // The subtraction wraps when the product is normal, and the value is
