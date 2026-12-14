@@ -257,9 +257,9 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // The product with the discarded low bits lifted to the top of the word.
       // The amount reaches 2*mBits + 3, one past the top product bit, so the
       // shift needs one extra bit and the slice drops what leaves the product.
-      val mulUpShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
-      mulUpShifted := (step2.mul << stickyShift)(fmt.mBits * 2 + 1, 0)
-      val stickyNoShiftOne = mulUpShifted.orR
+      val mulLeftShifted = Wire(UInt((fmt.mBits * 2 + 2).W))
+      mulLeftShifted := (step2.mul << stickyShift)(fmt.mBits * 2 + 1, 0)
+      val stickyNoShiftOne = mulLeftShifted.orR
       // With the shift one bit more, the round bit joins the sticky.
       val stickyBitAfterShift =
         Mux(
@@ -279,7 +279,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       val roundBitForTiny = shifted(0)
       // The lifted product holds the coarser round bit in its top bit, so
       // dropping that bit leaves the OR of the bits below the finer round bit.
-      val stickyBitForTiny = mulUpShifted(fmt.mBits * 2, 0).orR
+      val stickyBitForTiny = mulLeftShifted(fmt.mBits * 2, 0).orR
       val resManForTiny = shifted(fmt.mBits, 1)
 
       // Biased exponent of the normalized product, i.e. the exponent field of a
