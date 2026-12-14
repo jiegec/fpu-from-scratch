@@ -14,9 +14,9 @@ import chisel3.experimental.prefix
   *     exponent stays biased, so the product exponent is expABiased +
   *     expBBiased - bias and a subnormal result uses field 0;
   *   - the left shift that would normalize the subnormal significand
-  *     (manLeftShift) is subtracted from the right shift instead, so the one
-  *     shifter already places the mantissa on the subnormal grid when the
-  *     result is subnormal;
+  *     (manLeftShift) is subtracted from the right shift instead, so the same
+  *     shifter also serves subnormal results, whose exponent is pinned to eMin
+  *     and whose LSB weight is therefore fixed at 2^(eMin - mBits);
   *   - the shift amount depends only on the exponents and manLeftShift, so it
   *     is ready before the product and the shifter starts as soon as the
   *     product does. The carry that normalizes a product in [2, 4) is applied
@@ -148,9 +148,10 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       subnormalRightShift := (fmt.mBits + 1).S((fmt.eBits + 2).W) - step2.expMul
       // Set while the normalized product's biased exponent, without the carry,
       // is at or below 0 (unbiased eMin - 1), i.e. while the product is below
-      // the smallest normal.  Everything below the smallest normal needs its
-      // LSB on the subnormal grid, and the subnormal shift candidate is the
-      // larger one exactly then, so this single comparison picks the shift.
+      // the smallest normal.  Such a result has its exponent pinned to eMin, so
+      // its LSB weight is fixed at 2^(eMin - mBits); the subnormal shift
+      // candidate is the larger one exactly then, and this single comparison
+      // picks the shift.
       // It deliberately ignores the carry, since the shifter must not wait for
       // it.  A product exactly on the boundary therefore counts as subnormal
       // here; the bit that the carry adds is already part of this shift amount,
@@ -269,12 +270,12 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
 
       // The same rounding one bit finer, i.e. at the unbounded exponent.
       // Tininess after rounding needs it because IEEE 754 rounds at the
-      // destination precision before testing for tininess, which is finer than
-      // the subnormal grid above.  It only changes the outcome when the coarser
-      // mantissa is all ones, i.e. when the product is within one
-      // subnormal-grid step of the smallest normal, and shiftOne is clear
-      // there, so the finer values are fixed slices as well: round is one bit
-      // below the output round bit, and the mantissa window is one bit lower.
+      // destination precision before testing for tininess, which is one bit
+      // finer than the subnormal LSB.  It only changes the outcome when the
+      // coarser mantissa is all ones, i.e. when the product is within one
+      // subnormal LSB of the smallest normal, and shiftOne is clear there, so
+      // the finer values are fixed slices as well: round is one bit below the
+      // output round bit, and the mantissa window is one bit lower.
       val roundBitForTiny = shifted(0)
       // The lifted product holds the coarser round bit in its top bit, so
       // dropping that bit leaves the OR of the bits below the finer round bit.
@@ -287,8 +288,9 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // A subnormal result pins it to 0, its exponent field, because the field
       // does not follow expMulAdj there.  The tininess test takes its binade
       // from step3.expMulAfterShift instead, which this pinning would hide.
-      // The carry of a subnormal result is not meaningful either: it was
-      // selected relative to a shift that the subnormal grid replaced.
+      // The carry of a subnormal result is not meaningful either: it is read
+      // from a product bit position that assumes the normal shift, which the
+      // shift for the fixed subnormal LSB replaced.
       // range: [0, 3 * bias + 1]
       val expMulAdj =
         step3.expMulAfterShift + Mux(carry, 1.S, 0.S)
@@ -346,7 +348,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // smallest normal is never tiny, and one below half the smallest normal
       // stays tiny at any precision, so only the binade that ends at the
       // smallest normal can round up into it.  In that binade the increment is
-      // recomputed one bit finer than the subnormal grid of step4.
+      // recomputed one bit finer than step4 rounds at the subnormal LSB.
       val tinyAfterRound = Wire(Bool())
       when(!step4.tinyAfterShift) {
         // At or above the smallest normal: never tiny.
@@ -357,8 +359,8 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       }.otherwise {
         // Only an all-ones significand can carry into 2.0.  IEEE 754 rounds at
         // the unbounded exponent before testing for tininess, i.e. one bit
-        // finer than the subnormal grid, so use resManForTiny and friends
-        // instead of the mantissa above; rounding on the subnormal grid would
+        // finer than the subnormal LSB, so use resManForTiny and friends
+        // instead of the mantissa above; rounding at the subnormal LSB would
         // round a tie up to the smallest normal and report the result as not
         // tiny.
         when(step4.resManForTiny === ((1 << fmt.mBits) - 1).U) {
