@@ -146,16 +146,17 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // range: [1, mBits + bias - 1]
       val subnormalRightShift = Wire(SInt((fmt.eBits + 2).W))
       subnormalRightShift := (fmt.mBits + 1).S((fmt.eBits + 2).W) - step2.expMul
-      // Set when the exact product's LSB has to sit on the subnormal grid,
-      // i.e. when its biased exponent is at or below 0 (unbiased eMin - 1).
-      // The subnormal candidate is the larger one exactly then, so this one
-      // comparison picks the shift and the boundary is not tested again.
-      val subnormalGrid = Wire(Bool())
-      subnormalGrid := expMulAfterShift <= 0.S
+      // Set for every product at or below the smallest normal, i.e. for a
+      // biased exponent at or below 0 (unbiased eMin - 1).  The subnormal shift
+      // candidate is the larger one exactly then, so this one comparison picks
+      // the shift.  It is provisional: a product exactly on the boundary is
+      // only subnormal when the carry does not lift it, which step4 settles.
+      val outputSubnormal = Wire(Bool())
+      outputSubnormal := expMulAfterShift <= 0.S
       // range: [0, mBits + bias - 1] (fp32: [0, 149])
       val rightShift = Wire(UInt((fmt.eBits + 2).W))
       rightShift := Mux(
-        subnormalGrid,
+        outputSubnormal,
         subnormalRightShift.asUInt,
         normalRightShift.pad(fmt.eBits + 2)
       )
@@ -183,7 +184,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // and everything below the round bit is the sticky part.  Taking the
       // mantissa one bit higher when the carry is set moves all of it up by one
       // bit.
-      val shifted = (step2.mul << 2) >> step3.rightShift
+      val shifted = Cat(step2.mul, 0.U(2.W)) >> step3.rightShift
 
       // carry: the product is in [2, 4).  The product's MSB sits at 2^(mBits+i)
       // or one bit above it, where 2^i is the highest set bit of manSubnormal,
@@ -203,18 +204,16 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      // The exact product is below the smallest normal when its exponent is
-      // below the boundary binade, or when it sits exactly on the boundary and
-      // the carry does not lift it into the normal range.
-      val outputSubnormal = step3.expMulAfterShift < 0.S ||
+      // Set for every exact product below 2^eMin, which is the tininess-before-
+      // rounding candidate used in step6 and also decides the result exponent.
+      // This settles the boundary that step3 left open: a product exactly on it
+      // is normal when the carry lifts it.
+      val tinyAfterShift = step3.expMulAfterShift < 0.S ||
         (step3.expMulAfterShift === 0.S && !carry)
-      // Set for every exact product below 2^eMin: the tininess-before-rounding
-      // candidate used in step6.
-      val tinyAfterShift = outputSubnormal
       // Set when the carry moves the mantissa one bit up.  The boundary shift
       // already includes that bit, so only a normal shift sees it here; a
       // subnormal result does not use it.
-      val shiftOne = !step3.subnormalGrid && carry
+      val shiftOne = !step3.outputSubnormal && carry
 
       // resManAfterShift: mBits, without the implicit leading one, which sits
       // on bit mBits + 2 of the shifted word, or on bit mBits + 3 when the
@@ -286,7 +285,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       val expMulAdj =
         step3.expMulAfterShift + Mux(carry, 1.S, 0.S)
       val expMulAdjAfterShift =
-        Mux(outputSubnormal, 0.S, expMulAdj)
+        Mux(tinyAfterShift, 0.S, expMulAdj)
     }
   }
 
@@ -341,7 +340,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // smallest normal can round up into it.  In that binade the increment is
       // recomputed one bit finer than the subnormal grid of step4.
       val tinyAfterRound = Wire(Bool())
-      when(!step4.outputSubnormal) {
+      when(!step4.tinyAfterShift) {
         // At or above the smallest normal: never tiny.
         tinyAfterRound := false.B
       }.elsewhen(step3.expMulAfterShift < 0.S) {
