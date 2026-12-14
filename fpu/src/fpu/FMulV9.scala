@@ -27,7 +27,10 @@ import chisel3.experimental.prefix
   *   - two zero bits below the product make the same shift deliver the round
   *     bit and one bit finer than the round bit, which is what tininess after
   *     rounding needs. The sticky bits are the OR of the product shifted the
-  *     other way.
+  *     other way;
+  *   - the subnormal decision is split in two: step3 takes a carry-free one to
+  *     pick the shift, and step4 settles it with the carry for the result
+  *     exponent and for tininess.
   */
 class FMulV9(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FMulIO(fmt))
@@ -62,6 +65,8 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // set bit of manSubnormal to bit mBits.  The same value is taken out of
       // the product exponent in step3 and out of the right shift in step4, so
       // no left shift is ever built.
+      // The scan has to be gated: manSubnormal still holds manB when neither
+      // operand is subnormal, while step3 uses manLeftShift unconditionally.
       // range: [0, mBits]
       val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
       when(isSubnormalA || isSubnormalB) {
@@ -119,38 +124,36 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
         .pad(fmt.eBits + 2)
         .asSInt
 
-      // The right shift follows from where the result LSB has to land: the
-      // product occupies bits [2*mBits - 1, 0] of mul >> R, so the result LSB
-      // has weight 2^(expMul - 2*mBits + R).
-      //   Normal result: the LSB has weight 2^(expMulAdj - mBits), with
-      //     expMulAdj = expMul - manLeftShift + carry, so
+      // The right shift R follows from where the result LSB has to land: the
+      // product occupies bits [2*mBits - 1, 0] of mul >> R, so its LSB has
+      // weight 2^(expMul - 2*mBits + R).
+      //   Normal result: the LSB has weight 2^(expMulAdj - mBits), and
+      //     expMulAdj is expMul - manLeftShift plus the carry, so
       //     R = mBits + carry - manLeftShift.
       //   Subnormal result: the LSB weight is fixed at 2^(eMin - mBits), so
       //     R = mBits + 1 - bias - expMul.
-      // The normal candidate applies while the product still reaches the
-      // normal range, i.e. while expMulAfterShift is above the biased boundary
-      // 0; at or below it the LSB has to sit on the subnormal grid.  Only the
-      // normal result depends on carry, and only by one bit, so the shift is
-      // done without carry here and step4 takes the mantissa one bit higher
-      // when carry is set.
-      //
-      // Both candidates depend only on the exponents and manLeftShift, so the
-      // shifter starts as soon as the product is ready.
-      // Right shift of a normal result, still without the carry.
+      // Both candidates come from the exponents and manLeftShift alone, so the
+      // shifter starts as soon as the product is ready.  Only the normal result
+      // depends on the carry, and only by one bit, so the carry is left out
+      // here and step4 takes the mantissa one bit higher when it is set.
+      // Normal shift candidate, without the carry.
       // range: [0, mBits]
       val normalRightShift = fmt.mBits.U - step1.manLeftShift
-      // Right shift of a subnormal result.  step2.expMul is already biased, so
-      // mBits + 1 - bias - expMul (unbiased) is mBits + 1 - expMul (biased).
-      // The subtraction wraps when the product is normal, and the value is
-      // unused then.
+      // Subnormal shift candidate.  step2.expMul is already biased, so
+      // mBits + 1 - bias - expMul with an unbiased expMul is mBits + 1 - expMul
+      // here.  The subtraction wraps when the product is normal, and the value
+      // is unused then.
       // range: [1, mBits + bias - 1]
       val subnormalRightShift = Wire(SInt((fmt.eBits + 2).W))
       subnormalRightShift := (fmt.mBits + 1).S((fmt.eBits + 2).W) - step2.expMul
-      // Set for every product at or below the smallest normal, i.e. for a
-      // biased exponent at or below 0 (unbiased eMin - 1).  The subnormal shift
-      // candidate is the larger one exactly then, so this one comparison picks
-      // the shift.  It is provisional: a product exactly on the boundary is
-      // only subnormal when the carry does not lift it, which step4 settles.
+      // Set while the product is at or below the smallest normal, i.e. while
+      // the biased exponent expMulAfterShift is at or below 0 (unbiased
+      // eMin - 1).  The subnormal shift candidate is the larger one exactly
+      // then, so this single comparison picks the shift.
+      // It deliberately ignores the carry: the shifter must not wait for it.  A
+      // product exactly on the boundary therefore counts as subnormal here, and
+      // the bit that the carry would add is already part of this shift amount.
+      // step4 decides the actual result with the carry in hand.
       val outputSubnormal = Wire(Bool())
       outputSubnormal := expMulAfterShift <= 0.S
       // range: [0, mBits + bias - 1] (fp32: [0, 149])
@@ -186,13 +189,16 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // bit.
       val shifted = Cat(step2.mul, 0.U(2.W)) >> step3.rightShift
 
-      // carry: the product is in [2, 4).  The product's MSB sits at 2^(mBits+i)
-      // or one bit above it, where 2^i is the highest set bit of manSubnormal,
-      // so the carry is bit mBits + 1 + i of the product.  Picking that bit
-      // needs no shift, so the carry is ready as soon as the product is, in
-      // parallel with the shifter.  The priority scan over manSubnormal is
-      // repeated here instead of sharing step3.manLeftShift, so that neither
-      // scan waits for the other.
+      // carry: the product is in [2, 4), i.e. its MSB sits one bit above
+      // 2^(mBits + i), where 2^i is the highest set bit of manSubnormal.  The
+      // carry is then bit mBits + 1 + i of the product.  With both operands
+      // normal the MSB is at 2*mBits or 2^(mBits*2 + 1) instead, so the carry
+      // is bit 2*mBits + 1 and no scan is needed.
+      // Either way it is a single product bit, selected without a shifter, so
+      // it is ready as soon as the product is, in parallel with the shift
+      // above.  The priority scan over manSubnormal is repeated here rather
+      // than sharing step1.manLeftShift, so that neither scan waits for the
+      // other.
       val carry = Wire(Bool())
       carry := step2.mul(fmt.mBits * 2 + 1)
       when(step1.isSubnormalA || step1.isSubnormalB) {
@@ -275,12 +281,13 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       val resManForTiny = shifted(fmt.mBits, 1)
 
       // Biased exponent of the normalized product, i.e. the exponent field of a
-      // normal result before the rounding carry.  step6 compares it against the
-      // overflow bound and adds the rounding carry to it.
-      // A subnormal result is pinned to 0, which is its biased exponent field
-      // and, unbiased, eMin - 1: the binade that the tininess test in step6
-      // looks at.  The carry of a subnormal result is meaningless, because it
-      // was selected relative to a shift that the subnormal grid replaced.
+      // normal result before the rounding carry.  step6 adds the carry to it
+      // and compares the sum against the overflow bound.
+      // A subnormal result pins it to 0, its exponent field, because the field
+      // does not follow expMulAdj there.  The tininess test takes its binade
+      // from step3.expMulAfterShift instead, which this pinning would hide.
+      // The carry of a subnormal result is not meaningful either: it was
+      // selected relative to a shift that the subnormal grid replaced.
       // range: [0, 3 * bias + 1]
       val expMulAdj =
         step3.expMulAfterShift + Mux(carry, 1.S, 0.S)
@@ -430,7 +437,8 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
         // to the smallest normal.
         // carryAfterPlus is added as an unsigned 0 or 1: converting the one-bit
         // Bool to SInt sign-extends it, so a carry would subtract instead.
-        resExp := (step4.expMulAdjAfterShift + Mux(carryAfterPlus, 1.S, 0.S)).asUInt
+        resExp := (step4.expMulAdjAfterShift +
+          Mux(carryAfterPlus, 1.S, 0.S)).asUInt
         resManFinal := Mux(
           carryAfterPlus,
           0.U,
