@@ -8,7 +8,9 @@ import chisel3.experimental.prefix
   * result domain (including overflow), with five rounding modes.
   *
   * V8 adds timing optimizations to the far path: handle addition/subtraction
-  * and computation of guard/sticky/round bits in a unified way.
+  * and computation of guard/sticky/round bits in a unified way. The sticky
+  * bits of the shifted operand are computed by a left shift and OR instead of
+  * a comparison per bit.
   */
 class FAddV8(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -150,15 +152,19 @@ class FAddV8(val fmt: FloatFmt) extends RawModule {
         manYPad >> step1.expDiff
 
       // OR of the Y bits below round before the shift; in the example above
-      // this is f | g.  The condition expDiff > i+2 selects exactly the Y
-      // bits below round (i <= expDiff-3); for expDiff < 2 it selects nothing,
-      // and for a fully shifted-out Y it ORs all Y bits.
-      val stickyBitOrig = (Seq
-        .range(0, fmt.mBits + 1)
-        .map { i =>
-          Mux(step1.expDiff > (i + 2).U, step1.manYActual(i), false.B)
-        })
-        .reduce(_ || _)
+      // this is f | g.  Lifting those bits to the top of the word with one
+      // left shift avoids a comparison per bit.  For expDiff < 3 there are no
+      // bits below round and the shift drops every bit.  When Y is shifted out
+      // completely the amount is clamped to 0, so all Y bits are OR-ed.
+      val stickyShift = Wire(UInt(log2Ceil(fmt.mBits + 4).W))
+      stickyShift := Mux(
+        step1.expDiff > (fmt.mBits + 3).U,
+        0.U,
+        (fmt.mBits + 3).U - step1.expDiff
+      )
+      val manYUpShifted = Wire(UInt((fmt.mBits + 1).W))
+      manYUpShifted := (step1.manYActual << stickyShift)(fmt.mBits, 0)
+      val stickyBitOrig = manYUpShifted.orR
 
       // Place sticky below guard/round, so one conditional negate handles all
       // three discarded bits together.  The low bits of manYCat are
