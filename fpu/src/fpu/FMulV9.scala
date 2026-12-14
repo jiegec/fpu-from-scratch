@@ -165,6 +165,11 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
 
   val step4 = prefix("step4") {
     new {
+      // This step turns the shifted product into the fields that step5 and
+      // step6 need: the truncated mantissa with its round and sticky bits, the
+      // biased exponent, and the same three values one bit finer for tininess
+      // after rounding.
+
       // The single right shift.  Two zero bits hang below the product so that
       // the shift also puts the bits just below the mantissa window on fixed
       // positions; window, round, and sticky then need no comparison per
