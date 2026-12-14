@@ -1,0 +1,555 @@
+package fpu
+
+import chisel3._
+import chisel3.util._
+import chisel3.experimental.prefix
+
+/** FAdd V9: full input domain (zero, normal, subnormal, infinity, NaN) and
+  * full result domain (including overflow), with five rounding modes.
+  *
+  * V9 keeps V8's far/close structure and shortens the far path: exponent
+  * fields are compared before the bias is removed, and normalization and
+  * rounding are merged into a Fudian-style fixed-bit composition.  Rounding is
+  * computed for the three normalization cases in parallel, with the case
+  * selection applied only to the final mantissa and exponent.
+  */
+class FAddV9(val fmt: FloatFmt) extends RawModule {
+  val io = IO(new FAddIO(fmt))
+
+  val step1 = prefix("step1") {
+    new {
+      // Split the operands into sign, exponent, and mantissa.
+      val (signA, expA, manA) = fmt.decompose(io.a)
+      val (signB, expB, manB) = fmt.decompose(io.b)
+
+      // Classify the operands.
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
+        fmt.classify(expA, manA)
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
+        fmt.classify(expB, manB)
+
+      // Use isSubnormalOrZeroA instead of isSubnormalA has better timing: only need to check against exp, not man
+      // Also useful when zero is not considered and subnormal must be detected, e.g. in far path.
+      val isSubnormalOrZeroA = expA === 0.U
+      val isSubnormalOrZeroB = expB === 0.U
+
+      // Restore the implicit leading one for normal inputs.  manAActual and
+      // manBActual are mBits+1 bits wide; normal values have bit mBits set.
+      val manAActual = Mux(isSubnormalOrZeroA, manA, manA + (1 << fmt.mBits).U)
+      val manBActual = Mux(isSubnormalOrZeroB, manB, manB + (1 << fmt.mBits).U)
+
+      // Sort A and B by exponent field: A becomes X on ties.  Zero/subnormal
+      // fields are mapped to 1 (biased eMin) before the comparison and the
+      // difference, so expDiff is the true exponent difference even at the
+      // subnormal/min-normal boundary.
+      val signX = Wire(UInt(1.W))
+      val expXActual = Wire(SInt(fmt.eBits.W))
+      val manXActual = Wire(UInt((fmt.mBits + 1).W))
+      val signY = Wire(UInt(1.W))
+      val expYActual = Wire(SInt(fmt.eBits.W))
+      val manYActual = Wire(UInt((fmt.mBits + 1).W))
+      val expDiff = Wire(UInt(fmt.eBits.W))
+      val expAField = Mux(isSubnormalOrZeroA, 1.U, expA)
+      val expBField = Mux(isSubnormalOrZeroB, 1.U, expB)
+      val expDiffSigned =
+        Cat(0.U(1.W), expAField).asSInt - Cat(0.U(1.W), expBField).asSInt
+      val bLarger = expDiffSigned < 0.S
+      expDiff :=
+        Mux(bLarger, -expDiffSigned, expDiffSigned).asUInt(fmt.eBits - 1, 0)
+      val expXField = Mux(bLarger, expBField, expAField)
+      val expYField = Mux(bLarger, expAField, expBField)
+      when(bLarger) {
+        // B has the larger exponent.
+        signX := signB
+        expXActual := expXField.asSInt - fmt.bias.S
+        manXActual := manBActual
+        signY := signA
+        expYActual := expYField.asSInt - fmt.bias.S
+        manYActual := manAActual
+      }.otherwise {
+        // A has the larger or equal exponent.
+        signX := signA
+        expXActual := expXField.asSInt - fmt.bias.S
+        manXActual := manAActual
+        signY := signB
+        expYActual := expYField.asSInt - fmt.bias.S
+        manYActual := manBActual
+      }
+
+      // Different signs mean that the mantissas are subtracted.
+      val subtract = signA =/= signB
+    }
+  }
+
+  // Far case: expDiff >= 2, or addition when expDiff <= 1
+  val step2_far = prefix("step2_far") {
+    new {
+      // Far-path Y alignment without pre-negating Y.
+      //
+      // Core idea: align Y as a fixed-point number first, then negate that
+      // aligned value.  This works because guard/round/sticky completely
+      // describe the discarded low bits as far as rounding is concerned, and
+      // two's-complement negation of the aligned value keeps those bits
+      // correct.
+      //
+      // Let d = expDiff, H = Y >> d, and R = Y mod 2^d.  The magnitude
+      // aligned to X is the fixed-point value
+      //
+      //   A = H + R / 2^d.
+      //
+      // Addition uses A.  Subtraction uses -A, i.e. the two's-complement
+      // negation of the same aligned fixed-point value.  Negating after
+      // alignment is not the same as negating Y and then shifting, which is
+      // why guard/round/sticky need a careful treatment.
+      //
+      // We keep only the top two bits of R plus an OR of the rest:
+      //
+      //   Y = ... a b c d e f g   (MSB ... LSB)
+      //   d = 4
+      //   H = abc
+      //   guard = d, round = e, sticky = S = f | g
+      //
+      // The aligned addend is then represented as
+      //
+      //   C = Cat(H, guard, round, S) = Cat(abcde, S).
+      //
+      // For addition, C is the addend.  For subtraction, compute ~C + 1.
+      //
+      // Why S is enough for the negation:
+      //
+      //   S == 0: every discarded bit is 0.  Complementing C makes the low
+      //   S bit 1, so the +1 propagates through it into round and, if needed,
+      //   further left.  The carry gives the correct two's-complement result:
+      //
+      //     ~Cat(abcde, 0) + 1 = Cat(~(abcde) + 1, 0)
+      //
+      //   S == 1: at least one discarded bit is 1, so complementing C makes
+      //   some bit below round 0.  The +1 stops there instead of reaching
+      //   round.  Guard and round are simply complemented, and sticky stays 1:
+      //
+      //     ~Cat(abcde, 1) + 1 = Cat(~(abcde), 1)
+      //
+      // In both cases the low three bits of ~C + 1 are the correct
+      // guard/round/sticky of -A, and the upper bits are the shifted negative
+      // significand.  This is exactly the fixed-point negation of A, so no
+      // separate subtractor for Y is needed.  It also holds when Y is shifted
+      // out completely: S becomes the OR of all Y bits, and ~C + 1 produces
+      // the all-ones representation of a tiny negative addend.
+
+      val manXPad =
+        step1.manXActual.pad(fmt.mBits + 2)
+      val manYPad =
+        Cat(step1.manYActual.pad(fmt.mBits + 2), 0.U(2.W))
+
+      // Logical shift of the magnitude.  Bits 1 and 0 are guard and round.
+      // The bits shifted out below them are not lost: they are OR-ed into
+      // stickyBitOrig.  For expDiff == 0/1 (addition only) the two appended
+      // zeros make guard/round come out as 0/0 or Y[0]/0.  If expDiff is
+      // larger than the padded width, the shifted magnitude becomes zero.
+      val manYAfterShift =
+        manYPad >> step1.expDiff
+
+      // OR of the Y bits below round before the shift; in the example above
+      // this is f | g.  The mask keeps the low expDiff bits of the padded
+      // magnitude, which leaves exactly the Y bits below the round position.
+      // When expDiff reaches the padded width, the clamped shift selects the
+      // whole magnitude and therefore all Y bits.
+      val manYWidth = manYPad.getWidth
+      val shiftExceedsWidth = step1.expDiff >= manYWidth.U
+      val maskShift =
+        Mux(shiftExceedsWidth, 0.U, manYWidth.U - step1.expDiff)
+      val stickyMask = Mux(
+        shiftExceedsWidth,
+        Fill(manYWidth, 1.U),
+        (~0.U(manYWidth.W) >> maskShift)
+      )
+      val stickyBitOrig = (manYPad & stickyMask).orR
+
+      // Place sticky below guard/round, so one conditional negate handles all
+      // three discarded bits together.  The low bits of manYCat are
+      // [guard, round, sticky].
+      val manYCat = Cat(manYAfterShift, stickyBitOrig)
+
+      // Addition keeps the shifted magnitude.  Subtraction computes
+      // ~manYCat + 1.  The +1 may carry into round, guard, or the high bits,
+      // or may stop at sticky; in all cases the resulting low three bits are
+      // the guard/round/sticky of the negative addend.
+      val manYFinal =
+        Mux(step1.subtract, ~manYCat, manYCat) + step1.subtract.asUInt
+
+      // Fudian-style far-path composition.  X is shifted left by 3 so the
+      // three low bits of the sum hold guard/round/sticky.  manYFinal already
+      // has the same low-bit layout and, for subtraction, its two's
+      // complement.
+      val manXAdder = Cat(0.U(1.W), step1.manXActual, 0.U(3.W))
+      val adderResult = manXAdder + manYFinal
+
+      val cout = adderResult(fmt.mBits + 4)
+      val keep = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 1.U
+      val cancellation = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 0.U
+
+      // Select the three possible normalizations: carry out, leading one at
+      // mBits+1, or cancellation with leading one at mBits.
+      val coutSig = Cat(
+        adderResult(fmt.mBits + 4, 2),
+        adderResult(1, 0).orR
+      )
+      val keepSig = Cat(
+        adderResult(fmt.mBits + 3, 1),
+        adderResult(0)
+      )
+      val cancelSig = Cat(adderResult(fmt.mBits + 2, 0), 0.U(1.W))
+
+      // Each normalized candidate is [hidden, mBits fraction, round, sticky].
+      val resSign = step1.signX
+      val expXWide = Wire(SInt((fmt.eBits + 1).W))
+      expXWide := step1.expXActual
+      val normSelect = Seq(cout, keep, cancellation)
+      val sigCandidates = Seq(coutSig, keepSig, cancelSig)
+      val expCandidates = Seq(
+        expXWide + 1.S,
+        expXWide,
+        expXWide - 1.S
+      )
+      // Round each normalization candidate independently so the rounding
+      // decision does not wait for the normalization mux.
+      val rounded = sigCandidates.zip(expCandidates).map {
+        case (sig, baseExp) =>
+          val frac = sig(fmt.mBits + 2, 3)
+          val roundBit = sig(2)
+          val stickyBit = sig(1) || sig(0)
+          val inexact = roundBit || stickyBit
+          val increment = MuxLookup(
+            io.roundingMode,
+            false.B
+          )(
+            Seq(
+              RoundingMode.RNE -> (roundBit && (stickyBit || frac(0))),
+              RoundingMode.RTZ -> false.B,
+              RoundingMode.RUP -> (inexact && !resSign(0)),
+              RoundingMode.RDN -> (inexact && resSign(0)),
+              RoundingMode.RNA -> roundBit
+            )
+          )
+          val carry = increment && frac.andR
+          val roundedFrac = frac + increment
+          val roundedExp = baseExp + Mux(carry, 1.S, 0.S)
+          (roundedFrac, roundedExp, inexact)
+      }
+
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+      val expAdj = Wire(SInt((fmt.eBits + 1).W))
+      // Round/sticky bits used only for the inexact flag; rounding has
+      // already been applied above.
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+      resManFinal := Mux1H(normSelect, rounded.map(_._1))
+      expAdj := Mux1H(normSelect, rounded.map(_._2))
+      roundBitAfterShift := Mux1H(normSelect, rounded.map(_._3))
+      stickyBitAfterShift := false.B
+
+      // Both operands subnormal: the far path only sees this for addition,
+      // and the exact sum has no hidden leading one.
+      val bothSubnormal = step1.isSubnormalOrZeroA && step1.isSubnormalOrZeroB
+      when(bothSubnormal) {
+        resManFinal := adderResult(fmt.mBits + 2, 3)
+        expAdj := Mux(
+          adderResult(fmt.mBits + 3),
+          (1 - fmt.bias).S,
+          (-fmt.bias).S
+        )
+        roundBitAfterShift := false.B
+        stickyBitAfterShift := false.B
+      }
+    }
+  }
+
+  // Close case: expDiff <= 1 and subtraction
+  val step2_close = prefix("step2_close") {
+    new {
+      // Align both mantissas to expY.  X is shifted left by expDiff (0 or 1),
+      // so it can occupy mBits+2 bits; a signed value needs one more bit for
+      // the sign.  Y fits in mBits+3 as a signed value.
+      val manXSigned = Mux(
+        step1.expDiff(
+          0
+        ) === 0.U, // since expDiff can only be 0 or 1, checking the LSB is enough
+        step1.manXActual,
+        step1.manXActual << 1
+      ).pad(fmt.mBits + 3).asSInt
+      val manYSigned = step1.manYActual.pad(fmt.mBits + 3).asSInt
+
+      // Compute both X-Y and Y-X, then keep the non-negative difference.
+      // Close is subtraction only and |X<<expDiff - Y| < 2^(mBits+2), so the
+      // magnitude fits in mBits+2 bits.  The signed differences still need
+      // mBits+3 bits for their sign.
+      val sumNegative = Wire(Bool())
+      val sumAbsolute = Wire(UInt((fmt.mBits + 2).W))
+      // Compute both differences and keep the non-negative one.  This avoids a
+      // post-addition absolute-value step on the close path.
+      val sum1 = manXSigned -& manYSigned
+      val sum2 = manYSigned -& manXSigned
+      when(sum1 < 0.S) {
+        sumAbsolute := sum2.asUInt
+        sumNegative := true.B
+      }.otherwise {
+        sumAbsolute := sum1.asUInt
+        sumNegative := false.B
+      }
+
+      // Mantissa bits of the result; width: mBits.
+      val resMan = Wire(UInt(fmt.mBits.W))
+      // The exponent of the result, width: eBits+1 to preserve overflow.
+      val resExp = Wire(SInt((fmt.eBits + 1).W))
+
+      // Round/sticky bits selected by step3.
+      val roundBitAfterShift = Wire(Bool())
+      val stickyBitAfterShift = Wire(Bool())
+
+      // Exact cancellation must produce zero, regardless of expNorm.
+      val sumIsZero = sumAbsolute === 0.U
+
+      // Exact cancellation gives +0, except under RDN where it gives -0.
+      val resSign = Mux(
+        sumIsZero,
+        (step1.subtract && io.roundingMode === RoundingMode.RDN).asUInt,
+        step1.signX ^ sumNegative
+      )
+
+      when(sumIsZero) {
+        resMan := 0.U
+        // -bias makes step4's + bias produce exponent field 0.
+        resExp := (-fmt.bias).S
+        // result is exact
+        roundBitAfterShift := 0.U
+        stickyBitAfterShift := 0.U
+      }.elsewhen(sumAbsolute(fmt.mBits + 1)) {
+        // Leading one at mBits+1; shift right by one and keep bit 0 as round.
+        val man = sumAbsolute(fmt.mBits, 1)
+        // Use +& so the overflow bit is preserved.
+        resExp := step1.expYActual +& 1.S
+
+        // Consider potential rounding here
+        roundBitAfterShift := sumAbsolute(0)
+        stickyBitAfterShift := 0.U
+        val increment = Common.roundingLogic(
+          io.roundingMode,
+          resSign,
+          roundBitAfterShift,
+          stickyBitAfterShift,
+          man(0)
+        )
+        // It is impossible to overflow, because of subtraction.
+        resMan := Mux(increment, man + 1.U, man)
+      }.otherwise {
+        // Leading one at mBits or below; normalize by shifting left.
+        // Count leading zeros in the range [0, mBits].
+        val leadingZeros = Wire(UInt(log2Ceil(fmt.mBits + 2).W))
+        // Exact zero was handled above, so at least one bit is 1.
+        leadingZeros := DontCare
+        for (i <- 0 until (fmt.mBits + 1)) {
+          when(sumAbsolute(i)) {
+            leadingZeros := (fmt.mBits - i).U
+          }
+        }
+
+        // leadingZeros is unsigned, so pad it before converting to signed.
+        // -& keeps enough width for the underflow of a subnormal result.
+        val expNorm = step1.expYActual -& leadingZeros
+          .pad(log2Ceil(fmt.mBits + 2) + 1)
+          .asSInt
+
+        // Check if the result is in the subnormal range.
+        val outputSubnormal = expNorm < fmt.eMin.S
+        when(outputSubnormal) {
+          // Subnormal result: shift to the subnormal quantum.  The exact sum
+          // is already aligned to expY, so no round/sticky bits are needed.
+          val leftShift = (step1.expYActual - fmt.eMin.S).asUInt
+          resMan := (sumAbsolute << leftShift)(fmt.mBits - 1, 0)
+          // -bias makes step4's + bias produce exponent field 0.
+          resExp := (-fmt.bias).S
+          // result is exact
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }.otherwise {
+          // Normal result: left-normalize the exact sum.  No bits are lost.
+          resMan := (sumAbsolute << leadingZeros)(fmt.mBits - 1, 0)
+          resExp := expNorm
+          // result is exact
+          roundBitAfterShift := 0.U
+          stickyBitAfterShift := 0.U
+        }
+      }
+
+    }
+  }
+
+  // Select the far/close result.
+  val step3 = prefix("step3") {
+    new {
+      // Path-selection criteria:
+      //   far:   expDiff >= 2, or any addition
+      //   close: expDiff <= 1 and subtraction
+      val useFar = step1.expDiff >= 2.U || !step1.subtract
+
+      val resSign = Mux(useFar, step2_far.resSign, step2_close.resSign)
+
+      // Select result man and exp.
+      val resManFinal = Mux(useFar, step2_far.resManFinal, step2_close.resMan)
+      val expAdj = Mux(useFar, step2_far.expAdj, step2_close.resExp)
+
+      // Select round/sticky bit for inexact detection.
+      val roundBitAfterShift = Mux(
+        useFar,
+        step2_far.roundBitAfterShift,
+        step2_close.roundBitAfterShift
+      )
+      val stickyBitAfterShift = Mux(
+        useFar,
+        step2_far.stickyBitAfterShift,
+        step2_close.stickyBitAfterShift
+      )
+    }
+  }
+
+  val step4 = prefix("step4") {
+    new {
+      // Biased exponent of the finite result.
+      val resExp = Wire(UInt(fmt.eBits.W))
+
+      // Mantissa of the finite result; overflow uses the maxFinite mantissa.
+      val resManFinal = Wire(UInt(fmt.mBits.W))
+
+      // Handle exponent overflow.  Select infinity or the largest finite
+      // value from the rounding mode and result sign:
+      //   RNE: infinity
+      //   RNA: infinity
+      //   RUP: +infinity, -maxFinite
+      //   RDN: +maxFinite, -infinity
+      //   RTZ: maxFinite
+      // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
+      // step3.expAdj is one bit wider than the exponent field, so overflow is
+      // still visible here.
+      when(step3.expAdj > fmt.eMax.S) {
+        // Overflow result depends on the rounding mode and sign.
+        when(io.roundingMode === RoundingMode.RDN) {
+          // Toward negative infinity.
+          when(step3.resSign === 0.U) {
+            // Positive result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }.otherwise {
+            // Negative result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+          // Toward positive infinity.
+          when(step3.resSign === 0.U) {
+            // Positive result: infinity.
+            resExp := fmt.expInf
+            resManFinal := fmt.manInf
+          }.otherwise {
+            // Negative result: maxFinite.
+            resExp := fmt.expMaxFinite
+            resManFinal := fmt.manMaxFinite
+          }
+        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+          // Toward zero: maxFinite.
+          resExp := fmt.expMaxFinite
+          resManFinal := fmt.manMaxFinite
+        }.otherwise {
+          // RNE/RNA: infinity.
+          resExp := fmt.expInf
+          resManFinal := fmt.manInf
+        }
+      }.otherwise {
+        // Convert the unbiased exponent back to the biased field.
+        resExp := (step3.expAdj + fmt.bias.S).asUInt
+        resManFinal := step3.resManFinal
+      }
+
+      // Default every flag to zero; only the branches below raise one.
+      io.flags := FloatFlags.zero
+
+      // Select the final result from the special-value cases.  NaN has
+      // priority, then infinity, then zero; otherwise use the finite path.
+      // Every branch below assigns all three fields.
+      // Widths: finalSign 1 bit, finalExp eBits, finalMan mBits.
+      val finalSign = Wire(Bool())
+      val finalExp = Wire(UInt(fmt.eBits.W))
+      val finalMan = Wire(UInt(fmt.mBits.W))
+      when(step1.isNaNA || step1.isNaNB) {
+        // A or B is NaN: canonical qNaN.
+        finalSign := false.B
+        finalExp := fmt.expQNaN
+        finalMan := fmt.manQNaN
+        // A signaling NaN makes the operation invalid; a quiet NaN does not.
+        io.flags.invalid := step1.isSNaNA || step1.isSNaNB
+      }.elsewhen(step1.isInfA && step1.isInfB) {
+        // A and B are both infinity: infinity if same sign, qNaN otherwise.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expInf
+          finalMan := fmt.manInf
+        }.otherwise {
+          finalSign := false.B
+          finalExp := fmt.expQNaN
+          finalMan := fmt.manQNaN
+          // Adding opposite-signed infinities is invalid.
+          io.flags.invalid := true.B
+        }
+      }.elsewhen(step1.isInfA) {
+        // A is infinity, B is not: infinity with sign of A.
+        finalSign := step1.signA
+        finalExp := fmt.expInf
+        finalMan := fmt.manInf
+      }.elsewhen(step1.isInfB) {
+        // B is infinity, A is not: infinity with sign of B.
+        finalSign := step1.signB
+        finalExp := fmt.expInf
+        finalMan := fmt.manInf
+      }.elsewhen(step1.isZeroA && step1.isZeroB) {
+        // Both operands are zero: same-sign zeros keep their sign; opposite
+        // signs produce +0, except under RDN where the result is -0.
+        when(step1.signA === step1.signB) {
+          finalSign := step1.signA
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }.otherwise {
+          finalSign := io.roundingMode === RoundingMode.RDN
+          finalExp := fmt.expZero
+          finalMan := fmt.manZero
+        }
+      }.elsewhen(step1.isZeroA) {
+        // A is zero, B is not: use B.
+        finalSign := step1.signB
+        finalExp := step1.expB
+        finalMan := step1.manB
+      }.elsewhen(step1.isZeroB) {
+        // B is zero, A is not: use A.
+        finalSign := step1.signA
+        finalExp := step1.expA
+        finalMan := step1.manA
+      }.otherwise {
+        // Both operands are finite non-zero.
+        finalSign := step3.resSign
+        finalExp := resExp
+        finalMan := resManFinal
+
+        // Overflow is always inexact; otherwise any discarded bit is.
+        io.flags.overflow := step3.expAdj > fmt.eMax.S
+        io.flags.inexact := step3.roundBitAfterShift ||
+          step3.stickyBitAfterShift || io.flags.overflow
+        // Underflow is not assigned: for addition it is always zero, as
+        // explained in the class comment.
+      }
+      io.res := fmt.compose(
+        finalSign,
+        finalExp,
+        finalMan
+      )
+
+    }
+  }
+}
