@@ -34,21 +34,23 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
         fmt.classify(expB, manB)
 
-      // Convert the exponent field to an unbiased exponent.  Subnormals use
-      // eMin = 1 - bias.
-      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
-      // [eMin, eMax].
-      // A zero exponent field means subnormal or zero, so the increment is
-      // taken from the field alone rather than from the full subnormal test.
+      // A zero exponent field means subnormal or zero, so the increment below
+      // is taken from the field alone rather than from the full subnormal test.
       // The full test needs the mantissa OR tree, which would sit in front of
       // the multiplier; a zero operand takes the special-value path and never
       // uses this datapath result.
       val isSubnormalOrZeroA = expA === 0.U
       val isSubnormalOrZeroB = expB === 0.U
-      val expAUnbiased = Wire(SInt(fmt.eBits.W))
-      expAUnbiased := (expA +& isSubnormalOrZeroA.asUInt).asSInt - fmt.bias.S
-      val expBUnbiased = Wire(SInt(fmt.eBits.W))
-      expBUnbiased := (expB +& isSubnormalOrZeroB.asUInt).asSInt - fmt.bias.S
+      // Biased exponent of the operand: its exponent field, or 1 (biased eMin)
+      // when the field is zero.  Keeping the exponent biased means adding the
+      // flag is enough, with no conversion between biased and unbiased, and the
+      // result exponent ends up as the biased field directly.
+      // range: [0, 2 * bias] (0 only for a zero operand, whose datapath result
+      // is never used).
+      val expABiased = Wire(UInt(fmt.eBits.W))
+      expABiased := expA + isSubnormalOrZeroA.asUInt
+      val expBBiased = Wire(UInt(fmt.eBits.W))
+      expBBiased := expB + isSubnormalOrZeroB.asUInt
 
       // Select the subnormal mantissa whose leading zeros determine the
       // exponent correction.  If both operands are subnormal, the result is
@@ -72,10 +74,14 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // Multiply the mantissas (including the hidden one).  mul is 2 * mBits +
       // 2 bits wide and lies in [2^mBits, 2^(2*mBits + 2)).
       val mul = step1.manAActual * step1.manBActual
-      // Unbiased product exponent.  Both unbiased exponents are eBits wide;
-      // use +& to preserve the extra carry bit.
-      val expMul = Wire(SInt((fmt.eBits + 1).W))
-      expMul := step1.expAUnbiased +& step1.expBUnbiased
+      // Biased product exponent.  Both biased exponents are eBits wide and each
+      // carries one bias, so drop one to keep the product exponent biased; the
+      // +& keeps the extra carry bit.
+      // range: [1 - bias, 3 * bias]
+      val expMulBiased = Wire(SInt((fmt.eBits + 2).W))
+      expMulBiased := (step1.expABiased +& step1.expBBiased)
+        .pad(fmt.eBits + 2)
+        .asSInt - fmt.bias.S
     }
   }
 
@@ -103,12 +109,13 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      // Unbiased exponent of the product as if the subnormal significand had
-      // been normalized.  A normal x subnormal product can be as small as
-      // 2^(2*eMin - mBits), so keep one extra exponent bit.
-      // range: [2*eMin - mBits, 2*eMax]
-      val expMulAfterLeftShift = Wire(SInt((fmt.eBits + 2).W))
-      expMulAfterLeftShift := step2.expMul - manLeftShift
+      // Biased exponent of the product as if the subnormal significand had been
+      // normalized.  A normal x subnormal product can be as small as
+      // 2^(2*eMin - mBits), so keep one extra exponent bit.  The subnormal
+      // boundary eMin - 1 is biased 0.
+      // range: [1 - 2*bias - mBits, 3*bias]
+      val expMulAfterShift = Wire(SInt((fmt.eBits + 2).W))
+      expMulAfterShift := step2.expMulBiased - manLeftShift
         .pad(fmt.eBits + 2)
         .asSInt
 
@@ -121,20 +128,22 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       //   Subnormal result: the LSB weight is fixed at 2^(eMin - mBits), so
       //     R = mBits + 1 - bias - expMul.
       // The normal candidate applies while the product still reaches the
-      // normal range, i.e. while expMulAfterLeftShift is above the boundary
-      // value eMin - 1 = -bias; at or below it the LSB has to sit on the
-      // subnormal grid.  Only the normal result depends on carry, and only by
-      // one bit, so the shift is done without carry here and step4 takes the
-      // mantissa one bit higher when carry is set.
+      // normal range, i.e. while expMulAfterShift is above the biased boundary
+      // 0; at or below it the LSB has to sit on the subnormal grid.  Only the
+      // normal result depends on carry, and only by one bit, so the shift is
+      // done without carry here and step4 takes the mantissa one bit higher
+      // when carry is set.
       //
       // Both candidates depend only on the exponents and manLeftShift, so the
       // shifter starts as soon as the product is ready.
       // range: [0, mBits + bias - 1] (fp32: [0, 149])
       val normalRightShift = fmt.mBits.U - manLeftShift
-      val subnormalRightShift = (fmt.mBits + 1 - fmt.bias).S((fmt.eBits + 2).W) -&
-        step2.expMul.pad(fmt.eBits + 2).asSInt
+      // expMulBiased = expMul + bias, so mBits + 1 - bias - expMul is
+      // mBits + 1 - expMulBiased.
+      val subnormalRightShift = Wire(SInt((fmt.eBits + 2).W))
+      subnormalRightShift := (fmt.mBits + 1).S((fmt.eBits + 2).W) - step2.expMulBiased
       val subnormalGrid = Wire(Bool())
-      subnormalGrid := expMulAfterLeftShift <= (-fmt.bias).S
+      subnormalGrid := expMulAfterShift <= 0.S
       val rightShift = Wire(UInt((fmt.eBits + 2).W))
       rightShift := Mux(
         subnormalGrid,
@@ -173,8 +182,8 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       // The exact product is below the smallest normal when its exponent is
       // below the boundary binade, or when it sits exactly on the boundary and
       // the carry does not lift it into the normal range.
-      val outputSubnormal = step3.expMulAfterLeftShift < (-fmt.bias).S ||
-        (step3.expMulAfterLeftShift === (-fmt.bias).S && !carry)
+      val outputSubnormal = step3.expMulAfterShift < 0.S ||
+        (step3.expMulAfterShift === 0.S && !carry)
       // Set for every exact product below 2^eMin: the tininess-before-rounding
       // candidate used in step6.
       val tinyAfterShift = outputSubnormal
@@ -238,19 +247,18 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       val stickyBitForTiny = mulUpShifted(fmt.mBits * 2, 0).orR
       val resManForTiny = shifted(fmt.mBits, 1)
 
-      // Unbiased exponent of the normalized product.  step6 compares it
-      // against the overflow bound, so it has to keep the exact value; a
-      // subnormal result is pinned to -bias, the unbiased exponent of the
+      // Biased exponent of the normalized product.  step6 compares it against
+      // the overflow bound; a subnormal result is pinned to biased 0, which is
+      // the biased field of a subnormal result and the unbiased -bias of the
       // smallest normal.
       val expMulAdj =
-        step3.expMulAfterLeftShift + Mux(carry, 1.S, 0.S)
+        step3.expMulAfterShift + Mux(carry, 1.S, 0.S)
       val expMulAdjAfterShift =
-        Mux(outputSubnormal, (0 - fmt.bias).S, expMulAdj)
+        Mux(outputSubnormal, 0.S, expMulAdj)
 
       // Biased result exponent before the rounding carry: field 0 for a
-      // subnormal result, expMul - manLeftShift + carry + bias otherwise.
-      val resExpBase = Wire(SInt((fmt.eBits + 2).W))
-      resExpBase := Mux(outputSubnormal, 0.S, expMulAdj + fmt.bias.S)
+      // subnormal result, and already the biased field otherwise.
+      val resExpBase = expMulAdjAfterShift
     }
   }
 
@@ -283,14 +291,13 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       val carryAfterPlus = resManAfterPlus(fmt.mBits)
       val step6_carryAfterPlus = Mux(carryAfterPlus, 1.S, 0.S)
 
-      // On carry, increment the exponent and clear the mantissa.  This also
-      // promotes a rounded subnormal to the smallest normal.
-      val expMulAdjAfterPlus =
-        Mux(
-          carryAfterPlus,
-          step4.expMulAdjAfterShift + 1.S,
-          step4.expMulAdjAfterShift
-        )
+      // Overflow when the exponent after the rounding carry passes eMax.  The
+      // comparison is split so that the part that does not need the carry can
+      // start as soon as the exponent is known, before the rounding add.
+      val overflowBound = (fmt.eMax + fmt.bias).S
+      val overflowWithoutCarry = step4.expMulAdjAfterShift > overflowBound
+      val overflowWithCarry = step4.expMulAdjAfterShift === overflowBound
+      val overflow = overflowWithoutCarry || (overflowWithCarry && carryAfterPlus)
       // resManFinal: mBits; overflow uses all ones for maxFinite.
       val resManFinal = Wire(UInt(fmt.mBits.W))
 
@@ -306,7 +313,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       when(!step4.outputSubnormal) {
         // At or above the smallest normal: never tiny.
         tinyAfterRound := false.B
-      }.elsewhen(step3.expMulAfterLeftShift < (-fmt.bias).S) {
+      }.elsewhen(step3.expMulAfterShift < 0.S) {
         // Below that binade: rounding cannot reach the smallest normal.
         tinyAfterRound := true.B
       }.otherwise {
@@ -354,9 +361,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
       //   RDN: +maxFinite, -infinity
       //   RTZ: maxFinite
       // maxFinite has biased exponent 2^eBits-2 and all-ones mantissa.
-      when(expMulAdjAfterPlus > fmt.eMax.S) {
-        io.flags.overflow := true.B
-
+      when(overflow) {
         // Overflow result depends on the rounding mode and sign.
         when(io.roundingMode === RoundingMode.RDN) {
           // Toward negative infinity.
@@ -467,8 +472,11 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
           finalSign := step1.resSign
           finalExp := resExp
           finalMan := resManFinal
+          // Overflow is only raised for a finite product, so the flag is set
+          // here rather than in the overflow result selection above.
+          io.flags.overflow := overflow
           // Inexact when any bit was discarded, or on overflow.
-          io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || io.flags.overflow
+          io.flags.inexact := step4.roundBitAfterShift || step4.stickyBitAfterShift || overflow
           // IEEE 754 raises underflow only for a tiny result that is also
           // inexact; an exact subnormal has no underflow.
           when(io.tininessMode === TininessMode.Before) {
