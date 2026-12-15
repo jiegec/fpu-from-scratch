@@ -129,8 +129,6 @@ class FAddV10(val fmt: FloatFmt) extends RawModule {
       // out completely: S becomes the OR of all Y bits, and ~C + 1 produces
       // the all-ones representation of a tiny negative addend.
 
-      val manXPad =
-        step1.manXActual.pad(fmt.mBits + 2)
       val manYPad =
         Cat(step1.manYActual.pad(fmt.mBits + 2), 0.U(2.W))
 
@@ -203,8 +201,8 @@ class FAddV10(val fmt: FloatFmt) extends RawModule {
       // Biased exponent fields of infinity and of the largest finite exponent.
       // Overflow is detected from the pre-round exponent and the separate
       // rounding carry, before a normalization case is selected.
-      val infExp = ((1 << fmt.eBits) - 1).S
-      val maxFiniteExp = (fmt.eMax + fmt.bias).S
+      val infExp = fmt.expInf.pad(fmt.eBits + 1).asSInt
+      val maxFiniteExp = fmt.expMaxFinite.pad(fmt.eBits + 1).asSInt
       // Round one normalization case and return its
       // (mantissa, exponent, roundBit, stickyBit, overflow) result.
       def roundCase(

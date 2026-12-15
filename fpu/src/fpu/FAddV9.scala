@@ -150,19 +150,20 @@ class FAddV9(val fmt: FloatFmt) extends RawModule {
         manYPad >> step1.expDiff
 
       // OR of the Y bits below round before the shift; in the example above
-      // this is f | g.  Lifting those bits to the top of the word with one
-      // left shift avoids a comparison per bit.  For expDiff < 3 there are no
-      // bits below round and the shift drops every bit.  When Y is shifted out
-      // completely the amount is clamped to 0, so all Y bits are OR-ed.
-      val stickyShift = Wire(UInt(log2Ceil(fmt.mBits + 4).W))
-      stickyShift := Mux(
-        step1.expDiff > (fmt.mBits + 3).U,
-        0.U,
-        (fmt.mBits + 3).U - step1.expDiff
+      // this is f | g.  The mask keeps the low expDiff bits of the padded
+      // magnitude, which leaves exactly the Y bits below the round position.
+      // When expDiff reaches the padded width, the clamped shift selects the
+      // whole magnitude and therefore all Y bits.
+      val manYWidth = manYPad.getWidth
+      val shiftExceedsWidth = step1.expDiff >= manYWidth.U
+      val maskShift =
+        Mux(shiftExceedsWidth, 0.U, manYWidth.U - step1.expDiff)
+      val stickyMask = Mux(
+        shiftExceedsWidth,
+        Fill(manYWidth, 1.U),
+        (~0.U(manYWidth.W) >> maskShift)
       )
-      val manYUpShifted = Wire(UInt((fmt.mBits + 1).W))
-      manYUpShifted := (step1.manYActual << stickyShift)(fmt.mBits, 0)
-      val stickyBitOrig = manYUpShifted.orR
+      val stickyBitOrig = (manYPad & stickyMask).orR
 
       // Place sticky below guard/round, so one conditional negate handles all
       // three discarded bits together.  The low bits of manYCat are
