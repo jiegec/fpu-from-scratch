@@ -7,9 +7,10 @@ import chisel3.experimental.prefix
 /** FAdd V9: full input domain (zero, normal, subnormal, infinity, NaN) and
   * full result domain (including overflow), with five rounding modes.
   *
-  * V9 keeps V8's exponent handling and close path, and only replaces the far
-  * path normalization and rounding: the three normalization cases are rounded
-  * in parallel and selected with Mux1H.
+  * The far path places the sum at fixed bit positions, rounds the three
+  * normalization cases in parallel, and selects the final mantissa, exponent,
+  * round bit, and sticky bit with Mux1H.  Exponents are handled in unbiased
+  * form, and expDiff <= 1 subtraction uses a separate close path.
   */
 class FAddV9(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))

@@ -7,11 +7,10 @@ import chisel3.experimental.prefix
 /** FAdd V10: full input domain (zero, normal, subnormal, infinity, NaN) and
   * full result domain (including overflow), with five rounding modes.
   *
-  * V10 keeps biased exponents from step1 through the result, so the far path
-  * needs no bias removal or re-biasing.  Normalization and rounding are
-  * merged into a fixed-bit composition.  Rounding and overflow are computed
-  * for the three normalization cases in parallel, with case selection applied
-  * only to the final mantissa, exponent, and overflow.
+  * Exponent fields stay biased from step1 through the result.  The far path
+  * places the sum at fixed bit positions, rounds the three normalization cases
+  * in parallel, and selects the final mantissa, exponent, and overflow with
+  * Mux1H.  expDiff <= 1 subtraction uses a separate close path.
   */
 class FAddV10(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
