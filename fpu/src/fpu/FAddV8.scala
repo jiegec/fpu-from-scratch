@@ -133,7 +133,7 @@ class FAddV8(val fmt: FloatFmt) extends RawModule {
       //
       // In both cases the low three bits of ~C + 1 are the correct
       // guard/round/sticky of -A, and the upper bits are the shifted negative
-      // significand.  This is exactly the fixed-point negation of A, so no
+      // mantissa.  This is exactly the fixed-point negation of A, so no
       // separate subtractor for Y is needed.  It also holds when Y is shifted
       // out completely: S becomes the OR of all Y bits, and ~C + 1 produces
       // the all-ones representation of a tiny negative addend.
@@ -179,12 +179,12 @@ class FAddV8(val fmt: FloatFmt) extends RawModule {
         Mux(step1.subtract, ~manYCat, manYCat) + step1.subtract.asUInt
 
       // After the optional negation, bits 2, 1, and 0 are guard, round, and
-      // sticky; the bits above them are the aligned significand.
+      // sticky; the bits above them are the aligned mantissa.
       val guardBit = manYFinal(2)
       val roundBit = manYFinal(1)
       val stickyBit = manYFinal(0)
 
-      // Drop the low three bits and add the aligned significands.  X and the
+      // Drop the low three bits and add the aligned mantissa.  X and the
       // high part of Y both fit in mBits+2 bits, and their sum also fits,
       // including the carry into bit mBits+1.  The guard/round/sticky bits
       // stay in manYFinal for the rounding step below.

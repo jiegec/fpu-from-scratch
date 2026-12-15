@@ -9,7 +9,7 @@ import chisel3.experimental.prefix
   *
   * V9 keeps V8's far/close structure and shortens the far path: exponent
   * fields are compared before the bias is removed, and normalization and
-  * rounding are merged into a Fudian-style fixed-bit composition.  Rounding is
+  * rounding are merged into a fixed-bit composition.  Rounding is
   * computed for the three normalization cases in parallel, with the case
   * selection applied only to the final mantissa and exponent.
   */
@@ -131,7 +131,7 @@ class FAddV9(val fmt: FloatFmt) extends RawModule {
       //
       // In both cases the low three bits of ~C + 1 are the correct
       // guard/round/sticky of -A, and the upper bits are the shifted negative
-      // significand.  This is exactly the fixed-point negation of A, so no
+      // mantissa.  This is exactly the fixed-point negation of A, so no
       // separate subtractor for Y is needed.  It also holds when Y is shifted
       // out completely: S becomes the OR of all Y bits, and ~C + 1 produces
       // the all-ones representation of a tiny negative addend.
@@ -177,71 +177,86 @@ class FAddV9(val fmt: FloatFmt) extends RawModule {
       val manYFinal =
         Mux(step1.subtract, ~manYCat, manYCat) + step1.subtract.asUInt
 
-      // Fudian-style far-path composition.  X is shifted left by 3 so the
+      // Fixed-bit far-path composition.  X is shifted left by 3 so the
       // three low bits of the sum hold guard/round/sticky.  manYFinal already
       // has the same low-bit layout and, for subtraction, its two's
       // complement.
       val manXAdder = Cat(0.U(1.W), step1.manXActual, 0.U(3.W))
       val adderResult = manXAdder + manYFinal
 
-      val cout = adderResult(fmt.mBits + 4)
-      val keep = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 1.U
-      val cancellation = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 0.U
+      // Classify the normalization by the top two bits of adderResult:
+      //   case1: carry out; leading one at bit mBits+4, exponent expX + 1
+      //   case2: leading one at bit mBits+3, exponent expX
+      //   case3: cancellation; leading one at bit mBits+2, exponent expX - 1
+      val case1 = adderResult(fmt.mBits + 4)
+      val case2 = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 1.U
+      val case3 = adderResult(fmt.mBits + 4, fmt.mBits + 3) === 0.U
 
-      // Select the three possible normalizations: carry out, leading one at
-      // mBits+1, or cancellation with leading one at mBits.
-      val coutSig = Cat(
+      // Mantissa candidates for case1/case2/case3, each laid out as
+      // [hidden, mBits mantissa, round, sticky].
+      val case1Man = Cat(
         adderResult(fmt.mBits + 4, 2),
         adderResult(1, 0).orR
       )
-      val keepSig = Cat(
+      val case2Man = Cat(
         adderResult(fmt.mBits + 3, 1),
         adderResult(0)
       )
-      val cancelSig = Cat(adderResult(fmt.mBits + 2, 0), 0.U(1.W))
+      val case3Man = Cat(adderResult(fmt.mBits + 2, 0), 0.U(1.W))
 
-      // Each normalized candidate is [hidden, mBits fraction, round, sticky].
       val resSign = step1.signX
       val expXWide = Wire(SInt((fmt.eBits + 1).W))
       expXWide := step1.expXActual
-      val normSelect = Seq(cout, keep, cancellation)
-      val sigCandidates = Seq(coutSig, keepSig, cancelSig)
-      val expCandidates = Seq(
-        expXWide + 1.S,
-        expXWide,
-        expXWide - 1.S
-      )
-      // Round each normalization candidate independently so the rounding
-      // decision does not wait for the normalization mux.
-      val rounded = sigCandidates.zip(expCandidates).map {
-        case (sig, baseExp) =>
-          val frac = sig(fmt.mBits + 2, 3)
-          val roundBit = sig(2)
-          val stickyBit = sig(1) || sig(0)
-          val inexact = roundBit || stickyBit
-          val increment = Common.roundingLogic(
-            io.roundingMode,
-            resSign,
-            roundBit,
-            stickyBit,
-            frac(0)
-          )
-          val carry = increment && frac.andR
-          val roundedFrac = frac + increment
-          val roundedExp = baseExp + Mux(carry, 1.S, 0.S)
-          (roundedFrac, roundedExp, inexact)
+      // Round one normalization case and return its
+      // (mantissa, exponent, roundBit, stickyBit) result.
+      def roundCase(man: UInt, baseExp: SInt): (UInt, SInt, Bool, Bool) = {
+        val mantissa = man(fmt.mBits + 2, 3)
+        val roundBit = man(2)
+        val stickyBit = man(1) || man(0)
+        val increment = Common.roundingLogic(
+          io.roundingMode,
+          resSign,
+          roundBit,
+          stickyBit,
+          mantissa(0)
+        )
+        val carry = increment && mantissa.andR
+        val roundedMan = mantissa + increment
+        val roundedExp = baseExp + Mux(carry, 1.S, 0.S)
+        (roundedMan, roundedExp, roundBit, stickyBit)
       }
+
+      // Round all three normalization cases in parallel so rounding does not
+      // wait for case selection.
+      val (case1RoundedMan, case1Exp, case1Round, case1Sticky) =
+        roundCase(case1Man, expXWide + 1.S)
+      val (case2RoundedMan, case2Exp, case2Round, case2Sticky) =
+        roundCase(case2Man, expXWide)
+      val (case3RoundedMan, case3Exp, case3Round, case3Sticky) =
+        roundCase(case3Man, expXWide - 1.S)
 
       val resManFinal = Wire(UInt(fmt.mBits.W))
       val expAdj = Wire(SInt((fmt.eBits + 1).W))
-      // Round/sticky bits used only for the inexact flag; rounding has
-      // already been applied above.
+      // Round/sticky bits for the inexact flag; rounding has already been
+      // applied above.
       val roundBitAfterShift = Wire(Bool())
       val stickyBitAfterShift = Wire(Bool())
-      resManFinal := Mux1H(normSelect, rounded.map(_._1))
-      expAdj := Mux1H(normSelect, rounded.map(_._2))
-      roundBitAfterShift := Mux1H(normSelect, rounded.map(_._3))
-      stickyBitAfterShift := false.B
+      resManFinal := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1RoundedMan, case2RoundedMan, case3RoundedMan)
+      )
+      expAdj := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Exp, case2Exp, case3Exp)
+      )
+      roundBitAfterShift := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Round, case2Round, case3Round)
+      )
+      stickyBitAfterShift := Mux1H(
+        Seq(case1, case2, case3),
+        Seq(case1Sticky, case2Sticky, case3Sticky)
+      )
 
       // Both operands subnormal: the far path only sees this for addition,
       // and the exact sum has no hidden leading one.
