@@ -46,27 +46,32 @@ class FAddV10(val fmt: FloatFmt) extends RawModule {
       val signY = Wire(UInt(1.W))
       val manYActual = Wire(UInt((fmt.mBits + 1).W))
       val expDiff = Wire(UInt(fmt.eBits.W))
+      val expXBiased = Wire(UInt(fmt.eBits.W))
+      val expYBiased = Wire(UInt(fmt.eBits.W))
       val expAField = Mux(isSubnormalOrZeroA, 1.U, expA)
       val expBField = Mux(isSubnormalOrZeroB, 1.U, expB)
       val expDiffSigned =
-        Cat(0.U(1.W), expAField).asSInt - Cat(0.U(1.W), expBField).asSInt
+        expAField.pad(fmt.eBits + 1).asSInt -
+          expBField.pad(fmt.eBits + 1).asSInt
       val bLarger = expDiffSigned < 0.S
-      expDiff :=
-        Mux(bLarger, -expDiffSigned, expDiffSigned).asUInt(fmt.eBits - 1, 0)
-      val expXBiased = Mux(bLarger, expBField, expAField)
-      val expYBiased = Mux(bLarger, expAField, expBField)
       when(bLarger) {
         // B has the larger exponent.
         signX := signB
         manXActual := manBActual
         signY := signA
         manYActual := manAActual
+        expXBiased := expBField
+        expYBiased := expAField
+        expDiff := (-expDiffSigned).asUInt(fmt.eBits - 1, 0)
       }.otherwise {
         // A has the larger or equal exponent.
         signX := signA
         manXActual := manAActual
         signY := signB
         manYActual := manBActual
+        expXBiased := expAField
+        expYBiased := expBField
+        expDiff := expDiffSigned.asUInt(fmt.eBits - 1, 0)
       }
 
       // Different signs mean that the mantissas are subtracted.
