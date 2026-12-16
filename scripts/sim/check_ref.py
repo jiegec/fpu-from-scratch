@@ -1,19 +1,7 @@
 #!/usr/bin/env python3
 """Regression runner for all discovered FPU versions.
 
-One vector generator and one evaluator are shared by all versions; the
-per-version differences are described by VERSIONS below:
-
-    fmul.v1: normal inputs, normal outputs, RTZ only (roundingMode ignored)
-    fmul.v2: normal inputs, normal outputs, all five rounding modes
-    fmul.v3: normal/subnormal inputs, normal/subnormal/zero outputs
-    fmul.v4+: full input/output domain; fmul.v5+ also checks exception flags
-    fmul.fudian/fmul.hardfloat: emitted external RTL, full domain
-    fadd.v1: positive normal operands, RTZ, normal results only
-    fadd.v2: positive normal operands, all five rounding modes
-    fmuladd.v1: full input/output domain, all five rounding modes, flags
-    fdiv.v1: positive normal operands, RTZ, normal results only
-    fdiv.v2: normal operands, all five rounding modes, normal results only
+One vector generator and one evaluator are shared by all versions.
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference

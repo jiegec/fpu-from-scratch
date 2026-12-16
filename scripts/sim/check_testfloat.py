@@ -13,22 +13,6 @@ vectors, so fmuladd streams TestFloat's endless level-2 generator and stops
 after --vectors cases.  Two-operand operations use the exhaustive level-1/2
 case set.  --level therefore does not apply to fmuladd.
 
-Domains:
-  fmul.v1: normal inputs/results, RTZ
-  fmul.v2: normal inputs/results, all five rounding modes
-  fmul.v3: normal/subnormal inputs, normal/subnormal/zero results
-      (overflow results and zero/inf/NaN inputs are skipped)
-  fmul.v4: all inputs and results, including overflow and special values;
-           NaNs are compared as "is NaN", ignoring payload and sign.
-  fmul.v5+: same domain; under Verilator, exception flags are also compared.
-  fmul.fudian: same result domain as fmul.v5; fixed after-rounding tininess.
-  fmul.hardfloat: same result domain as fmul.v5; both before/after tininess.
-  fadd.v1: positive normal operands, RTZ, normal results only.
-  fmuladd.v1: full domain and all five rounding modes; flags are compared
-      under Verilator.
-  fdiv.v1: positive normal operands, RTZ, normal results only.
-  fdiv.v2: normal operands, all five rounding modes, normal results only.
-
 Examples:
   scripts/sim/build_testfloat.sh
   python3 scripts/sim/check_testfloat.py
