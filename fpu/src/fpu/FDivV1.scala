@@ -6,8 +6,8 @@ import chisel3.experimental.prefix
 
 /** FDiv V1: divider for positive normal operands and positive normal results.
   *
-  * Rounding is toward zero (RTZ); the `roundingMode` input is ignored.
-  * Overflow and underflow are outside the supported domain and are not handled.
+  * Rounding is toward zero (RTZ); the `roundingMode` input is ignored. Overflow
+  * and underflow are outside the supported domain and are not handled.
   */
 class FDivV1(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -38,7 +38,7 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
       // remaining mBits + 1 bits are fractional bits. After the first
       // step, manAIter holds a remainder r with 0 <= r < B, so r fits in
       // mBits + 1 bits.
-      val manAIter = Wire(Vec(fmt.mBits + 2, UInt((fmt.mBits + 1).W)))
+      val manAIter = Wire(Vec(fmt.mBits + 3, UInt((fmt.mBits + 1).W)))
       val resIter = Wire(Vec(fmt.mBits + 2, Bool()))
       // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
       manAIter(0) := step1.manAActual
@@ -55,14 +55,10 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
         // remainder stays in [0, B) and needs no extra bit.
         when((manAIter(i) << 1) >= step1.manBActual) {
           resIter(i) := true.B
-          if (i < fmt.mBits + 1) {
-            manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
-          }
+          manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
         }.otherwise {
           resIter(i) := false.B
-          if (i < fmt.mBits + 1) {
-            manAIter(i + 1) := manAIter(i) << 1
-          }
+          manAIter(i + 1) := manAIter(i) << 1
         }
       }
 
