@@ -34,24 +34,26 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Divide mBits + 1 bits A by mBits + 1 bits B
+      // We left shift B by one, so A is smaller than B in all iterations.
+      val manBPadded = step1.manBActual << 1
       // Loop mBits + 2 times, every iteration generates a new result
       // Why mBits + 2 times? due to MSB can be zero when A < B, an extra bit may be required, but only one bit.
-      // In every iteration: check if the current A is larger than or equal to B; If so, the
-      // correspondent bit in divisor is 1, and the next A is (A - B) << 1;
+      // In every iteration: check if the current A << 1 is larger than or equal to B; If so, the
+      // correspondent bit in divisor is 1, and the next A is A << 1 - B;
       // Otherwise, the correspondent bi in divisor is 0, and the next A is A << 1.
       val manAIter = Wire(Vec(fmt.mBits + 2, UInt((fmt.mBits + 1).W)))
       val resIter = Wire(Vec(fmt.mBits + 2, Bool()))
       // The input of the first iteration is the vanilla A.
       manAIter(0) := step1.manAActual
       for (i <- 0 until fmt.mBits + 2) {
-        when(manAIter(i) >= step1.manBActual) {
-          // Case 1: A >= B, then res bit is 1, subtract B and left shift for next iteration
+        when((manAIter(i) << 1) >= step1.manBActual) {
+          // Case 1: (A << 1) >= B, then res bit is 1, subtract B
           resIter(i) := true.B
           if (i < fmt.mBits + 1) {
-            manAIter(i + 1) := (manAIter(i) - step1.manBActual) << 1
+            manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
           }
         }.otherwise {
-          // Case 2: A < B, then res bit is 0, left shift A by 1.
+          // Case 2: (A << 1) < B, then res bit is 0, left shift A by 1.
           resIter(i) := false.B
           if (i < fmt.mBits + 1) {
             manAIter(i + 1) := manAIter(i) << 1
