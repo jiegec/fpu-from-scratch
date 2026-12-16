@@ -8,6 +8,11 @@ are simulated with scripts/sim/tb_fmul.sv and compared bit-for-bit.
 TestFloat 3e has arithmetic only for f16/f32 (bf16 is conversion-only), so
 bf16/tf32 remain covered by scripts/sim/check_ref.py.
 
+The exhaustive f16/f32 mulAdd case set is larger than six million level-1
+vectors, so fmuladd streams TestFloat's endless level-2 generator and stops
+after --vectors cases.  Two-operand operations use the exhaustive level-1/2
+case set.  --level therefore does not apply to fmuladd.
+
 Domains:
   fmul.v1: normal inputs/results, RTZ
   fmul.v2: normal inputs/results, all five rounding modes
@@ -27,6 +32,8 @@ Examples:
   scripts/sim/build_testfloat.sh
   python3 scripts/sim/check_testfloat.py
   python3 scripts/sim/check_testfloat.py --version fmul.v3 --format fp32 --vectors 100000
+  python3 scripts/sim/check_testfloat.py --version fdiv.v1 --format fp16
+  python3 scripts/sim/check_testfloat.py --version fmuladd.v1 --format fp16
   python3 scripts/sim/check_testfloat.py --build
 """
 
@@ -295,7 +302,8 @@ def main():
         "--vectors",
         type=int,
         default=50000,
-        help="test cases per mode (TestFloat minimum is 46464 at level 1)",
+        help="test cases per mode (TestFloat minimum is 46464 at level 1 "
+             "for two-operand operations; fmuladd streams this many cases)",
     )
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--level", type=int, choices=[1, 2], default=1)

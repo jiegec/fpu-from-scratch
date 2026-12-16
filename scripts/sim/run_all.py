@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""One entry point for all FMul/FAdd tests.
+"""One entry point for all FMul/FAdd/FMulAdd/FDiv tests.
 
 Runs, in order:
-  1. scripts/sim/check_ref.py       -- exact reference-model regression (FMul/FAdd)
+  1. scripts/sim/check_ref.py       -- exact reference-model regression
+                                       (FMul/FAdd/FMulAdd/FDiv)
   2. scripts/sim/check_testfloat.py  -- Berkeley TestFloat f16/f32 vectors
 
 Missing RTL / TestFloat binaries are built automatically (use --no-build to

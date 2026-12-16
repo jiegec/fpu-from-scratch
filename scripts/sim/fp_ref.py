@@ -364,6 +364,53 @@ def _same_rounded_mag(M, E, mag, f):
     return M == (full << (e - E))
 
 
+def _round_unbounded(M, E, f, mode, sign):
+    """Round M*2**E to mBits+1 significant bits with an unbounded exponent.
+
+    Returns (rounded mantissa, floor(log2(rounded value))).
+    """
+    assert M > 0
+    p = f["mBits"] + 1
+    k = E + M.bit_length() - 1
+    shift = M.bit_length() - p
+    if shift > 0:
+        q = M >> shift
+        rem = M & ((1 << shift) - 1)
+        half = 1 << (shift - 1)
+    elif shift < 0:
+        q = M << -shift
+        rem = 0
+        half = 0
+    else:
+        q = M
+        rem = 0
+        half = 0
+    if should_inc(mode, sign, rem, half, q):
+        q += 1
+    if q == (1 << p):
+        q >>= 1
+        k += 1
+    return q, k
+
+
+def _ratio_round_exponent(num, den, E, f, mode, sign):
+    """Exponent of the quotient rounded to p bits with an unbounded exponent."""
+    p = f["mBits"] + 1
+    k = E + _floor_log2_ratio(num, den)
+    shift = E + p - 1 - k
+    if shift >= 0:
+        q, rem = divmod(num << shift, den)
+        denom = den
+    else:
+        denom = den << -shift
+        q, rem = divmod(num, denom)
+    if _ratio_should_inc(mode, sign, q, rem, denom):
+        q += 1
+    if q == (1 << p):
+        k += 1
+    return k
+
+
 def _overflow_mag(mode, sign, f):
     """Magnitude of the overflow result for a rounding mode."""
     if (
@@ -452,7 +499,7 @@ def round_ratio(num, den, E, f, mode, sign):
         q, rem = divmod(num, denom)
     if _ratio_should_inc(mode, sign, q, rem, denom):
         q += 1
-    tiny_after = q < (1 << mBits)
+    tiny_after = _ratio_round_exponent(num, den, E, f, mode, sign) < eMin
     return "ok", q, rem != 0, True, tiny_after
 
 
@@ -503,7 +550,7 @@ def add_flags(ra, rb, f, mode, tininess="after"):
     tiny_before = (k < eMin) or (
         k == eMin and M < (1 << (eMin - E))
     )
-    tiny_after = _cat_from_mag(mag, f) in ("subnormal", "zero")
+    tiny_after = _round_unbounded(M, E, f, mode, sign)[1] < eMin
     tiny = tiny_after if tininess == "after" else tiny_before
     underflow = tiny and inexact
     return (False, False, underflow, inexact)
@@ -589,7 +636,7 @@ def _fma_core(ra, rb, rc, f, mode, tininess="after"):
     inexact = not _same_rounded_mag(M, E, mag, f)
     eMin = 1 - f["bias"]
     tiny_before = (E + M.bit_length() - 1) < eMin
-    tiny_after = _cat_from_mag(mag, f) in ("subnormal", "zero")
+    tiny_after = _round_unbounded(M, E, f, mode, sign)[1] < eMin
     tiny = tiny_after if tininess == "after" else tiny_before
     underflow = tiny and inexact
     return (

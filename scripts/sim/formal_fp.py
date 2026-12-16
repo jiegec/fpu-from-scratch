@@ -316,7 +316,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     all_versions = sorted(
         {v for v in discover_versions()
-         if split_version(v)[1].startswith("v")},
+         if split_version(v)[0] in ("fmul", "fadd")
+         and split_version(v)[1].startswith("v")},
         key=version_key,
     )
     ap.add_argument("--version", default="all",
