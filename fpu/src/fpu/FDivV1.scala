@@ -34,26 +34,30 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Divide mBits + 1 bits A by mBits + 1 bits B
-      // We left shift B by one, so A is smaller than B in all iterations.
-      val manBPadded = step1.manBActual << 1
-      // Loop mBits + 2 times, every iteration generates a new result
-      // Why mBits + 2 times? due to MSB can be zero when A < B, an extra bit may be required, but only one bit.
-      // In every iteration: check if the current A << 1 is larger than or equal to B; If so, the
-      // correspondent bit in divisor is 1, and the next A is A << 1 - B;
-      // Otherwise, the correspondent bi in divisor is 0, and the next A is A << 1.
+      // Loop mBits + 2 times, every iteration generates one quotient bit:
+      // the first is the integer bit and the rest are fractional bits.
+      // After the first iteration manAIter holds the remainder, which is
+      // always smaller than B and fits in mBits + 1 bits.
       val manAIter = Wire(Vec(fmt.mBits + 2, UInt((fmt.mBits + 1).W)))
       val resIter = Wire(Vec(fmt.mBits + 2, Bool()))
-      // The input of the first iteration is the vanilla A.
+      // First quotient bit: q0 = (A >= B); the new remainder is A - q0 * B.
       manAIter(0) := step1.manAActual
-      for (i <- 0 until fmt.mBits + 2) {
+      when(manAIter(0) >= step1.manBActual) {
+        resIter(0) := true.B
+        manAIter(1) := manAIter(0) - step1.manBActual
+      }.otherwise {
+        resIter(0) := false.B
+        manAIter(1) := manAIter(0)
+      }
+      for (i <- 1 until (fmt.mBits + 2)) {
+        // Compare 2 * remainder against B. The shift is only in the
+        // expression; the stored remainder stays smaller than B.
         when((manAIter(i) << 1) >= step1.manBActual) {
-          // Case 1: (A << 1) >= B, then res bit is 1, subtract B
           resIter(i) := true.B
           if (i < fmt.mBits + 1) {
             manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
           }
         }.otherwise {
-          // Case 2: (A << 1) < B, then res bit is 0, left shift A by 1.
           resIter(i) := false.B
           if (i < fmt.mBits + 1) {
             manAIter(i + 1) := manAIter(i) << 1
