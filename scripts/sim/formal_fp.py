@@ -43,14 +43,17 @@ Notes:
     biased exponents in a narrow band and requires a normal result.  For fdiv
     it additionally narrows the two operand exponents; the surrounding
     positive-normal/normal-result assumptions remain.
+  * `--domain normal-operands` keeps every operand normal with arbitrary
+    exponents and no restriction on the result.  For fmuladd this excludes
+    only subnormal/zero/infinity/NaN inputs.
   * For fdiv.v1, an RTZ overflow produces the largest finite normal number,
     so `fp.isNormal ref` alone does not exclude overflow.  The query
     constrains the exact quotient range from the operand exponents and
     mantissas instead.
-  * Z3 4.13.3 can report SAT with an invalid model for `fp.fma` queries
+  * Z3 can report SAT with an invalid model for `fp.fma` queries
     (`:model_validate true` reports "an invalid model was generated").  Treat
-    an fmuladd SAT result from Z3 as inconclusive; use `--solver bitwuzla`
-    when available.
+    an invalid-model SAT result as inconclusive.  For Bitwuzla, `--sat-solver
+    kissat` is much faster than the default Cadical backend on FMA queries.
 
 Examples:
   python3 scripts/sim/formal_fp.py
@@ -159,6 +162,10 @@ def make_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, domain):
     bias = (1 << (eb - 1)) - 1
     _, local = split_version(version)
     ver = int(local[1:])
+    if domain == "normal-operands":
+        q += f"""(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+"""
     if domain == "normal-band":
         lo, hi = bias - 2, bias + 2
         q += f"""(assert (or (fp.isNormal fa) (fp.isSubnormal fa)))
@@ -279,6 +286,10 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
         q += f"(define-fun pad_ok () Bool (= ((_ extract {pad - 1} 0) res) (_ bv0 {pad})))\n"
     else:
         q += "(define-fun pad_ok () Bool true)\n"
+    if domain == "normal-operands":
+        q += """(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+"""
     if ver >= 4:
         # Full input/result domain.  V4/V5 canonicalize NaN, so compare
         # NaN-ness instead of payload and sign.
@@ -403,6 +414,27 @@ def make_fma_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
             q += "(assert (not (and pad_ok (= rf ref))))\n"
         else:
             q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
+    elif domain == "normal-operands":
+        q += """(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+(assert (fp.isNormal fc))
+"""
+        if fp_eq:
+            q += """(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= rf ref))))))
+"""
+        else:
+            q += f"""(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= {res_bits} (fp.to_ieee_bv ref)))))))
+"""
     else:
         # Full domain.  FMulAddV1 canonicalizes NaN, so ignore payload/sign
         # for NaN results.
@@ -521,6 +553,10 @@ def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
         q += f"""(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
 (assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
 """
+    elif domain == "normal-operands":
+        q += """(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+"""
     if fp_eq:
         q += "(assert (not (and pad_ok (= rf ref))))\n"
     else:
@@ -544,7 +580,17 @@ def main():
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument("--timeout", type=int, default=120, help="Z3 timeout in seconds")
     ap.add_argument("--solver", choices=["z3", "bitwuzla"], default="z3")
-    ap.add_argument("--domain", choices=["auto", "normal-band"], default="auto")
+    ap.add_argument(
+        "--sat-solver",
+        default="kissat",
+        choices=["cadical", "kissat", "gimsatul", "cms"],
+        help="Bitwuzla SAT backend (default: kissat)",
+    )
+    ap.add_argument(
+        "--domain",
+        choices=["auto", "normal-band", "normal-operands"],
+        default="auto",
+    )
     ap.add_argument("--yosys", default="yosys")
     ap.add_argument("--z3", default="z3")
     ap.add_argument("--bitwuzla", default="bitwuzla")
@@ -566,6 +612,13 @@ def main():
     for version in versions:
         smt2, module, fmt = build_smt2(version, fmt_name, args.yosys)
         family, local = split_version(version)
+        if args.domain == "normal-operands" and (
+            (family == "fmul" and int(local[1:]) < 4)
+            or (family == "fadd" and int(local[1:]) < 4)
+        ):
+            raise SystemExit(
+                f"{version}: --domain normal-operands requires {family}.v4+"
+            )
         query_domain = (
             "normal-band" if args.domain == "auto" and family == "fadd"
             else args.domain
@@ -611,7 +664,11 @@ def main():
             scope = "conditional-band"
         try:
             if args.solver == "bitwuzla":
-                cp = run([args.bitwuzla, "--lang", "smt2", qpath], timeout=args.timeout + 30)
+                cp = run(
+                    [args.bitwuzla, "--lang", "smt2",
+                     "--sat-solver", args.sat_solver, qpath],
+                    timeout=args.timeout + 30,
+                )
             else:
                 cp = run([args.z3, "-smt2", qpath], timeout=args.timeout + 30)
         except subprocess.TimeoutExpired:
