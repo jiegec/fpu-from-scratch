@@ -26,9 +26,11 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Classify the operands. Only the subnormal flags are needed for now.
-      val (_, isSubnormalA, _, _, _, _) = fmt.classify(expA, manA)
-      val (_, isSubnormalB, _, _, _, _) = fmt.classify(expB, manB)
+      // Classify the operands. Only the subnormal flags are used for now.
+      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
+        fmt.classify(expA, manA)
+      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
+        fmt.classify(expB, manB)
 
       // Convert the exponent field to an unbiased exponent. Subnormals use
       // eMin = 1 - bias.
