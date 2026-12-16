@@ -1,9 +1,10 @@
-"""Discover FMul/FAdd implementations using family-qualified names.
+"""Discover FPU implementations using family-qualified names.
 
 Canonical names are `<family>.<version>`, for example:
 
     fmul.v1, fmul.v6, fmul.fudian, fmul.hardfloat, fmul.cvfpu
     fadd.v1, fadd.v2, fadd.fudian, fadd.hardfloat, fadd.cvfpu
+    fmuladd.v1, fdiv.v1
 
 `discover_versions()` is the only discovery entry point; the family is a
 parameter, not a separate function.
@@ -17,6 +18,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FMUL_SRC = ROOT / "fpu" / "src" / "fpu"
 FADD_SRC = ROOT / "fpu" / "src" / "fpu"
+FMULADD_SRC = ROOT / "fpu" / "src" / "fpu"
+FDIV_SRC = ROOT / "fpu" / "src" / "fpu"
 FUDIAN_SV = ROOT / "third_party" / "fudian" / "generated" / "sv"
 HARDFLOAT_SV = ROOT / "third_party" / "hardfloat" / "generated" / "sv"
 CVFPU_RTL = ROOT / "third_party" / "cvfpu" / "rtl"
@@ -31,6 +34,7 @@ FAMILIES = {
         "sv_subdir": "fmul",
         "build_main": "fpu.FMul",
         "testfloat_op": "mul",
+        "operands": 2,
     },
     "fadd": {
         "rank": 1,
@@ -39,6 +43,25 @@ FAMILIES = {
         "sv_subdir": "fadd",
         "build_main": "fpu.FAdd",
         "testfloat_op": "add",
+        "operands": 2,
+    },
+    "fmuladd": {
+        "rank": 2,
+        "chisel_module": "FMulAdd",
+        "module_prefix": "FMULADD",
+        "sv_subdir": "fmuladd",
+        "build_main": "fpu.FMulAdd",
+        "testfloat_op": "mulAdd",
+        "operands": 3,
+    },
+    "fdiv": {
+        "rank": 3,
+        "chisel_module": "FDiv",
+        "module_prefix": "FDIV",
+        "sv_subdir": "fdiv",
+        "build_main": "fpu.FDiv",
+        "testfloat_op": "div",
+        "operands": 2,
     },
 }
 
@@ -106,6 +129,14 @@ def _fadd_versions() -> list[str]:
     return [f"fadd.v{n}" for n in _discover_sources("FAddV*.scala")]
 
 
+def _fmuladd_versions() -> list[str]:
+    return [f"fmuladd.v{n}" for n in _discover_sources("FMulAddV*.scala")]
+
+
+def _fdiv_versions() -> list[str]:
+    return [f"fdiv.v{n}" for n in _discover_sources("FDivV*.scala")]
+
+
 def fudian_available() -> bool:
     return any((FUDIAN_SV / "fmul").glob("*/FudianFMUL_*.sv"))
 
@@ -137,7 +168,7 @@ def discover_versions(
     include_cvfpu: bool = False,
 ) -> list[str]:
     """Return canonical versions, optionally restricted to one family."""
-    if family not in (None, "fmul", "fadd"):
+    if family not in (None, *FAMILIES):
         raise ValueError(f"unknown family: {family}")
 
     versions = []
@@ -158,5 +189,11 @@ def discover_versions(
             versions.append("fadd.hardfloat")
         if cvfpu_fadd_available():
             versions.append("fadd.cvfpu")
+
+    if family in (None, "fmuladd"):
+        versions += _fmuladd_versions()
+
+    if family in (None, "fdiv"):
+        versions += _fdiv_versions()
 
     return sorted(set(versions), key=version_key)

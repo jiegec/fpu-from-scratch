@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression runner for all discovered FMul/FAdd versions.
+"""Regression runner for all discovered FPU versions.
 
 One vector generator and one evaluator are shared by all versions; the
 per-version differences are described by VERSIONS below:
@@ -10,6 +10,9 @@ per-version differences are described by VERSIONS below:
     fmul.v4+: full input/output domain; fmul.v5+ also checks exception flags
     fmul.fudian/fmul.hardfloat: emitted external RTL, full domain
     fadd.v1: positive normal operands, RTZ, normal results only
+    fadd.v2: positive normal operands, all five rounding modes
+    fmuladd.v1: full input/output domain, all five rounding modes, flags
+    fdiv.v1: positive normal operands, RTZ, normal results only
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
@@ -21,6 +24,8 @@ Examples:
     python3 scripts/sim/check_ref.py --version fmul.v3 --format fp16
     python3 scripts/sim/check_ref.py --build
     python3 scripts/sim/check_ref.py --version fadd.v1 --format fp32
+    python3 scripts/sim/check_ref.py --version fmuladd.v1 --format fp16
+    python3 scripts/sim/check_ref.py --version fdiv.v1 --format fp32
 """
 
 import argparse
@@ -84,6 +89,7 @@ def _profile(version):
         check_flags=n >= 5,
         op="fmul",
         positive_normal=False,
+        operands=2,
     )
 
 
@@ -104,6 +110,7 @@ def _external_profile(version):
         check_flags=True,
         op="fmul",
         positive_normal=False,
+        operands=2,
     )
 
 
@@ -136,6 +143,7 @@ def _fadd_profile(version):
         check_flags=n >= 5,
         op="fadd",
         positive_normal=n <= 2,
+        operands=2,
     )
 
 
@@ -155,6 +163,58 @@ def _external_add_profile(version):
         check_flags=False,
         op="fadd",
         positive_normal=False,
+        operands=2,
+    )
+
+
+def _fmuladd_profile(version):
+    _, local = split_version(version)
+    n = int(local[1:])
+    return dict(
+        module=f"FMulAdd{local.upper()}",
+        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
+        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
+        output_cats={"normal", "subnormal", "zero", "inf", "nan", "overflow"},
+        normal_only=False,
+        mode_invariant=False,
+        rtz_only=False,
+        subnormal_vectors=True,
+        special_vectors=True,
+        full_domain=True,
+        canonical_nan=True,
+        check_flags=n >= 1,
+        op="fmuladd",
+        positive_normal=False,
+        operands=3,
+    )
+
+
+def _fdiv_profile(version):
+    _, local = split_version(version)
+    n = int(local[1:])
+    full = n >= 4
+    return dict(
+        module=f"FDiv{local.upper()}",
+        tb_modes=([("rz", 1)] if n == 1 else
+                  [(mode, bit) for bit, mode in ref.MODES]),
+        input_kinds=({"normal", "subnormal", "zero", "inf", "nan"}
+                     if full else
+                     {"normal", "subnormal"} if n >= 3 else {"normal"}),
+        output_cats=({"normal", "subnormal", "zero", "inf", "nan",
+                      "overflow"} if full else
+                     {"normal", "subnormal", "zero"} if n >= 3 else
+                     {"normal"}),
+        normal_only=False,
+        mode_invariant=n == 1,
+        rtz_only=n == 1,
+        subnormal_vectors=n >= 3,
+        special_vectors=n >= 4,
+        full_domain=full,
+        canonical_nan=n >= 4,
+        check_flags=n >= 5,
+        op="fdiv",
+        positive_normal=n <= 2,
+        operands=2,
     )
 
 
@@ -168,7 +228,20 @@ FADD_VERSIONS = {
         else _external_add_profile(v))
     for v in _DISCOVERED if split_version(v)[0] == "fadd"
 }
-VERSIONS = {**MUL_VERSIONS, **FADD_VERSIONS}
+FMULADD_VERSIONS = {
+    v: _fmuladd_profile(v) for v in _DISCOVERED
+    if split_version(v)[0] == "fmuladd"
+}
+FDIV_VERSIONS = {
+    v: _fdiv_profile(v) for v in _DISCOVERED
+    if split_version(v)[0] == "fdiv"
+}
+VERSIONS = {
+    **MUL_VERSIONS, **FADD_VERSIONS, **FMULADD_VERSIONS, **FDIV_VERSIONS
+}
+
+# Operations whose exception flags are compared by the reference runner.
+FLAG_CHECK_OPS = {"fadd", "fmuladd", "fdiv"}
 
 
 # ---------------------------------------------------------------------------
@@ -419,13 +492,149 @@ def gen_special(f):
     return vecs
 
 
-def gen_vectors(version, f, rng, n_random):
-    profile = VERSIONS[version]
+def gen_fdiv(profile, f, rng, n_random):
+    """Division vectors: normal corners plus optional operand/output domains."""
+    m, bias = f["mBits"], f["bias"]
     vecs = gen_common(f, rng, n_random)
     if profile["subnormal_vectors"]:
         vecs.extend(gen_subnormal(f, rng))
     if profile["special_vectors"]:
         vecs.extend(gen_special(f))
+
+    def enc(sign, exp, man):
+        return ref.encode(sign, exp, man, f)
+
+    # Directed quotients with repeating binary expansions, exact quotients,
+    # and rounding boundaries at several binades.
+    one = enc(0, bias, 0)
+    one_ulp = enc(0, bias, 1)
+    one_tie = enc(0, bias, 3)
+    just_below_two = enc(0, bias, (1 << m) - 2)
+    just_below_one = enc(0, bias - 1, (1 << m) - 1)
+    maxf = enc(0, (1 << f["eBits"]) - 2, (1 << m) - 1)
+    min_norm = enc(0, 1, 0)
+    min_sub = enc(0, 0, 1)
+    max_sub = enc(0, 0, (1 << m) - 1)
+    cases = [
+        (one, one_ulp),
+        (one_ulp, one),
+        (one, one_tie),
+        (one_tie, one),
+        (one_ulp, one_tie),
+        (one_tie, one_ulp),
+        (just_below_two, one_tie),
+        (just_below_one, one_ulp),
+        (maxf, one_ulp),
+        (one_ulp, maxf),
+        (min_norm, one_ulp),
+        (min_norm, just_below_one),
+        (min_sub, one),
+        (min_sub, just_below_two),
+        (max_sub, one),
+        (max_sub, min_norm),
+        (max_sub, min_sub),
+        (min_norm, max_sub),
+    ]
+    for a, b in cases:
+        add_signed(vecs, f, a, b)
+    return vecs
+
+
+def gen_fma(f, rng, n_random):
+    """Full-domain FMA vectors, including cancellation and single rounding."""
+    m, bias = f["mBits"], f["bias"]
+    maxe = (1 << f["eBits"]) - 1
+    maxn = maxe - 1
+    signmask = 1 << (f["width"] - 1)
+
+    def enc(sign, exp, man):
+        return ref.encode(sign, exp, man, f)
+
+    def flip(raw):
+        return raw ^ signmask
+
+    qnan = ref.nan_bits(f)
+    # A low mantissa bit is non-zero and below the quiet bit for all formats.
+    snan = enc(0, maxe, 1)
+
+    finite_core = [
+        enc(0, 0, 0),
+        enc(0, 1, 0),
+        enc(0, maxn, (1 << m) - 1),
+        enc(0, 0, 1),
+        enc(0, 0, (1 << m) - 1),
+        enc(0, bias, 0),
+        enc(0, bias, 1),
+        enc(0, bias - 1, (1 << m) - 1),
+    ]
+    specials = []
+    for raw in finite_core:
+        specials.extend((raw, flip(raw)))
+    specials.extend((
+        enc(0, maxe, 0),
+        enc(1, maxe, 0),
+        qnan,
+        flip(qnan),
+        snan,
+    ))
+    c_specials = [
+        enc(0, 0, 0),
+        enc(1, 0, 0),
+        enc(0, maxe, 0),
+        qnan,
+        enc(0, bias, 0),
+        enc(1, bias, 0),
+        enc(0, 0, 1),
+        enc(0, 0, (1 << m) - 1),
+    ]
+    vecs = []
+    for a in specials:
+        for b in specials:
+            for c in c_specials:
+                vecs.append((a, b, c))
+
+    # Cancellation cases: use c = -(a * b rounded to nearest) so the FMA
+    # exposes the residual that a separate multiply and add would discard.
+    pats = mantissa_patterns(m)
+    near = []
+    for e in sorted({1, bias - 1, bias, maxn}):
+        for man in pats:
+            near.append(enc(0, e, man))
+    for a in near:
+        va = ref.finite_me(a, f)
+        for b in near:
+            vb = ref.finite_me(b, f)
+            M = va[0] * vb[0]
+            E = va[1] + vb[1]
+            _, mag = ref.round_mag(M, E, f, "rne", 0)
+            product = mag << f["pad"]
+            c = flip(product)
+            vecs.append((a, b, c))
+            vecs.append((flip(a), flip(b), flip(c)))
+
+    # Random full-width triples exercise every input class and the single
+    # rounding path without relying on the corner sweeps.
+    for _ in range(n_random):
+        vecs.append((
+            rng.getrandbits(f["width"]),
+            rng.getrandbits(f["width"]),
+            rng.getrandbits(f["width"]),
+        ))
+    return vecs
+
+
+def gen_vectors(version, f, rng, n_random):
+    profile = VERSIONS[version]
+    if profile.get("op") == "fmuladd":
+        vecs = gen_fma(f, rng, n_random)
+    elif profile.get("op") == "fdiv":
+        vecs = gen_fdiv(profile, f, rng, n_random)
+    else:
+        vecs = gen_common(f, rng, n_random)
+        if profile["subnormal_vectors"]:
+            vecs.extend(gen_subnormal(f, rng))
+        if profile["special_vectors"]:
+            vecs.extend(gen_special(f))
     # remove duplicates while keeping order
     return list(dict.fromkeys(vecs))
 
@@ -456,17 +665,20 @@ def run_dut_verilator(
     work.mkdir(parents=True, exist_ok=True)
     data = work if data is None else data
     data.mkdir(parents=True, exist_ok=True)
+    operands = len(vecs[0])
     vals = array("I")
-    for a, b in vecs:
-        vals.append(a)
-        vals.append(b)
+    for vec in vecs:
+        vals.extend(vec)
     with open(data / "vec.bin", "wb") as fh:
         vals.tofile(fh)
 
     cpp = work / "sim.cpp"
     tmpl_path = HERE / "verilator_tb.cpp.in"
     tmpl = tmpl_path.read_text()
-    cpp_text = tmpl.replace("@MODULE@", module)
+    cpp_text = (
+        tmpl.replace("@MODULE@", module)
+        .replace("@OPERANDS@", str(operands))
+    )
     obj = work / "obj_dir"
     exe = obj / "sim"
     with BUILD_LOCKS.setdefault(str(work), threading.Lock()):
@@ -492,7 +704,7 @@ def run_dut_verilator(
     sp = subprocess.run(
         [str(exe), str(rm_start), str(rm_count),
          str(data / "vec.bin"), str(data / "res.bin"),
-         "1" if show_flags else "0", str(tininess)],
+         "1" if show_flags else "0", str(tininess), str(operands)],
         cwd=data, text=True, capture_output=True
     )
     if sp.returncode != 0:
@@ -587,8 +799,8 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
     data.mkdir(parents=True, exist_ok=True)
     hexw = f["width"] // 4
     with open(data / "vec.hex", "w") as fh:
-        for a, b in vecs:
-            fh.write(f"{a:0{hexw}x} {b:0{hexw}x}\n")
+        for vec in vecs:
+            fh.write(" ".join(f"{x:0{hexw}x}" for x in vec) + "\n")
 
     exe = data / "sim"
     cmd = [
@@ -596,9 +808,11 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         "-g2012",
         f"-DDUT_MODULE={module}",
         f"-DWIDTH={f['width']}",
-        "-o",
-        str(exe),
-        str(TB),
+    ]
+    if len(vecs[0]) == 3:
+        cmd.append("-DOPERANDS3")
+    cmd += [
+        "-o", str(exe), str(TB),
         *[f"-I{d}" for d in incdirs],
         *[str(d) for d in duts],
     ]
@@ -643,34 +857,43 @@ def evaluate(profile, f, vecs, hw, max_examples):
     )
 
     modes = [mode for mode, _ in profile["tb_modes"]]
-    compare_flags = (profile.get("op") == "fadd"
+    compare_flags = (profile.get("op") in FLAG_CHECK_OPS
                      and profile.get("check_flags", False)
                      and SIMULATOR == "verilator")
     stride = 2 if compare_flags else 1
     res["flags_checked"] = compare_flags
-    for i, (a, b) in enumerate(vecs):
-        ka = ref.classify(a, f)[0]
-        kb = ref.classify(b, f)[0]
-        if ka not in profile["input_kinds"] or kb not in profile["input_kinds"]:
+    op = profile.get("op")
+    for i, vec in enumerate(vecs):
+        kinds = [ref.classify(x, f)[0] for x in vec]
+        if any(kind not in profile["input_kinds"] for kind in kinds):
             res["skipped_vec"] += 1
             continue
 
-        if profile.get("op") == "fadd":
-            if profile.get("positive_normal") and (
-                    ka != "normal" or kb != "normal"
-                    or (a >> (f["width"] - 1)) or (b >> (f["width"] - 1))):
-                res["skipped_vec"] += 1
-                continue
-            refs = ref.ieee_add_modes(a, b, f, modes)
+        if profile.get("positive_normal") and any(
+            kind != "normal" or (x >> (f["width"] - 1))
+            for kind, x in zip(kinds, vec)
+        ):
+            res["skipped_vec"] += 1
+            continue
+
+        if op == "fadd":
+            refs = ref.ieee_add_modes(vec[0], vec[1], f, modes)
+        elif op == "fmuladd":
+            refs = ref.ieee_fma_modes(vec[0], vec[1], vec[2], f, modes)
+        elif op == "fdiv":
+            refs = ref.ieee_div_modes(vec[0], vec[1], f, modes)
         else:
             if profile["normal_only"]:
-                k = ref.product_exponent(a, b, f)
+                k = ref.product_exponent(vec[0], vec[1], f)
                 if k is None or not (eMin <= k < eMax):
                     res["skipped_vec"] += 1
                     continue
-            refs = ref.ieee_ref_modes(a, b, f, modes)
+            refs = ref.ieee_ref_modes(vec[0], vec[1], f, modes)
 
-        if profile["mode_invariant"] and len(set(hw[i])) != 1:
+        result_slots = {
+            hw[i][slot * stride] for slot in range(len(hw[i]) // stride)
+        }
+        if profile["mode_invariant"] and len(result_slots) != 1:
             res["mode_diff"] += 1
         for (mode, bit), (cat, expect) in zip(profile["tb_modes"], refs):
             if cat not in profile["output_cats"]:
@@ -684,24 +907,52 @@ def evaluate(profile, f, vecs, hw, max_examples):
                 res["per_bad"][(cat, mode)] += 1
                 if len(res["examples"]) < max_examples:
                     w = f["width"] // 4
+                    prefix = " ".join(
+                        f"{name}=0x{x:0{w}x}"
+                        for name, x in zip(("a", "b", "c"), vec)
+                    )
                     res["examples"].append(
-                        f"a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
+                        f"{prefix} {mode}: "
                         f"dut=0x{got:0{w}x} ref=0x{expect:0{w}x} "
                         f"({ref.raw_to_float(got, f):+.8g} vs "
                         f"{ref.raw_to_float(expect, f):+.8g})"
                     )
             if compare_flags:
-                inv, ov, un, ix = ref.add_flags(a, b, f, mode)
-                exp_flags = ((1 if inv else 0) << 4) | (
-                    (1 if ov else 0) << 2) | ((1 if un else 0) << 1) | (
-                    1 if ix else 0)
+                if op == "fadd":
+                    inv, ov, un, ix = ref.add_flags(
+                        vec[0], vec[1], f, mode
+                    )
+                    exp_flags = (
+                        (int(inv) << 4) | (int(ov) << 2)
+                        | (int(un) << 1) | int(ix)
+                    )
+                elif op == "fmuladd":
+                    inv, ov, un, ix = ref.fma_flags(
+                        vec[0], vec[1], vec[2], f, mode
+                    )
+                    exp_flags = (
+                        (int(inv) << 4) | (int(ov) << 2)
+                        | (int(un) << 1) | int(ix)
+                    )
+                else:
+                    inv, dz, ov, un, ix = ref.div_flags(
+                        vec[0], vec[1], f, mode
+                    )
+                    exp_flags = (
+                        (int(inv) << 4) | (int(dz) << 3) | (int(ov) << 2)
+                        | (int(un) << 1) | int(ix)
+                    )
                 got_flags = hw[i][bit * stride + 1]
                 if got_flags != exp_flags:
                     res["flag_bad"] += 1
                     if len(res["examples"]) < max_examples:
                         w = f["width"] // 4
+                        prefix = " ".join(
+                            f"{name}=0x{x:0{w}x}"
+                            for name, x in zip(("a", "b", "c"), vec)
+                        )
                         res["examples"].append(
-                            f"flags a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
+                            f"flags {prefix} {mode}: "
                             f"dut=0x{got_flags:02x} ref=0x{exp_flags:02x}"
                         )
     return res
@@ -757,11 +1008,9 @@ def run_one_job(job):
     rng = random.Random(seed + idx * 1000003)
     vecs = gen_vectors(version, f, rng, n_random)
     profile = VERSIONS[version]
-    # evaluate() only implements flag checking for fadd; do not request the
-    # interleaved flag words for fmul, or the result stride is misinterpreted.
     show_flags = (
         profile.get("check_flags", False)
-        and profile.get("op") == "fadd"
+        and profile.get("op") in FLAG_CHECK_OPS
         and SIMULATOR == "verilator"
     )
     hw = run_dut(version, fmt_name, vecs, show_flags=show_flags)

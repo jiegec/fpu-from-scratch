@@ -5,6 +5,8 @@
 #include <fstream>
 #include <string>
 
+#define OPERANDS @OPERANDS@
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   V@MODULE@* dut = new V@MODULE@;
@@ -21,10 +23,19 @@ int main(int argc, char** argv) {
   std::ifstream fin(vec_path, std::ios::binary);
   std::ofstream fout(res_path, std::ios::binary);
   uint32_t a, b;
+#if OPERANDS == 3
+  uint32_t c;
+#endif
   while (fin.read(reinterpret_cast<char*>(&a), sizeof(a))) {
     if (!fin.read(reinterpret_cast<char*>(&b), sizeof(b))) break;
+#if OPERANDS == 3
+    if (!fin.read(reinterpret_cast<char*>(&c), sizeof(c))) break;
+#endif
     dut->io_a = a;
     dut->io_b = b;
+#if OPERANDS == 3
+    dut->io_c = c;
+#endif
     for (int i = 0; i < rm_count; ++i) {
       dut->io_roundingMode = rm_start + i;
       dut->eval();

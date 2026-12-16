@@ -21,6 +21,9 @@ module tb_fmul;
 
   reg  [W-1:0] a;
   reg  [W-1:0] b;
+`ifdef OPERANDS3
+  reg  [W-1:0] c;
+`endif
   reg  [2:0]   rm;
   reg          tininess;
   wire [W-1:0] res;
@@ -35,10 +38,16 @@ module tb_fmul;
   integer      r;
   reg [W-1:0]  va;
   reg [W-1:0]  vb;
+`ifdef OPERANDS3
+  reg [W-1:0]  vc;
+`endif
 
   `DUT_MODULE dut (
       .io_a(a),
       .io_b(b),
+`ifdef OPERANDS3
+      .io_c(c),
+`endif
       .io_roundingMode(rm),
       .io_tininessMode(tininess),
       .io_res(res),
@@ -48,6 +57,26 @@ module tb_fmul;
       .io_flags_underflow(flag_underflow),
       .io_flags_inexact(flag_inexact)
   );
+
+  task run_modes;
+    begin
+      rm = 3'd0;  // RNE
+      #1;
+      $fdisplay(fout, "%h", res);
+      rm = 3'd1;  // RTZ
+      #1;
+      $fdisplay(fout, "%h", res);
+      rm = 3'd2;  // RUP
+      #1;
+      $fdisplay(fout, "%h", res);
+      rm = 3'd3;  // RDN
+      #1;
+      $fdisplay(fout, "%h", res);
+      rm = 3'd4;  // RNA
+      #1;
+      $fdisplay(fout, "%h", res);
+    end
+  endtask
 
   initial begin
     fin = $fopen("vec.hex", "r");
@@ -62,29 +91,26 @@ module tb_fmul;
     end
 
     tininess = 1'b1;  // after rounding
+`ifdef OPERANDS3
+    while (!$feof(fin)) begin
+      r = $fscanf(fin, "%h %h %h", va, vb, vc);
+      if (r == 3) begin
+        a = va;
+        b = vb;
+        c = vc;
+        run_modes;
+      end
+    end
+`else
     while (!$feof(fin)) begin
       r = $fscanf(fin, "%h %h", va, vb);
       if (r == 2) begin
         a = va;
         b = vb;
-
-        rm = 3'd0;  // RNE
-        #1;
-        $fdisplay(fout, "%h", res);
-        rm = 3'd1;  // RTZ
-        #1;
-        $fdisplay(fout, "%h", res);
-        rm = 3'd2;  // RUP
-        #1;
-        $fdisplay(fout, "%h", res);
-        rm = 3'd3;  // RDN
-        #1;
-        $fdisplay(fout, "%h", res);
-        rm = 3'd4;  // RNA
-        #1;
-        $fdisplay(fout, "%h", res);
+        run_modes;
       end
     end
+`endif
 
     $fclose(fin);
     $fclose(fout);

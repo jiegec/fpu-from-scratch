@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run FMul/FAdd implementations against Berkeley TestFloat vectors.
+"""Run FPU implementations against Berkeley TestFloat vectors.
 
 TestFloat's `testfloat_gen` produces f16/f32 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
@@ -19,6 +19,9 @@ Domains:
   fmul.fudian: same result domain as fmul.v5; fixed after-rounding tininess.
   fmul.hardfloat: same result domain as fmul.v5; both before/after tininess.
   fadd.v1: positive normal operands, RTZ, normal results only.
+  fmuladd.v1: full domain and all five rounding modes; flags are compared
+      under Verilator.
+  fdiv.v1: positive normal operands, RTZ, normal results only.
 
 Examples:
   scripts/sim/build_testfloat.sh
@@ -38,7 +41,10 @@ import check_ref as base
 import fp_ref as ref
 from versions import family_info, version_key
 
-PROFILES = {**base.MUL_VERSIONS, **base.FADD_VERSIONS}
+PROFILES = {
+    **base.MUL_VERSIONS, **base.FADD_VERSIONS,
+    **base.FMULADD_VERSIONS, **base.FDIV_VERSIONS,
+}
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -80,64 +86,102 @@ def find_binary(path):
 
 def generate(binary, fmt_name, mode, n, seed, level, tininess, op="mul"):
     tf_fmt = TF_FORMATS[fmt_name]
+    operands = family_info(op)["operands"]
+    fields = operands + 2
+    function = f"{tf_fmt}_{family_info(op)['testfloat_op']}"
     cmd = [
         str(binary),
         f"-{tf_fmt}",
         f"-r{TF_ROUND[mode]}",
-        "-n",
-        str(n),
         "-seed",
         str(seed),
-        "-level",
-        str(level),
         f"-tininess{tininess}",
-        f"{tf_fmt}_{family_info(op)['testfloat_op']}",
     ]
-    cp = subprocess.run(cmd, text=True, capture_output=True)
-    if cp.returncode != 0:
-        print(cp.stdout)
-        print(cp.stderr)
-        raise SystemExit(
-            f"testfloat_gen failed for {fmt_name}/{mode} "
-            f"(TestFloat requires at least 46464 cases at level 1)"
-        )
+    # Exhaustive mulAdd vectors are enormous (more than six million level-1
+    # cases), so stream an endless level-2 sequence and stop at the requested
+    # count.  Two-operand operations still use TestFloat's exhaustive mode.
+    stream = operands == 3
+    if stream:
+        cmd.append("-forever")
+    else:
+        cmd += ["-n", str(n), "-level", str(level)]
+    cmd.append(function)
 
     rows = []
-    for line in cp.stdout.splitlines():
+
+    def parse(line):
         f = line.split()
-        if len(f) != 4:
-            continue
+        if len(f) != fields:
+            return None
         try:
-            rows.append((int(f[0], 16), int(f[1], 16),
-                         int(f[2], 16), int(f[3], 16)))
+            return (
+                tuple(int(x, 16) for x in f[:operands]),
+                int(f[operands], 16),
+                int(f[operands + 1], 16),
+            )
         except ValueError:
-            continue
+            return None
+
+    if stream:
+        proc = subprocess.Popen(
+            cmd, text=True, bufsize=1,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        for line in proc.stdout:
+            row = parse(line)
+            if row is not None:
+                rows.append(row)
+                if len(rows) >= n:
+                    break
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        stderr = proc.stderr.read()
+        if len(rows) < n:
+            print(stderr)
+            raise SystemExit(
+                f"testfloat_gen failed for {fmt_name}/{mode} "
+                f"(wanted {n} cases, got {len(rows)})"
+            )
+    else:
+        cp = subprocess.run(cmd, text=True, capture_output=True)
+        if cp.returncode != 0:
+            print(cp.stdout)
+            print(cp.stderr)
+            raise SystemExit(
+                f"testfloat_gen failed for {fmt_name}/{mode} "
+                f"(TestFloat requires at least 46464 cases at level 1)"
+            )
+        for line in cp.stdout.splitlines():
+            row = parse(line)
+            if row is not None:
+                rows.append(row)
     return rows
 
 
-def in_domain(version, f, a, b, z, flags):
+def in_domain(version, f, operands, z, flags):
     profile = PROFILES[version]
-    ka, sa = ref.classify(a, f)[:2]
-    kb, sb = ref.classify(b, f)[:2]
+    classified = [ref.classify(x, f) for x in operands]
+    kinds = [item[0] for item in classified]
     kz = ref.classify(z, f)[0]
 
-    if profile.get("op") == "fadd":
-        if ka not in profile["input_kinds"] or kb not in profile["input_kinds"]:
-            return False
-        if profile.get("positive_normal") and (
-                ka != "normal" or kb != "normal" or sa or sb):
-            return False
-        if flags & FLAG_OVERFLOW and "overflow" not in profile["output_cats"]:
-            return False
-        return kz in profile["output_cats"]
+    if any(kind not in profile["input_kinds"] for kind in kinds):
+        return False
+    if profile.get("positive_normal") and any(
+        item[0] != "normal" or item[1] != 0 for item in classified
+    ):
+        return False
+    if flags & FLAG_OVERFLOW and "overflow" not in profile["output_cats"]:
+        return False
 
-    if profile["normal_only"]:
+    if profile.get("op") == "fmul" and profile["normal_only"]:
         # normal operands, and an exact product that is normal
-        if ka != "normal" or kb != "normal":
+        if any(kind != "normal" for kind in kinds):
             return False
-        if flags & FLAG_OVERFLOW:
-            return False
-        k = ref.product_exponent(a, b, f)
+        k = ref.product_exponent(operands[0], operands[1], f)
         eMin = 1 - f["bias"]
         eMax = (1 << f["eBits"]) - 2 - f["bias"]
         if k is None or not (eMin <= k < eMax):
@@ -145,15 +189,9 @@ def in_domain(version, f, a, b, z, flags):
         return kz == "normal"
 
     if profile["full_domain"]:
-        # V4+ handle every input class and every result category.
         return True
 
-    # v3: normal/subnormal operands, no overflow; zero/subnormal results ok
-    if ka not in ("normal", "subnormal") or kb not in ("normal", "subnormal"):
-        return False
-    if flags & FLAG_OVERFLOW:
-        return False
-    return kz in ("normal", "subnormal", "zero")
+    return kz in profile["output_cats"]
 
 
 def is_nan_bits(raw, f):
@@ -172,10 +210,14 @@ def same_result(version, f, got, expect):
     return False
 
 
-def example(f, a, b, mode, dut, expect, flags):
+def example(f, operands, mode, dut, expect, flags):
     w = f["width"] // 4
+    prefix = " ".join(
+        f"{name}=0x{x:0{w}x}"
+        for name, x in zip(("a", "b", "c"), operands)
+    )
     return (
-        f"a=0x{a:0{w}x} b=0x{b:0{w}x} {mode}: "
+        f"{prefix} {mode}: "
         f"dut=0x{dut:0{w}x} ref=0x{expect:0{w}x} flags=0x{flags:02x}"
     )
 
@@ -189,7 +231,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
         kept = rows
     else:
         kept = [r for r in rows if in_domain(version, f, *r)]
-    vecs = [(a, b) for a, b, _, _ in kept]
+    vecs = [operands for operands, _, _ in kept]
     single_mode = base.SIMULATOR == "verilator"
     use_flags = single_mode and compare_flags
     if single_mode:
@@ -205,7 +247,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
     flag_bad = 0
     mode_diff = 0
     examples = []
-    for i, (a, b, z, flags) in enumerate(kept):
+    for i, (operands, z, flags) in enumerate(kept):
         if (not single_mode and PROFILES[version]["rtz_only"]
                 and len(set(hw[i])) != 1):
             mode_diff += 1
@@ -213,7 +255,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
         if not same_result(version, f, got, z):
             bad += 1
             if len(examples) < max_examples:
-                examples.append(example(f, a, b, mode, got, z, flags))
+                examples.append(example(f, operands, mode, got, z, flags))
         if use_flags:
             got_flags = hw[i][1]
             expected_flags = flags & 0x1f
@@ -221,8 +263,10 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
                 flag_bad += 1
                 if len(examples) < max_examples:
                     examples.append(
-                        f"flags a=0x{a:0{f['width']//4}x} "
-                        f"b=0x{b:0{f['width']//4}x} {mode}: "
+                        "flags " + " ".join(
+                            f"{name}=0x{x:0{f['width']//4}x}"
+                            for name, x in zip(("a", "b", "c"), operands)
+                        ) + f" {mode}: "
                         f"dut=0x{got_flags:02x} ref=0x{expected_flags:02x}"
                     )
 

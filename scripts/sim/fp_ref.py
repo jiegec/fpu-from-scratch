@@ -364,6 +364,98 @@ def _same_rounded_mag(M, E, mag, f):
     return M == (full << (e - E))
 
 
+def _overflow_mag(mode, sign, f):
+    """Magnitude of the overflow result for a rounding mode."""
+    if (
+        mode in ("rne", "rna")
+        or (mode == "ru" and sign == 0)
+        or (mode == "rd" and sign == 1)
+    ):
+        return ((1 << f["eBits"]) - 1) << f["mBits"]
+    return (
+        (((1 << f["eBits"]) - 2) << f["mBits"])
+        | ((1 << f["mBits"]) - 1)
+    )
+
+
+def _floor_log2_ratio(num, den):
+    """Return floor(log2(num / den)) for positive integers."""
+    diff = num.bit_length() - den.bit_length()
+    if diff >= 0:
+        if num >= (den << diff):
+            return diff
+    elif (num << -diff) >= den:
+        return diff
+    return diff - 1
+
+
+def _ratio_should_inc(mode, sign, q, rem, den):
+    """Rounding decision for an exact quotient q + rem/den."""
+    if rem == 0:
+        return False
+    if mode == "rz":
+        return False
+    if mode == "ru":
+        return sign == 0
+    if mode == "rd":
+        return sign == 1
+    twice = rem << 1
+    if mode == "rna":
+        return twice >= den
+    return twice > den or (twice == den and (q & 1) == 1)
+
+
+def round_ratio(num, den, E, f, mode, sign):
+    """Round the exact value (num / den) * 2**E into format f.
+
+    Returns (status, magnitude_bits, inexact, tiny_before, tiny_after), where
+    status is "ok" or "overflow".
+    """
+    assert num > 0 and den > 0
+    mBits, bias = f["mBits"], f["bias"]
+    eMin = 1 - bias
+    eMax = (1 << f["eBits"]) - 2 - bias
+    k = E + _floor_log2_ratio(num, den)
+
+    if k > eMax:
+        return "overflow", _overflow_mag(mode, sign, f), True, False, False
+
+    if k >= eMin:
+        p = mBits + 1
+        shift = E + p - 1 - k
+        if shift >= 0:
+            q, rem = divmod(num << shift, den)
+            denom = den
+        else:
+            denom = den << -shift
+            q, rem = divmod(num, denom)
+        if _ratio_should_inc(mode, sign, q, rem, denom):
+            q += 1
+        if q == (1 << p):
+            q >>= 1
+            k += 1
+            if k > eMax:
+                return (
+                    "overflow", _overflow_mag(mode, sign, f), True,
+                    False, False,
+                )
+        mag = ((k + bias) << mBits) | (q - (1 << mBits))
+        return "ok", mag, rem != 0, False, False
+
+    # Subnormal result: round onto the fixed quantum 2**(eMin - mBits).
+    shift = E - eMin + mBits
+    if shift >= 0:
+        q, rem = divmod(num << shift, den)
+        denom = den
+    else:
+        denom = den << -shift
+        q, rem = divmod(num, denom)
+    if _ratio_should_inc(mode, sign, q, rem, denom):
+        q += 1
+    tiny_after = q < (1 << mBits)
+    return "ok", q, rem != 0, True, tiny_after
+
+
 def add_flags(ra, rb, f, mode, tininess="after"):
     """Return (invalid, overflow, underflow, inexact) for one FP add."""
     kind_a, sign_a = classify(ra, f)[:2]
@@ -415,6 +507,188 @@ def add_flags(ra, rb, f, mode, tininess="after"):
     tiny = tiny_after if tininess == "after" else tiny_before
     underflow = tiny and inexact
     return (False, False, underflow, inexact)
+
+
+def _fma_core(ra, rb, rc, f, mode, tininess="after"):
+    """Exact FMA result and flags for one rounding mode."""
+    ca = classify(ra, f)
+    cb = classify(rb, f)
+    cc = classify(rc, f)
+    kind_a, sign_a = ca[0], ca[1]
+    kind_b, sign_b = cb[0], cb[1]
+    kind_c, sign_c = cc[0], cc[1]
+    any_nan = kind_a == "nan" or kind_b == "nan" or kind_c == "nan"
+    any_snan = is_snan(ra, f) or is_snan(rb, f) or is_snan(rc, f)
+    invalid_mul = (kind_a == "inf" and kind_b == "zero") or (
+        kind_a == "zero" and kind_b == "inf"
+    )
+    res_sign = sign_a ^ sign_b
+
+    if any_nan:
+        flags = (any_snan or invalid_mul, False, False, False)
+        return "nan", nan_bits(f), flags
+    if invalid_mul:
+        return "nan", nan_bits(f), (True, False, False, False)
+
+    if kind_a == "inf" or kind_b == "inf":
+        if kind_c == "inf":
+            if res_sign == sign_c:
+                return "inf", inf_bits(res_sign, f), (False, False, False, False)
+            return "nan", nan_bits(f), (True, False, False, False)
+        return "inf", inf_bits(res_sign, f), (False, False, False, False)
+    if kind_c == "inf":
+        return "inf", inf_bits(sign_c, f), (False, False, False, False)
+
+    product_zero = kind_a == "zero" or kind_b == "zero"
+    if product_zero:
+        if kind_c == "zero":
+            if res_sign == sign_c:
+                out_sign = res_sign
+            else:
+                out_sign = 1 if mode == "rd" else 0
+            return (
+                "zero", zero_bits(out_sign, f),
+                (False, False, False, False),
+            )
+        return kind_c, rc, (False, False, False, False)
+
+    Ma, Ea = finite_me(ra, f)
+    Mb, Eb = finite_me(rb, f)
+    Mp, Ep = Ma * Mb, Ea + Eb
+    if kind_c == "zero":
+        sign, M, E = res_sign, Mp, Ep
+    else:
+        Mc, Ec = finite_me(rc, f)
+        common = min(Ep, Ec)
+        product_term = Mp << (Ep - common)
+        addend_term = Mc << (Ec - common)
+        if res_sign == 0:
+            exact = product_term
+        else:
+            exact = -product_term
+        if sign_c == 0:
+            exact += addend_term
+        else:
+            exact -= addend_term
+        if exact == 0:
+            out_sign = 1 if mode == "rd" else 0
+            return (
+                "zero", zero_bits(out_sign, f),
+                (False, False, False, False),
+            )
+        sign = 1 if exact < 0 else 0
+        M, E = abs(exact), common
+
+    status, mag = round_mag(M, E, f, mode, sign)
+    bits = (sign << (f["width"] - 1)) | (mag << f["pad"])
+    if status == "overflow":
+        return (
+            "overflow", bits, (False, True, False, True)
+        )
+
+    inexact = not _same_rounded_mag(M, E, mag, f)
+    eMin = 1 - f["bias"]
+    tiny_before = (E + M.bit_length() - 1) < eMin
+    tiny_after = _cat_from_mag(mag, f) in ("subnormal", "zero")
+    tiny = tiny_after if tininess == "after" else tiny_before
+    underflow = tiny and inexact
+    return (
+        _cat_from_mag(mag, f), bits,
+        (False, False, underflow, inexact),
+    )
+
+
+def ieee_fma_modes(ra, rb, rc, f, modes):
+    """Exact IEEE-754 fused multiply-add for all rounding modes."""
+    return [
+        (cat, bits)
+        for cat, bits, _ in (
+            _fma_core(ra, rb, rc, f, mode) for mode in modes
+        )
+    ]
+
+
+def fma_flags(ra, rb, rc, f, mode, tininess="after"):
+    """Return (invalid, overflow, underflow, inexact) for one FMA."""
+    return _fma_core(ra, rb, rc, f, mode, tininess)[2]
+
+
+def _div_core(ra, rb, f, mode, tininess="after"):
+    """Exact division result and flags for one rounding mode."""
+    ca = classify(ra, f)
+    cb = classify(rb, f)
+    kind_a, sign_a = ca[0], ca[1]
+    kind_b, sign_b = cb[0], cb[1]
+    sign = sign_a ^ sign_b
+    any_nan = kind_a == "nan" or kind_b == "nan"
+    any_snan = is_snan(ra, f) or is_snan(rb, f)
+
+    if any_nan:
+        return (
+            "nan", nan_bits(f),
+            (any_snan, False, False, False, False),
+        )
+    if (kind_a == "inf" and kind_b == "inf") or (
+        kind_a == "zero" and kind_b == "zero"
+    ):
+        return (
+            "nan", nan_bits(f),
+            (True, False, False, False, False),
+        )
+    if kind_a == "inf":
+        return (
+            "inf", inf_bits(sign, f),
+            (False, False, False, False, False),
+        )
+    if kind_b == "inf":
+        return (
+            "zero", zero_bits(sign, f),
+            (False, False, False, False, False),
+        )
+    if kind_b == "zero":
+        return (
+            "inf", inf_bits(sign, f),
+            (False, True, False, False, False),
+        )
+    if kind_a == "zero":
+        return (
+            "zero", zero_bits(sign, f),
+            (False, False, False, False, False),
+        )
+
+    Ma, Ea = finite_me(ra, f)
+    Mb, Eb = finite_me(rb, f)
+    status, mag, inexact, tiny_before, tiny_after = round_ratio(
+        Ma, Mb, Ea - Eb, f, mode, sign
+    )
+    bits = (sign << (f["width"] - 1)) | (mag << f["pad"])
+    if status == "overflow":
+        return (
+            "overflow", bits,
+            (False, False, True, False, True),
+        )
+    tiny = tiny_after if tininess == "after" else tiny_before
+    underflow = tiny and inexact
+    return (
+        _cat_from_mag(mag, f), bits,
+        (False, False, False, underflow, inexact),
+    )
+
+
+def ieee_div_modes(ra, rb, f, modes):
+    """Exact IEEE-754 division for all rounding modes."""
+    return [
+        (cat, bits)
+        for cat, bits, _ in (
+            _div_core(ra, rb, f, mode) for mode in modes
+        )
+    ]
+
+
+def div_flags(ra, rb, f, mode, tininess="after"):
+    """Return (invalid, divideByZero, overflow, underflow, inexact)."""
+    return _div_core(ra, rb, f, mode, tininess)[2]
+
 
 def ieee_add_modes(ra, rb, f, modes):
     """Exact IEEE-754 addition for all input classes and rounding modes."""
