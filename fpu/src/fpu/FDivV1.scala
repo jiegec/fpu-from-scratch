@@ -10,7 +10,7 @@ import chisel3.experimental.prefix
   * and underflow are outside the supported domain and are not handled.
   */
 class FDivV1(val fmt: FloatFmt) extends RawModule {
-  val io = IO(new FAddIO(fmt))
+  val io = IO(new FDivIO(fmt))
 
   val step1 = prefix("step1") {
     new {
