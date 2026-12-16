@@ -18,9 +18,9 @@ Examples:
   python3 scripts/sim/formal_fp.py --version fmul.v1 --format fp16 --timeout 300
   python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format bf16
   python3 scripts/sim/formal_fp.py --version fmul.v9 --format fp16 \
-      --solver bitwuzla --cases --jobs 24 --timeout 30
+      --solver bitwuzla --jobs 24 --timeout 30
   python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format fp16 \
-      --solver bitwuzla --cases --jobs 24 --timeout 30
+      --solver bitwuzla --jobs 24 --timeout 30
   python3 scripts/sim/formal_fp.py --version fdiv.v1 --format bf16
 """
 
@@ -465,7 +465,7 @@ def _leading_constraints(fmt, raw, k):
     return "".join(lines)
 
 
-def _run_case_query(name, query, workdir, args):
+def _run_case_query(name, query, workdir, args, timeout):
     path = workdir / f"{name}.smt2"
     path.write_text(query)
     if args.solver == "bitwuzla":
@@ -478,7 +478,7 @@ def _run_case_query(name, query, workdir, args):
     try:
         cp = subprocess.run(
             cmd, cwd=ROOT, text=True, capture_output=True,
-            timeout=args.timeout,
+            timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return "timeout", path
@@ -501,7 +501,7 @@ def _verdict_priority(verdict):
     }.get(verdict, 0)
 
 
-def _run_batch(tasks, base, workdir, args):
+def _run_batch(tasks, base, workdir, args, timeout):
     """Run (parent, query_name, constraints, mode) queries in parallel."""
     if not tasks:
         return []
@@ -514,7 +514,7 @@ def _run_batch(tasks, base, workdir, args):
             parent, query_name, constraints, mode = task
             fut = pool.submit(
                 _run_case_query, query_name,
-                _case_query(base, constraints), workdir, args,
+                _case_query(base, constraints), workdir, args, timeout,
             )
             futures_map[fut] = task
         for fut in concurrent.futures.as_completed(futures_map):
@@ -541,6 +541,13 @@ def _case_base_query(family, version, fmt_name, smt2, module, fmt,
     return make_div_query(
         version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
     )
+
+
+def cases_eligible(version):
+    family, local = split_version(version)
+    if family == "fmuladd":
+        return True
+    return family in ("fmul", "fadd", "fdiv") and int(local[1:]) >= 4
 
 
 def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
@@ -594,12 +601,15 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
         f"    {len(direct_cases)} direct cases, {args.jobs} jobs",
         flush=True,
     )
+    # Direct pattern queries are only a fast path; give up earlier than the
+    # full solver timeout so hard patterns move to the split stages quickly.
+    direct_timeout = min(args.timeout, 60)
     direct_results = _run_batch(
         [
             (name, f"direct_{name}", constraints, "direct")
             for name, constraints in direct_cases
         ],
-        base, workdir, args,
+        base, workdir, args, direct_timeout,
     )
     final = {}
     info = {}
@@ -645,7 +655,7 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
         )
         by_parent = {}
         for name, constraints, mode, verdict, path in _run_batch(
-            split_tasks, base, workdir, args
+            split_tasks, base, workdir, args, args.timeout
         ):
             by_parent.setdefault(name, []).append(
                 (constraints, mode, verdict, path)
@@ -689,7 +699,7 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
         )
         by_parent = {}
         for name, _, _, verdict, path in _run_batch(
-            rm_tasks, base, workdir, args
+            rm_tasks, base, workdir, args, args.timeout
         ):
             by_parent.setdefault(name, []).append((verdict, path))
         for name, items in by_parent.items():
@@ -871,7 +881,12 @@ def main():
                     help="version name, e.g. fmul.v1, fadd.v1, fmuladd.v1, "
                          "or fdiv.v1 (default: all)")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
-    ap.add_argument("--timeout", type=int, default=120, help="Z3 timeout in seconds")
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=120,
+        help="solver timeout in seconds (direct case queries cap at 60s)",
+    )
     ap.add_argument("--solver", choices=["z3", "bitwuzla"], default="z3")
     ap.add_argument(
         "--sat-solver",
@@ -884,17 +899,26 @@ def main():
         choices=["auto", "normal-band", "normal-operands"],
         default="auto",
     )
-    ap.add_argument(
-        "--cases", "--fma-cases",
+    cases_group = ap.add_mutually_exclusive_group()
+    cases_group.add_argument(
+        "--cases",
         dest="cases",
         action="store_true",
-        help="prove full-domain versions by splitting all input classes",
+        default=None,
+        help="prove full-domain versions by splitting all input classes "
+             "(default under Bitwuzla when --domain is not set)",
+    )
+    cases_group.add_argument(
+        "--no-cases",
+        dest="cases",
+        action="store_false",
+        help="use one full-domain query instead of case splitting",
     )
     ap.add_argument(
         "--jobs",
         type=int,
-        default=min(12, os.cpu_count() or 1),
-        help="parallel queries for --cases (default: up to 12)",
+        default=min(24, os.cpu_count() or 1),
+        help="parallel queries for case splitting (default: up to 24)",
     )
     ap.add_argument("--yosys", default="yosys")
     ap.add_argument("--z3", default="z3")
@@ -912,28 +936,27 @@ def main():
         if args.version not in all_versions:
             ap.error(f"unknown version: {args.version}")
         versions = [args.version]
-    if args.cases:
+    if args.cases is True:
         if args.domain != "auto":
             ap.error("--cases cannot be combined with --domain")
         for v in versions:
-            family, local = split_version(v)
-            if family == "fmuladd":
-                continue
-            if (
-                family in ("fmul", "fadd", "fdiv")
-                and int(local[1:]) >= 4
-            ):
-                continue
-            ap.error(
-                "--cases supports fmuladd and fmul/fadd/fdiv v4+ "
-                f"(unsupported: {v})"
-            )
+            if not cases_eligible(v):
+                ap.error(
+                    "--cases supports fmuladd and fmul/fadd/fdiv v4+ "
+                    f"(unsupported: {v})"
+                )
     fmt_name = args.format
     failures = 0
     for version in versions:
         smt2, module, fmt = build_smt2(version, fmt_name, args.yosys)
         family, local = split_version(version)
-        if args.cases:
+        use_cases = args.cases is True or (
+            args.cases is None
+            and args.solver == "bitwuzla"
+            and args.domain == "auto"
+            and cases_eligible(version)
+        )
+        if use_cases:
             verdict, details = run_cases(
                 version, fmt_name, smt2, module, fmt, args, fp_eq
             )
@@ -989,7 +1012,9 @@ def main():
         elif family == "fmuladd":
             scope = "full"
         elif family == "fdiv":
-            scope = "supported-domain"
+            scope = (
+                "full" if int(local[1:]) >= 4 else "supported-domain"
+            )
         elif int(local[1:]) >= 4:
             scope = "full"
         elif local == "v3":
