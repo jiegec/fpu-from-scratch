@@ -436,6 +436,17 @@ def _floor_log2_ratio(num, den):
     return diff - 1
 
 
+def quotient_exponent(ra, rb, f):
+    """Exponent of the exact quotient, or None for special inputs."""
+    va = finite_me(ra, f)
+    vb = finite_me(rb, f)
+    if va is None or vb is None:
+        return None
+    Ma, Ea = va
+    Mb, Eb = vb
+    return Ea - Eb + _floor_log2_ratio(Ma, Mb)
+
+
 def _ratio_should_inc(mode, sign, q, rem, den):
     """Rounding decision for an exact quotient q + rem/den."""
     if rem == 0:

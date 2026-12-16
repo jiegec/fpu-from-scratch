@@ -180,6 +180,17 @@ def in_domain(version, f, operands, z, flags):
             return False
         return kz == "normal"
 
+    if profile.get("op") == "fdiv" and profile["normal_only"]:
+        # normal operands, and an exact quotient that is normal
+        if any(kind != "normal" for kind in kinds):
+            return False
+        k = ref.quotient_exponent(operands[0], operands[1], f)
+        eMin = 1 - f["bias"]
+        eMax = (1 << f["eBits"]) - 2 - f["bias"]
+        if k is None or not (eMin <= k <= eMax):
+            return False
+        return kz == "normal"
+
     if profile["full_domain"]:
         return True
 

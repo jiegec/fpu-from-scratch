@@ -193,7 +193,7 @@ def _fdiv_profile(version):
                       "overflow"} if full else
                      {"normal", "subnormal", "zero"} if n >= 3 else
                      {"normal"}),
-        normal_only=False,
+        normal_only=n <= 2,
         mode_invariant=n == 1,
         rtz_only=n == 1,
         subnormal_vectors=n >= 3,
@@ -870,6 +870,11 @@ def evaluate(profile, f, vecs, hw, max_examples):
         elif op == "fmuladd":
             refs = ref.ieee_fma_modes(vec[0], vec[1], vec[2], f, modes)
         elif op == "fdiv":
+            if profile["normal_only"]:
+                k = ref.quotient_exponent(vec[0], vec[1], f)
+                if k is None or not (eMin <= k <= eMax):
+                    res["skipped_vec"] += 1
+                    continue
             refs = ref.ieee_div_modes(vec[0], vec[1], f, modes)
         else:
             if profile["normal_only"]:
