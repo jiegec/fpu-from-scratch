@@ -42,6 +42,7 @@ object FDiv {
       fmt => new FDivV1(fmt),
       fmt => new FDivV2(fmt),
       fmt => new FDivV3(fmt),
+      fmt => new FDivV4(fmt),
     )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/
