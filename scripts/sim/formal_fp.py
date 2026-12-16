@@ -36,6 +36,8 @@ FMulAdd and FDiv domains:
   fdiv.v2:    normal operands of either sign, exact quotient in the same
               range, and all five rounding modes.  The result must be
               normal for the selected rounding mode.
+  fdiv.v4+:   full input domain (normal, subnormal, zero, infinity, NaN) and
+              all five rounding modes.  NaN results are compared by isNaN.
 
 Notes:
   * bf16 is tractable with Z3 4.13; the full V4/V5 bf16 proof succeeds.
@@ -49,6 +51,13 @@ Notes:
   * `--domain normal-operands` keeps every operand normal with arbitrary
     exponents and no restriction on the result.  For fmuladd this excludes
     only subnormal/zero/infinity/NaN inputs.
+  * `--cases` (also accepted as `--fma-cases`) proves a full-domain
+    implementation by splitting the input classes into any-NaN,
+    no-NaN-with-infinity, and the finite normal/subnormal/zero patterns
+    (9 for two operands, 27 for fmuladd).  Finite patterns with subnormal
+    operands that do not finish directly are split by the leading-one
+    position of every subnormal mantissa.  This supports fmul/fadd/fdiv v4+
+    and fmuladd.
   * For fdiv.v1/v2, an overflow that rounds toward zero produces the
     largest finite normal number, so `fp.isNormal ref` alone does not
     exclude overflow.  The query constrains the exact quotient range from
@@ -63,12 +72,19 @@ Examples:
   python3 scripts/sim/formal_fp.py --format bf16 --version fmul.v4
   python3 scripts/sim/formal_fp.py --version fmul.v1 --format fp16 --timeout 300
   python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format bf16
+  python3 scripts/sim/formal_fp.py --version fmul.v9 --format fp16 \
+      --solver bitwuzla --cases --jobs 24 --timeout 30
+  python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format fp16 \
+      --solver bitwuzla --cases --jobs 24 --timeout 30
   python3 scripts/sim/formal_fp.py --version fdiv.v1 --format bf16
 """
 
 import argparse
+import concurrent.futures
+import os
 import subprocess
 import sys
+from itertools import product
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -463,6 +479,243 @@ def make_fma_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
     return q
 
 
+CASE_CLASS_PRED = {
+    "N": "fp.isNormal",
+    "S": "fp.isSubnormal",
+    "Z": "fp.isZero",
+}
+CASE_FP_NAMES = {
+    "fmul": ("fa", "fb"),
+    "fadd": ("fa", "fb"),
+    "fdiv": ("fa", "fb"),
+    "fmuladd": ("fa", "fb", "fc"),
+}
+CASE_RAW_NAMES = {
+    "fmul": ("a", "b"),
+    "fadd": ("a", "b"),
+    "fdiv": ("a", "b"),
+    "fmuladd": ("a", "b", "c"),
+}
+
+
+def _case_query(base, constraints):
+    check = "(check-sat)\n"
+    assert check in base
+    return base.replace(check, constraints + check, 1)
+
+
+def _leading_constraints(fmt, raw, k):
+    """Assert that raw's mantissa has its highest set bit at position k."""
+    m_bits = fmt["sBits"] - 1
+    pad = fmt["width"] - fmt["eBits"] - fmt["sBits"]
+    hi = pad + m_bits - 1
+    lo = pad + k
+    lines = []
+    if k < m_bits - 1:
+        zeros = "0" * (m_bits - 1 - k)
+        lines.append(
+            f"(assert (= ((_ extract {hi} {lo + 1}) {raw}) #b{zeros}))\n"
+        )
+    lines.append(f"(assert (= ((_ extract {lo} {lo}) {raw}) #b1))\n")
+    return "".join(lines)
+
+
+def _run_case_query(name, query, workdir, args):
+    path = workdir / f"{name}.smt2"
+    path.write_text(query)
+    if args.solver == "bitwuzla":
+        cmd = [
+            args.bitwuzla, "--lang", "smt2",
+            "--sat-solver", args.sat_solver, str(path),
+        ]
+    else:
+        cmd = [args.z3, "-smt2", str(path)]
+    try:
+        cp = subprocess.run(
+            cmd, cwd=ROOT, text=True, capture_output=True,
+            timeout=args.timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return "timeout", path
+    lines = cp.stdout.strip().splitlines()
+    verdict = lines[0].strip() if lines else "error"
+    if verdict == "sat" and "an invalid model was generated" in (
+        cp.stdout + cp.stderr
+    ):
+        verdict = "sat-invalid"
+    return verdict, path
+
+
+def _verdict_priority(verdict):
+    return {
+        "sat": 4,
+        "error": 3,
+        "sat-invalid": 2,
+        "timeout": 1,
+        "unknown": 1,
+    }.get(verdict, 0)
+
+
+def _case_base_query(family, version, fmt_name, smt2, module, fmt,
+                     timeout_ms, fp_eq):
+    if family == "fmul":
+        return make_query(
+            version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
+        )
+    if family == "fadd":
+        return make_add_query(
+            version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
+        )
+    if family == "fmuladd":
+        return make_fma_query(
+            version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
+        )
+    return make_div_query(
+        version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
+    )
+
+
+def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
+    """Prove a full-domain implementation by splitting all input classes.
+
+    Any NaN, no-NaN-with-infinity, and all finite normal/subnormal/zero
+    patterns are checked as separate queries.  Patterns containing subnormal
+    operands that do not finish directly are split by the leading-one
+    position of every subnormal mantissa.  Returns (verdict, detail_lines),
+    where verdict is PROVEN, SAT, ERROR, or UNKNOWN.
+    """
+    family, _ = split_version(version)
+    fp_names = CASE_FP_NAMES[family]
+    raw_names = CASE_RAW_NAMES[family]
+    base = _case_base_query(
+        family, version, fmt_name, smt2, module, fmt,
+        args.timeout * 1000, fp_eq,
+    )
+    # Let the subprocess timeout control each case query.
+    base = base.replace(
+        f"(set-option :timeout {args.timeout * 1000})\n", ""
+    )
+    if args.solver == "z3":
+        base = base.replace(
+            "(set-logic ALL)\n",
+            "(set-logic ALL)\n(set-option :model_validate true)\n",
+            1,
+        )
+    workdir = OUT / "cases"
+    workdir.mkdir(parents=True, exist_ok=True)
+
+    nan_terms = " ".join(f"(fp.isNaN {fp})" for fp in fp_names)
+    not_nan = " ".join(f"(not (fp.isNaN {fp}))" for fp in fp_names)
+    inf_terms = " ".join(f"(fp.isInfinite {fp})" for fp in fp_names)
+    direct_cases = [
+        ("nan", f"(assert (or {nan_terms}))\n"),
+        ("inf", f"(assert (and {not_nan} (or {inf_terms})))\n"),
+    ]
+    finite_classes = list(product("NSZ", repeat=len(fp_names)))
+    finite_names = {"".join(classes) for classes in finite_classes}
+    for classes in finite_classes:
+        tag = "".join(classes)
+        constraints = "".join(
+            f"(assert ({CASE_CLASS_PRED[cls]} {fp}))\n"
+            for cls, fp in zip(classes, fp_names)
+        )
+        direct_cases.append((tag, constraints))
+
+    print(
+        f"    {len(direct_cases)} direct cases, {args.jobs} jobs",
+        flush=True,
+    )
+    results = {}
+    futures_map = {}
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=args.jobs
+    ) as pool:
+        for name, constraints in direct_cases:
+            fut = pool.submit(
+                _run_case_query, f"direct_{name}",
+                _case_query(base, constraints), workdir, args,
+            )
+            futures_map[fut] = name
+        for fut in concurrent.futures.as_completed(futures_map):
+            results[futures_map[fut]] = list(fut.result())
+
+    pending = []
+    for name, constraints in direct_cases:
+        verdict = results[name][0]
+        classes = name if name in finite_names else None
+        if verdict in ("unsat", "sat", "error"):
+            continue
+        if classes is None or "S" not in classes:
+            continue
+        pending.append((name, constraints, classes))
+
+    split_jobs = []
+    m_bits = fmt["sBits"] - 1
+    for name, constraints, classes in pending:
+        sub_indices = [i for i, cls in enumerate(classes) if cls == "S"]
+        for positions in product(range(m_bits), repeat=len(sub_indices)):
+            extra = constraints
+            for idx, k in zip(sub_indices, positions):
+                extra += _leading_constraints(
+                    fmt, raw_names[idx], k
+                )
+            pos_tag = "_".join(
+                f"{raw_names[idx]}{k}"
+                for idx, k in zip(sub_indices, positions)
+            )
+            split_jobs.append((name, f"split_{name}_{pos_tag}", extra))
+
+    split_bad = {}
+    if split_jobs:
+        print(f"    {len(split_jobs)} leading-bit split queries", flush=True)
+        futures_map = {}
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=args.jobs
+        ) as pool:
+            for name, query_name, extra in split_jobs:
+                fut = pool.submit(
+                    _run_case_query, query_name,
+                    _case_query(base, extra), workdir, args,
+                )
+                futures_map[fut] = name
+            for fut in concurrent.futures.as_completed(futures_map):
+                name = futures_map[fut]
+                verdict, path = fut.result()
+                if verdict == "unsat":
+                    continue
+                prev = split_bad.get(name)
+                if prev is None or (
+                    _verdict_priority(verdict) > _verdict_priority(prev[0])
+                ):
+                    split_bad[name] = (verdict, path)
+        for name, _, classes in pending:
+            n_split = m_bits ** sum(cls == "S" for cls in classes)
+            verdict, path = split_bad.get(name, ("unsat", None))
+            results[name] = [verdict, path, f"split {n_split}"]
+
+    verdicts = [results[name][0] for name, _ in direct_cases]
+    details = []
+    if all(verdict == "unsat" for verdict in verdicts):
+        return "PROVEN", details
+    if any(verdict == "sat" for verdict in verdicts):
+        overall = "SAT"
+    elif any(
+        verdict not in
+        ("unsat", "sat", "timeout", "unknown", "sat-invalid")
+        for verdict in verdicts
+    ):
+        overall = "ERROR"
+    else:
+        overall = "UNKNOWN"
+    for name, _ in direct_cases:
+        result = results[name]
+        if result[0] == "unsat":
+            continue
+        mode = result[2] if len(result) > 2 else "direct"
+        details.append(f"{name}: {result[0]} ({mode}) query: {result[1]}")
+    return overall, details
+
+
 def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
                    domain):
     body = smt2.read_text()
@@ -525,9 +778,14 @@ def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
         q += f"""(assert (= ((_ extract {w - 1} {w - 1}) a) #b0))
 (assert (= ((_ extract {w - 1} {w - 1}) b) #b0))
 """
-    q += f"""(assert (fp.isNormal fa))
+    if ver <= 3 or domain == "normal-band":
+        q += f"""(assert (fp.isNormal fa))
 (assert (fp.isNormal fb))
 (assert (fp.isNormal ref))
+"""
+    elif domain == "normal-operands":
+        q += """(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
 """
     if ver in (1, 2):
         # fp.isNormal ref is not sufficient to exclude overflow under RTZ:
@@ -559,11 +817,26 @@ def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
         q += f"""(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
 (assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
 """
-    elif domain == "normal-operands":
-        q += """(assert (fp.isNormal fa))
-(assert (fp.isNormal fb))
+    if ver >= 4:
+        # Full input/result domain.  V4 canonicalizes NaN, so compare
+        # NaN-ness instead of payload and sign.
+        if fp_eq:
+            q += """(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= rf ref))))))
 """
-    if fp_eq:
+        else:
+            q += f"""(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= {res_bits} (fp.to_ieee_bv ref)))))))
+"""
+    elif fp_eq:
         q += "(assert (not (and pad_ok (= rf ref))))\n"
     else:
         q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
@@ -597,6 +870,18 @@ def main():
         choices=["auto", "normal-band", "normal-operands"],
         default="auto",
     )
+    ap.add_argument(
+        "--cases", "--fma-cases",
+        dest="cases",
+        action="store_true",
+        help="prove full-domain versions by splitting all input classes",
+    )
+    ap.add_argument(
+        "--jobs",
+        type=int,
+        default=min(12, os.cpu_count() or 1),
+        help="parallel queries for --cases (default: up to 12)",
+    )
     ap.add_argument("--yosys", default="yosys")
     ap.add_argument("--z3", default="z3")
     ap.add_argument("--bitwuzla", default="bitwuzla")
@@ -613,11 +898,40 @@ def main():
         if args.version not in all_versions:
             ap.error(f"unknown version: {args.version}")
         versions = [args.version]
+    if args.cases:
+        if args.domain != "auto":
+            ap.error("--cases cannot be combined with --domain")
+        for v in versions:
+            family, local = split_version(v)
+            if family == "fmuladd":
+                continue
+            if (
+                family in ("fmul", "fadd", "fdiv")
+                and int(local[1:]) >= 4
+            ):
+                continue
+            ap.error(
+                "--cases supports fmuladd and fmul/fadd/fdiv v4+ "
+                f"(unsupported: {v})"
+            )
     fmt_name = args.format
     failures = 0
     for version in versions:
         smt2, module, fmt = build_smt2(version, fmt_name, args.yosys)
         family, local = split_version(version)
+        if args.cases:
+            verdict, details = run_cases(
+                version, fmt_name, smt2, module, fmt, args, fp_eq
+            )
+            print(
+                f"[formal {version} {fmt_name} full-cases "
+                f"{args.solver}] {verdict}"
+            )
+            for line in details:
+                print(f"    {line}")
+            if verdict in ("SAT", "ERROR"):
+                failures += 1
+            continue
         if args.domain == "normal-operands" and (
             (family == "fmul" and int(local[1:]) < 4)
             or (family == "fadd" and int(local[1:]) < 4)
