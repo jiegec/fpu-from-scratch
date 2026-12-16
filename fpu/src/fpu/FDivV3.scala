@@ -26,11 +26,9 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Classify the operands. The Inf/NaN flags are not used yet.
-      val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
-        fmt.classify(expA, manA)
-      val (isZeroB, isSubnormalB, isInfB, isNaNB, isQNaNB, isSNaNB) =
-        fmt.classify(expB, manB)
+      // Classify the operands. Only the subnormal flags are needed for now.
+      val (_, isSubnormalA, _, _, _, _) = fmt.classify(expA, manA)
+      val (_, isSubnormalB, _, _, _, _) = fmt.classify(expB, manB)
 
       // Convert the exponent field to an unbiased exponent. Subnormals use
       // eMin = 1 - bias.
@@ -144,21 +142,9 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
         step2.resMan(fmt.mBits + 1, 2),
         step2.resMan(fmt.mBits, 1)
       )
-      // q(mBits + 1) is the round bit when q0 == 1, and q(mBits + 2) is
-      // the round bit when q0 == 0.
-      val roundBit = Mux(msb, step2.resMan(1), step2.resMan(0))
-      // The sticky bit is the OR of all bits below the round bit, which is
-      // set iff the remainder after the round bit is nonzero.
-      val stickyBit = Mux(
-        msb,
-        step2.manAIter(fmt.mBits + 2).orR,
-        step2.manAIter(fmt.mBits + 3).orR
-      )
 
       // The quotient exponent before normalization is expA - expB.
-      // expDiff/expAdj: SInt(eBits + 2). With subnormal inputs the minimum
-      // is eMin - mBits - eMax - 1 (fp32: -277), so one more bit than the
-      // normal-only V2 exponent is required.
+      // expDiff/expAdj: SInt(eBits + 2).
       val expDiff = Wire(SInt((fmt.eBits + 2).W))
       expDiff := step1.expAActual -& step1.expBActual
       // expAdj is the adjusted unbiased exponent.
@@ -168,6 +154,18 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
 
   val step4 = prefix("step4") {
     new {
+      // Compute the round and sticky bits for the normalized mantissa.
+      // q(mBits + 1) is the round bit when q0 == 1, and q(mBits + 2) is
+      // the round bit when q0 == 0.
+      val roundBit = Mux(step3.msb, step2.resMan(1), step2.resMan(0))
+      // The sticky bit is the OR of all bits below the round bit, which is
+      // set iff the remainder after the round bit is nonzero.
+      val stickyBit = Mux(
+        step3.msb,
+        step2.manAIter(fmt.mBits + 2).orR,
+        step2.manAIter(fmt.mBits + 3).orR
+      )
+
       // If the exact quotient is below the normal range, shift the mantissa
       // right to align it to the subnormal quantum and derive new
       // round/sticky bits.
@@ -202,7 +200,7 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
 
         // sticky = old round/sticky | all mantissa bits below round
         // (index < rightShift - 1).
-        stickyBitAfterShift := step3.stickyBit | step3.roundBit | (Seq
+        stickyBitAfterShift := stickyBit | roundBit | (Seq
           .tabulate(fmt.mBits + 1) { i =>
             Mux(rightShift > (i + 1).S, resManWithLeadingOne(i), false.B)
           })
@@ -212,8 +210,8 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
         expDivAdjAfterShift := (0 - fmt.bias).S
       }.otherwise {
         resManAfterShift := step3.resMan
-        roundBitAfterShift := step3.roundBit
-        stickyBitAfterShift := step3.stickyBit
+        roundBitAfterShift := roundBit
+        stickyBitAfterShift := stickyBit
         expDivAdjAfterShift := step3.expAdj
       }
     }
@@ -222,8 +220,7 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
   val step5 = prefix("step5") {
     new {
       // Decide whether to increment the truncated mantissa. The increment can
-      // carry into the exponent; bits shifted out by the subnormal adjustment
-      // are already reflected in the RS bits.
+      // carry into the exponent.
       val increment = Common.roundingLogic(
         io.roundingMode,
         step1.resSign,
@@ -262,8 +259,11 @@ class FDivV3(val fmt: FloatFmt) extends RawModule {
       // resExp: SInt(eBits + 2); supported values are [0, 2 * bias]
       // (fp32: [0, 254]).
       val resExp = expDivAdjAfterPlus + fmt.bias.S
+
       io.res := fmt.compose(
         step1.resSign,
+        // Keep the low eBits bits of the exponent; an out-of-range
+        // exponent wraps and is outside the supported domain.
         resExp.asUInt(fmt.eBits - 1, 0),
         resManFinal
       )

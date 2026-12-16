@@ -28,6 +28,9 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       // mBits + 1 bits wide and lie in [2^mBits, 2^(mBits + 1)).
       val manAActual = manA + (1 << fmt.mBits).U
       val manBActual = manB + (1 << fmt.mBits).U
+
+      // Result sign.
+      val resSign = signA ^ signB
     }
   }
 
@@ -85,13 +88,11 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       )
 
       // The quotient exponent before normalization is expA - expB.
-      val expDiff = step1.expAActual -& step1.expBActual
-      // expAdj is the adjusted unbiased exponent, SInt(eBits). It is
-      // allowed to wrap when the result is outside the supported range.
-      val expAdj = Mux(msb, expDiff, expDiff -& 1.S)
-
-      // Compute the result sign.
-      val sign = step1.signA ^ step1.signB
+      // expDiff/expAdj: SInt(eBits + 2).
+      val expDiff = Wire(SInt((fmt.eBits + 2).W))
+      expDiff := step1.expAActual -& step1.expBActual
+      // expAdj is the adjusted unbiased exponent.
+      val expAdj = Mux(msb, expDiff, expDiff - 1.S)
     }
   }
 
@@ -113,10 +114,11 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
 
   val step5 = prefix("step5") {
     new {
-      // Decide whether rounding increments the truncated mantissa.
+      // Decide whether to increment the truncated mantissa. The increment can
+      // carry into the exponent.
       val increment = Common.roundingLogic(
         io.roundingMode,
-        step3.sign,
+        step1.resSign,
         step4.roundBit,
         step4.stickyBit,
         step3.resMan(0)
@@ -126,13 +128,19 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
 
   val step6 = prefix("step6") {
     new {
-      // Add the rounding increment; it may carry out of the mantissa.
-      val resManAfterPlus = step3.resMan +& step5.increment
+      // Add the rounding increment; it may carry out of the mantissa
+      // (e.g. 11...11 + 1 = 10...00). Use +& for the extra carry bit.
+      // resManAfterPlus: mBits + 1 bits; carryAfterPlus is bit mBits.
+      val resManAfterPlus =
+        Mux(
+          step5.increment,
+          step3.resMan +& 1.U,
+          step3.resMan
+        )
       val carryAfterPlus = resManAfterPlus(fmt.mBits)
 
-      // A carry from rounding increments the exponent and clears the
-      // mantissa.
-      val expMulAdjAfterPlus =
+      // On carry, increment the exponent and clear the mantissa.
+      val expDivAdjAfterPlus =
         Mux(
           carryAfterPlus,
           step3.expAdj + 1.S,
@@ -143,11 +151,10 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
 
       // Add the bias and pack the result. Within the supported domain,
       // the biased exponent lies in [1, 2 * bias] (fp32: [1, 254]).
-      val resExp = expMulAdjAfterPlus + fmt.bias.S
+      val resExp = expDivAdjAfterPlus + fmt.bias.S
 
-      // Use the sign computed in step3.
       io.res := fmt.compose(
-        step3.sign,
+        step1.resSign,
         // Keep the low eBits bits of the exponent; an out-of-range
         // exponent wraps and is outside the supported domain.
         resExp.asUInt(fmt.eBits - 1, 0),
