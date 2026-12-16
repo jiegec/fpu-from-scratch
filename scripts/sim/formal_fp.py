@@ -12,61 +12,6 @@ Bitwuzla uses FP equality instead of Z3's non-standard fp.to_ieee_bv.  It is
 useful for fp16 (Float16 is a standard format); this Bitwuzla build does not
 enable the experimental bf16 format.
 
-FAdd is checked on positive normal operands where the exact sum is normal.
-FAddV1 is RTZ-only; FAddV2+ are checked for all five rounding modes by
-mapping the local rm encoding (RNE=0, RTZ=1, RUP=2, RDN=3, RNA=4) to
-SMT-LIB's RNE/RTZ/RTP/RTN/RNA.
-
-FMul domains:
-  v1/v2: normal operands with a safe exponent band, so the exact product is
-         normal and no overflow/underflow occurs.  This proves the datapath on
-         that subset, not the entire supported domain.
-  v3:    non-zero normal/subnormal operands with an exponent bound that rules
-         out overflow; normal/subnormal/zero results are compared.
-  v4+:   full input domain, including special values and overflow.  NaN
-         results are compared by isNaN, ignoring payload/sign.
-
-FMulAdd and FDiv domains:
-  fmuladd.v1: full input/output domain and all five rounding modes.  NaN
-              results are compared by isNaN, ignoring payload/sign.
-  fdiv.v1:    positive normal operands whose exact quotient lies in the
-              normal result range [2^eMin, 2^(eMax + 1)), so RTZ produces
-              a normal result without overflow or underflow.  The
-              roundingMode input is left arbitrary, as in the hardware.
-  fdiv.v2:    normal operands of either sign, exact quotient in the same
-              range, and all five rounding modes.  The result must be
-              normal for the selected rounding mode.
-  fdiv.v4+:   full input domain (normal, subnormal, zero, infinity, NaN) and
-              all five rounding modes.  NaN results are compared by isNaN.
-
-Notes:
-  * bf16 is tractable with Z3 4.13; the full V4/V5 bf16 proof succeeds.
-  * fp16/fp32 full proofs are typically `unknown`/timeout with Z3's FP theory;
-    use decomposition or a stronger FP solver for those.
-  * These are conditional proofs: v1/v2/v3 have explicit domain assumptions.
-  * `--domain normal-band` for fmuladd keeps all three operands normal with
-    biased exponents in a narrow band and requires a normal result.  For fdiv
-    it additionally narrows the two operand exponents; the surrounding
-    positive-normal/normal-result assumptions remain.
-  * `--domain normal-operands` keeps every operand normal with arbitrary
-    exponents and no restriction on the result.  For fmuladd this excludes
-    only subnormal/zero/infinity/NaN inputs.
-  * `--cases` (also accepted as `--fma-cases`) proves a full-domain
-    implementation by splitting the input classes into any-NaN,
-    no-NaN-with-infinity, and the finite normal/subnormal/zero patterns
-    (9 for two operands, 27 for fmuladd).  Finite patterns with subnormal
-    operands that do not finish directly are split by the leading-one
-    position of every subnormal mantissa.  This supports fmul/fadd/fdiv v4+
-    and fmuladd.
-  * For fdiv.v1/v2, an overflow that rounds toward zero produces the
-    largest finite normal number, so `fp.isNormal ref` alone does not
-    exclude overflow.  The query constrains the exact quotient range from
-    the operand exponents and mantissas instead.
-  * Z3 can report SAT with an invalid model for `fp.fma` queries
-    (`:model_validate true` reports "an invalid model was generated").  Treat
-    an invalid-model SAT result as inconclusive.  For Bitwuzla, `--sat-solver
-    kissat` is much faster than the default Cadical backend on FMA queries.
-
 Examples:
   python3 scripts/sim/formal_fp.py
   python3 scripts/sim/formal_fp.py --format bf16 --version fmul.v4
@@ -556,6 +501,29 @@ def _verdict_priority(verdict):
     }.get(verdict, 0)
 
 
+def _run_batch(tasks, base, workdir, args):
+    """Run (parent, query_name, constraints, mode) queries in parallel."""
+    if not tasks:
+        return []
+    futures_map = {}
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=args.jobs
+    ) as pool:
+        for task in tasks:
+            parent, query_name, constraints, mode = task
+            fut = pool.submit(
+                _run_case_query, query_name,
+                _case_query(base, constraints), workdir, args,
+            )
+            futures_map[fut] = task
+        for fut in concurrent.futures.as_completed(futures_map):
+            parent, query_name, constraints, mode = futures_map[fut]
+            verdict, path = fut.result()
+            results.append((parent, constraints, mode, verdict, path))
+    return results
+
+
 def _case_base_query(family, version, fmt_name, smt2, module, fmt,
                      timeout_ms, fp_eq):
     if family == "fmul":
@@ -581,8 +549,9 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
     Any NaN, no-NaN-with-infinity, and all finite normal/subnormal/zero
     patterns are checked as separate queries.  Patterns containing subnormal
     operands that do not finish directly are split by the leading-one
-    position of every subnormal mantissa.  Returns (verdict, detail_lines),
-    where verdict is PROVEN, SAT, ERROR, or UNKNOWN.
+    position of every subnormal mantissa; any remaining query is split by
+    rounding mode.  Returns (verdict, detail_lines), where verdict is
+    PROVEN, SAT, ERROR, or UNKNOWN.
     """
     family, _ = split_version(version)
     fp_names = CASE_FP_NAMES[family]
@@ -612,7 +581,7 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
         ("inf", f"(assert (and {not_nan} (or {inf_terms})))\n"),
     ]
     finite_classes = list(product("NSZ", repeat=len(fp_names)))
-    finite_names = {"".join(classes) for classes in finite_classes}
+    class_of = {"".join(classes): classes for classes in finite_classes}
     for classes in finite_classes:
         tag = "".join(classes)
         constraints = "".join(
@@ -625,34 +594,36 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
         f"    {len(direct_cases)} direct cases, {args.jobs} jobs",
         flush=True,
     )
-    results = {}
-    futures_map = {}
-    with concurrent.futures.ThreadPoolExecutor(
-        max_workers=args.jobs
-    ) as pool:
-        for name, constraints in direct_cases:
-            fut = pool.submit(
-                _run_case_query, f"direct_{name}",
-                _case_query(base, constraints), workdir, args,
-            )
-            futures_map[fut] = name
-        for fut in concurrent.futures.as_completed(futures_map):
-            results[futures_map[fut]] = list(fut.result())
+    direct_results = _run_batch(
+        [
+            (name, f"direct_{name}", constraints, "direct")
+            for name, constraints in direct_cases
+        ],
+        base, workdir, args,
+    )
+    final = {}
+    info = {}
+    unresolved = {}
+    for name, constraints, mode, verdict, path in direct_results:
+        if verdict == "unsat":
+            final[name] = "unsat"
+        elif verdict in ("sat", "error"):
+            final[name] = verdict
+            info[name] = (mode, path)
+        else:
+            info[name] = (mode, path)
+            unresolved[name] = [(constraints, mode)]
 
-    pending = []
-    for name, constraints in direct_cases:
-        verdict = results[name][0]
-        classes = name if name in finite_names else None
-        if verdict in ("unsat", "sat", "error"):
-            continue
+    split_tasks = []
+    m_bits = fmt["sBits"] - 1
+    for name, items in list(unresolved.items()):
+        classes = class_of.get(name)
         if classes is None or "S" not in classes:
             continue
-        pending.append((name, constraints, classes))
-
-    split_jobs = []
-    m_bits = fmt["sBits"] - 1
-    for name, constraints, classes in pending:
+        constraints = items[0][0]
         sub_indices = [i for i, cls in enumerate(classes) if cls == "S"]
+        n_split = m_bits ** len(sub_indices)
+        del unresolved[name]
         for positions in product(range(m_bits), repeat=len(sub_indices)):
             extra = constraints
             for idx, k in zip(sub_indices, positions):
@@ -663,56 +634,99 @@ def run_cases(version, fmt_name, smt2, module, fmt, args, fp_eq):
                 f"{raw_names[idx]}{k}"
                 for idx, k in zip(sub_indices, positions)
             )
-            split_jobs.append((name, f"split_{name}_{pos_tag}", extra))
+            split_tasks.append(
+                (name, f"split_{name}_{pos_tag}", extra, f"split {n_split}")
+            )
 
-    split_bad = {}
-    if split_jobs:
-        print(f"    {len(split_jobs)} leading-bit split queries", flush=True)
-        futures_map = {}
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=args.jobs
-        ) as pool:
-            for name, query_name, extra in split_jobs:
-                fut = pool.submit(
-                    _run_case_query, query_name,
-                    _case_query(base, extra), workdir, args,
+    if split_tasks:
+        print(
+            f"    {len(split_tasks)} leading-bit split queries",
+            flush=True,
+        )
+        by_parent = {}
+        for name, constraints, mode, verdict, path in _run_batch(
+            split_tasks, base, workdir, args
+        ):
+            by_parent.setdefault(name, []).append(
+                (constraints, mode, verdict, path)
+            )
+        for name, items in by_parent.items():
+            sat_paths = [path for _, _, v, path in items if v == "sat"]
+            err_paths = [path for _, _, v, path in items if v == "error"]
+            if sat_paths:
+                final[name] = "sat"
+                info[name] = (items[0][1], sat_paths[0])
+            elif err_paths:
+                final[name] = "error"
+                info[name] = (items[0][1], err_paths[0])
+            elif all(v == "unsat" for _, _, v, _ in items):
+                final[name] = "unsat"
+            else:
+                unresolved[name] = [
+                    (constraints, mode)
+                    for constraints, mode, verdict, _ in items
+                    if verdict != "unsat"
+                ]
+                info[name] = (
+                    items[0][1],
+                    next(path for _, _, v, path in items if v != "unsat"),
                 )
-                futures_map[fut] = name
-            for fut in concurrent.futures.as_completed(futures_map):
-                name = futures_map[fut]
-                verdict, path = fut.result()
-                if verdict == "unsat":
-                    continue
-                prev = split_bad.get(name)
-                if prev is None or (
-                    _verdict_priority(verdict) > _verdict_priority(prev[0])
-                ):
-                    split_bad[name] = (verdict, path)
-        for name, _, classes in pending:
-            n_split = m_bits ** sum(cls == "S" for cls in classes)
-            verdict, path = split_bad.get(name, ("unsat", None))
-            results[name] = [verdict, path, f"split {n_split}"]
 
-    verdicts = [results[name][0] for name, _ in direct_cases]
-    details = []
+    rm_tasks = []
+    for name, items in unresolved.items():
+        if final.get(name) in ("sat", "error"):
+            continue
+        for idx, (constraints, _) in enumerate(items):
+            for rm in range(5):
+                extra = constraints + f"(assert (= rm #b{rm:03b}))\n"
+                rm_tasks.append(
+                    (name, f"rmsplit_{name}_{idx}_{rm}", extra, "rm split")
+                )
+    if rm_tasks:
+        print(
+            f"    {len(rm_tasks)} rounding-mode split queries",
+            flush=True,
+        )
+        by_parent = {}
+        for name, _, _, verdict, path in _run_batch(
+            rm_tasks, base, workdir, args
+        ):
+            by_parent.setdefault(name, []).append((verdict, path))
+        for name, items in by_parent.items():
+            sat_paths = [path for v, path in items if v == "sat"]
+            err_paths = [path for v, path in items if v == "error"]
+            if sat_paths:
+                final[name] = "sat"
+                info[name] = ("rm split", sat_paths[0])
+            elif err_paths:
+                final[name] = "error"
+                info[name] = ("rm split", err_paths[0])
+            elif all(v == "unsat" for v, _ in items):
+                final[name] = "unsat"
+            else:
+                bad = [(v, path) for v, path in items if v != "unsat"]
+                verdict, path = max(
+                    bad, key=lambda item: _verdict_priority(item[0])
+                )
+                final[name] = verdict
+                info[name] = ("rm split", path)
+
+    verdicts = [final.get(name, "unknown") for name, _ in direct_cases]
     if all(verdict == "unsat" for verdict in verdicts):
-        return "PROVEN", details
+        return "PROVEN", []
     if any(verdict == "sat" for verdict in verdicts):
         overall = "SAT"
-    elif any(
-        verdict not in
-        ("unsat", "sat", "timeout", "unknown", "sat-invalid")
-        for verdict in verdicts
-    ):
+    elif any(verdict == "error" for verdict in verdicts):
         overall = "ERROR"
     else:
         overall = "UNKNOWN"
+    details = []
     for name, _ in direct_cases:
-        result = results[name]
-        if result[0] == "unsat":
+        verdict = final.get(name, "unknown")
+        if verdict == "unsat":
             continue
-        mode = result[2] if len(result) > 2 else "direct"
-        details.append(f"{name}: {result[0]} ({mode}) query: {result[1]}")
+        mode, path = info.get(name, ("direct", None))
+        details.append(f"{name}: {verdict} ({mode}) query: {path}")
     return overall, details
 
 
