@@ -4,28 +4,28 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FDiv V1: positive normal operands and normal results only.
+/** FDiv V1: divider for positive normal operands and positive normal results.
   *
-  * Implements round-toward-zero (RTZ); the `roundingMode` input is ignored.
-  * Overflow is not handled.
+  * Rounding is toward zero (RTZ); the `roundingMode` input is ignored.
+  * Overflow and underflow are outside the supported domain and are not handled.
   */
 class FDivV1(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
 
   val step1 = prefix("step1") {
     new {
-      // Split the operands into sign, exponent, and mantissa.
+      // Extract the sign, biased exponent, and fraction fields.
       val (signA, expA, manA) = fmt.decompose(io.a)
       val (signB, expB, manB) = fmt.decompose(io.b)
 
-      // Convert the biased exponent field to an unbiased exponent.
-      // expAActual/expBActual are SInt(eBits), ranging over [eMin, eMax] =
-      // [1 - bias, bias] for normal inputs.  For fp32: 8 bits, [-126, 127].
+      // Convert the biased exponents to unbiased exponents. For normal
+      // inputs, expAActual/expBActual are SInt(eBits) values in
+      // [1 - bias, bias]; for fp32 this is [-126, 127].
       val expAActual = expA.asSInt - fmt.bias.S
       val expBActual = expB.asSInt - fmt.bias.S
 
-      // Restore the implicit leading one.  manAActual and manBActual are
-      // mBits+1 bits wide and lie in [2^mBits, 2^(mBits+1)).
+      // Restore the implicit leading one. The resulting significands are
+      // mBits + 1 bits wide and lie in [2^mBits, 2^(mBits + 1)).
       val manAActual = manA + (1 << fmt.mBits).U
       val manBActual = manB + (1 << fmt.mBits).U
     }
@@ -33,14 +33,14 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Divide mBits + 1 bits A by mBits + 1 bits B
-      // Loop mBits + 2 times, every iteration generates one quotient bit:
-      // the first is the integer bit and the rest are fractional bits.
-      // After the first iteration manAIter holds the remainder, which is
-      // always smaller than B and fits in mBits + 1 bits.
+      // Restoring division of the (mBits + 1)-bit significands A and B.
+      // Generate mBits + 2 quotient bits: q0 is the integer bit and the
+      // remaining mBits + 1 bits are fractional bits. After the first
+      // step, manAIter holds a remainder r with 0 <= r < B, so r fits in
+      // mBits + 1 bits.
       val manAIter = Wire(Vec(fmt.mBits + 2, UInt((fmt.mBits + 1).W)))
       val resIter = Wire(Vec(fmt.mBits + 2, Bool()))
-      // First quotient bit: q0 = (A >= B); the new remainder is A - q0 * B.
+      // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
       manAIter(0) := step1.manAActual
       when(manAIter(0) >= step1.manBActual) {
         resIter(0) := true.B
@@ -50,8 +50,9 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
         manAIter(1) := manAIter(0)
       }
       for (i <- 1 until (fmt.mBits + 2)) {
-        // Compare 2 * remainder against B. The shift is only in the
-        // expression; the stored remainder stays smaller than B.
+        // Compare 2 * r with B. The shift is performed only in the
+        // comparison and subtraction expressions, so the stored
+        // remainder stays in [0, B) and needs no extra bit.
         when((manAIter(i) << 1) >= step1.manBActual) {
           resIter(i) := true.B
           if (i < fmt.mBits + 1) {
@@ -65,45 +66,45 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      // The result is the concatenation of each bit generated in each iteration.
-      // width: mBits+2 bits.
+      // Concatenate the quotient bits q0..q(mBits + 1), with q0 as the MSB.
       val resMan = Cat(resIter)
     }
   }
 
   val step3 = prefix("step3") {
     new {
-      // Normalize the result into [1, 2). If A < B, the result can be within (1/2, 1) range.
-      // So, we might need to left shift by one.
-
+      // Normalize the quotient into [1, 2). When A >= B, q0 is 1 and the
+      // quotient lies in [1, 2). When A < B, q0 is 0, q1 is always 1,
+      // and the quotient lies in (1/2, 1); drop q1 and decrement the
+      // exponent by one.
       val msb = step2.resMan(fmt.mBits + 1)
-      // resMan stores the mBits mantissa bits below the leading one.  It is
-      // resMan[mBits:1] when msb == 1 and sum[mBits-1:0] otherwise.
+      // step2.resMan is q0..q(mBits + 1). The normalized mantissa is
+      // q1..q(mBits + 1) when q0 == 1, or q2..q(mBits + 1) otherwise.
       val resMan = Mux(
         msb,
         step2.resMan(fmt.mBits, 1),
         step2.resMan(fmt.mBits - 1, 0)
       )
-      // The exponent of the dividend is expA - expB.
+      // The quotient exponent before normalization is expA - expB.
       val expDiff = step1.expAActual -& step1.expBActual
-      // expAdj is the adjusted unbiased exponent, SInt(eBits).
-      // Underflow/overflow are ignored.
+      // expAdj is the adjusted unbiased exponent, SInt(eBits). It is
+      // allowed to wrap when the result is outside the supported range.
       val expAdj = Mux(msb, expDiff, expDiff -& 1.S)
     }
   }
 
   val step4 = prefix("step4") {
     new {
-      // Add the bias and pack the result.  For a normal result, the biased
-      // exponent is in [1, 2*bias] (fp32: [1, 254]).
+      // Add the bias and pack the result. Within the supported domain,
+      // the biased exponent lies in [1, 2 * bias] (fp32: [1, 254]).
       val resExp = step3.expAdj + fmt.bias.S
 
-      // Always positive.
+      // The result is always positive.
       val resSign = false.B
       io.res := fmt.compose(
         resSign,
-        // Keep the low eBits bits as the exponent field.  Overflow is not
-        // handled here.
+        // Keep the low eBits bits of the exponent; an out-of-range
+        // exponent wraps and is outside the supported domain.
         resExp.asUInt(fmt.eBits - 1, 0),
         step3.resMan
       )

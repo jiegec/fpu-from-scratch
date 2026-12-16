@@ -29,7 +29,9 @@ FMul domains:
 FMulAdd and FDiv domains:
   fmuladd.v1: full input/output domain and all five rounding modes.  NaN
               results are compared by isNaN, ignoring payload/sign.
-  fdiv.v1:    positive normal operands and normal results, RTZ.  The
+  fdiv.v1:    positive normal operands whose exact quotient lies in the
+              normal result range [2^eMin, 2^(eMax + 1)), so RTZ produces
+              a normal result without overflow or underflow.  The
               roundingMode input is left arbitrary, as in the hardware.
 
 Notes:
@@ -41,6 +43,10 @@ Notes:
     biased exponents in a narrow band and requires a normal result.  For fdiv
     it additionally narrows the two operand exponents; the surrounding
     positive-normal/normal-result assumptions remain.
+  * For fdiv.v1, an RTZ overflow produces the largest finite normal number,
+    so `fp.isNormal ref` alone does not exclude overflow.  The query
+    constrains the exact quotient range from the operand exponents and
+    mantissas instead.
   * Z3 4.13.3 can report SAT with an invalid model for `fp.fma` queries
     (`:model_validate true` reports "an invalid model was generated").  Treat
     an fmuladd SAT result from Z3 as inconclusive; use `--solver bitwuzla`
@@ -484,6 +490,30 @@ def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
 (assert (fp.isNormal fa))
 (assert (fp.isNormal fb))
 (assert (fp.isNormal ref))
+"""
+    if ver == 1:
+        # fp.isNormal ref is not sufficient to exclude overflow under RTZ:
+        # an overflowing quotient rounds to the largest finite normal
+        # number.  Restrict the exact quotient Q = (Ma / Mb) * 2^(Ea - Eb)
+        # to [2^eMin, 2^(eMax + 1)), where eMin = 1 - bias and
+        # eMax = 2^eBits - 2 - bias.
+        bias = (1 << (eb - 1)) - 1
+        dw = eb + 2
+        mask = (1 << dw) - 1
+        frac_bits = sb - 1
+        ma = f"(concat #b1 ((_ extract {frac_bits - 1} 0) {a_ref}))"
+        mb = f"(concat #b1 ((_ extract {frac_bits - 1} 0) {b_ref}))"
+        e_min = (1 - bias) & mask
+        overflow_exp = ((1 << eb) - 1 - bias) & mask
+        q += f"""(define-fun d () (_ BitVec {dw})
+  (bvsub ((_ zero_extend 2) ea) ((_ zero_extend 2) ebv)))
+(define-fun ma () (_ BitVec {sb}) {ma})
+(define-fun mb () (_ BitVec {sb}) {mb})
+(assert (and
+  (or (bvsgt d (_ bv{e_min} {dw}))
+      (and (= d (_ bv{e_min} {dw})) (bvuge ma mb)))
+  (or (bvslt d (_ bv{overflow_exp} {dw}))
+      (and (= d (_ bv{overflow_exp} {dw})) (bvult ma mb)))))
 """
     if domain == "normal-band":
         bias = (1 << (eb - 1)) - 1
