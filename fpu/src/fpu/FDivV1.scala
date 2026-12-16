@@ -51,8 +51,8 @@ class FDivV1(val fmt: FloatFmt) extends RawModule {
             manAIter(i + 1) := (manAIter(i) - step1.manBActual) << 1
           }
         }.otherwise {
-          // Case 2: A < B, then res bit is 1, left shift A by 1.
-          resIter(i) := true.B
+          // Case 2: A < B, then res bit is 0, left shift A by 1.
+          resIter(i) := false.B
           if (i < fmt.mBits + 1) {
             manAIter(i + 1) := manAIter(i) << 1
           }
