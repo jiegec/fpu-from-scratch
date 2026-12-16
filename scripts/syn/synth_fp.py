@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Synthesize the discovered FMul versions on Nangate45 or ASAP7.
+"""Synthesize the discovered FPU versions on Nangate45 or ASAP7.
 
 Two backends are available.  The default is the original Yosys + OpenROAD
 flow; ``--tool dc`` runs Synopsys Design Compiler instead.
@@ -289,7 +289,7 @@ def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib,
     return netlist
 
 
-def write_rtl_reg_wrapper(path, top, width):
+def write_rtl_reg_wrapper(path, top, width, operands=2):
     """Input/output register wrapper written as Verilog regs.
 
     The wrapper contains no library cells.  Yosys maps its flops with
@@ -301,6 +301,10 @@ def write_rtl_reg_wrapper(path, top, width):
         "  input clk,",
         f"  input [{width - 1}:0] io_a,",
         f"  input [{width - 1}:0] io_b,",
+    ]
+    if operands == 3:
+        out.append(f"  input [{width - 1}:0] io_c,")
+    out += [
         "  input [2:0] io_roundingMode,",
         "  input io_tininessMode,",
         f"  output [{width - 1}:0] io_res,",
@@ -310,7 +314,12 @@ def write_rtl_reg_wrapper(path, top, width):
         "  output io_flags_underflow,",
         "  output io_flags_inexact",
         ");",
-        f"  reg [{width - 1}:0] a_q, b_q, res_q;",
+    ]
+    if operands == 3:
+        out.append(f"  reg [{width - 1}:0] a_q, b_q, c_q, res_q;")
+    else:
+        out.append(f"  reg [{width - 1}:0] a_q, b_q, res_q;")
+    out += [
         "  reg [2:0] rm_q;",
         "  reg tiny_q;",
         "  reg f_invalid_q, f_div0_q, f_ovf_q, f_unf_q, f_inexact_q;",
@@ -320,6 +329,10 @@ def write_rtl_reg_wrapper(path, top, width):
         "  always @(posedge clk) begin",
         "    a_q <= io_a;",
         "    b_q <= io_b;",
+    ]
+    if operands == 3:
+        out.append("    c_q <= io_c;")
+    out += [
         "    rm_q <= io_roundingMode;",
         "    tiny_q <= io_tininessMode;",
         "    res_q <= res_w;",
@@ -340,6 +353,10 @@ def write_rtl_reg_wrapper(path, top, width):
         f"  {top} u_fmul (",
         "    .io_a(a_q),",
         "    .io_b(b_q),",
+    ]
+    if operands == 3:
+        out.append("    .io_c(c_q),")
+    out += [
         "    .io_roundingMode(rm_q),",
         "    .io_tininessMode(tiny_q),",
         "    .io_res(res_w),",
@@ -385,7 +402,8 @@ def openroad_one(fmt, version, args):
     top = design_top(fmt, version)
     sources = design_sources(fmt, version, args.sv)
     wrapper = os.path.join(outdir, "reg_wrapper.sv")
-    top = write_rtl_reg_wrapper(wrapper, top, width)
+    operands = family_info(split_version(version)[0])["operands"]
+    top = write_rtl_reg_wrapper(wrapper, top, width, operands)
     sources.append(wrapper)
     try:
         netlist = yosys_map(
@@ -508,7 +526,8 @@ def dc_tcl(fmt, version, args):
     top = design_top(fmt, version)
     width = FORMAT_WIDTH[fmt]
     wrapper = os.path.join(outdir, "reg_wrapper.sv")
-    top = write_rtl_reg_wrapper(wrapper, top, width)
+    operands = family_info(split_version(version)[0])["operands"]
+    top = write_rtl_reg_wrapper(wrapper, top, width, operands)
     sources = [os.path.abspath(wrapper)]
     sources += [os.path.abspath(p)
                 for p in design_sources(fmt, version, args.sv)]
@@ -821,7 +840,7 @@ def main():
             sys.exit(f"version {v!r} is not canonical; use fmul.vN or fadd.vN")
     families = {split_version(v)[0] for v in versions}
     if len(families) != 1:
-        sys.exit("mixed FMul/FAdd versions; run one family at a time")
+        sys.exit("mixed FPU families; run one family at a time")
     op = next(iter(families))
     if not args.out:
         args.out = os.path.join(OUT_ROOT, op, args.tool, args.tech)
