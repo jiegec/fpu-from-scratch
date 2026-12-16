@@ -4,9 +4,10 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FDiv V2: divider for normal operands and normal results.
+/** FDiv V2: divider for normal operands with normal results.
   *
-  * Implements all five rounding modes. Overflow and underflow are not handled.
+  * Supports both operand signs and all five rounding modes. Overflow and
+  * underflow are outside the supported domain and are not handled.
   */
 class FDivV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -33,10 +34,11 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Restoring division of the (mBits + 1)-bit significands A and B.
-      // Generate mBits + 3 quotient bits: q0 is the integer bit, q1..
-      // are fractional bits, and the extra q(mBits + 2) is the round
-      // bit when q0 == 0. After each step, manAIter holds a remainder r
-      // with 0 <= r < B, so r fits in mBits + 1 bits.
+      // Generate mBits + 3 quotient bits: q0 is the integer bit,
+      // q1..q(mBits + 1) are the fractional bits, and q(mBits + 2) is
+      // the extra round bit needed when q0 == 0. After each iteration,
+      // manAIter holds the remainder r with 0 <= r < B, which fits in
+      // mBits + 1 bits.
       val manAIter = Wire(Vec(fmt.mBits + 4, UInt((fmt.mBits + 1).W)))
       val resIter = Wire(Vec(fmt.mBits + 3, Bool()))
       // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
@@ -61,7 +63,7 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      // Concatenate the quotient bits q0..q(mBits + 2), with q0 as the MSB.
+      // Concatenate all quotient bits q0..q(mBits + 2), with q0 as the MSB.
       val resMan = Cat(resIter)
     }
   }
@@ -73,19 +75,19 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       // and the quotient lies in (1/2, 1); drop q1 and decrement the
       // exponent by one.
       val msb = step2.resMan(fmt.mBits + 2)
-      // step2.resMan is q0..q(mBits + 2). The normalized mantissa is
-      // q1..q(mBits) when q0 == 1, or q2..q(mBits + 1) otherwise.
+      // step2.resMan contains q0..q(mBits + 2). The normalized mantissa
+      // consists of q1..q(mBits) when q0 == 1, or q2..q(mBits + 1)
+      // otherwise.
       val resMan = Mux(
         msb,
         step2.resMan(fmt.mBits + 1, 2),
         step2.resMan(fmt.mBits, 1)
       )
-      // q(mBits + 1) is the round bit when q0 == 1; q(mBits + 2) is the
-      // round bit when q0 == 0.
+      // q(mBits + 1) is the round bit when q0 == 1, and q(mBits + 2) is
+      // the round bit when q0 == 0.
       val roundBit = Mux(msb, step2.resMan(1), step2.resMan(0))
-      // The sticky bit is the OR of all bits below the round bit, which
-      // is nonzero exactly when the remainder after the round bit is
-      // nonzero.
+      // The sticky bit is the OR of all bits below the round bit, which is
+      // set iff the remainder after the round bit is nonzero.
       val stickyBit = Mux(
         msb,
         step2.manAIter(fmt.mBits + 2).orR,
@@ -98,10 +100,10 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       // allowed to wrap when the result is outside the supported range.
       val expAdj = Mux(msb, expDiff, expDiff -& 1.S)
 
-      // Compute result sign
+      // Compute the result sign.
       val sign = step1.signA ^ step1.signB
 
-      // handle rounding increment
+      // Decide whether rounding increments the truncated mantissa.
       val increment = Common.roundingLogic(
         io.roundingMode,
         sign,
@@ -112,7 +114,8 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       val resManAfterPlus = resMan +& increment
       val carryAfterPlus = resManAfterPlus(fmt.mBits)
 
-      // On carry, increment the exponent and clear the mantissa.
+      // A carry from rounding increments the exponent and clears the
+      // mantissa.
       val expMulAdjAfterPlus =
         Mux(
           carryAfterPlus,
@@ -130,7 +133,7 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       // the biased exponent lies in [1, 2 * bias] (fp32: [1, 254]).
       val resExp = step3.expMulAdjAfterPlus + fmt.bias.S
 
-      // The result sign comes from step3.
+      // Use the sign computed in step3.
       io.res := fmt.compose(
         step3.sign,
         // Keep the low eBits bits of the exponent; an out-of-range
