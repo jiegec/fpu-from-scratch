@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Formal checks for discovered FMul/FAdd versions.
+"""Formal checks for discovered FMul/FAdd/FMulAdd/FDiv versions.
 
 For every selected version/format:
   1. Yosys lowers the generated SystemVerilog to SMT-LIB bit-vectors.
-  2. A query is appended that compares io_res with `fp.mul` (FMul) or
-     `fp.add RTZ` (FAddV1) from SMT-LIB's FloatingPoint theory.
+  2. A query is appended that compares io_res with `fp.mul` (FMul),
+     `fp.add` (FAdd), `fp.fma` (FMulAdd), or `fp.div` (FDiv) from SMT-LIB's
+     FloatingPoint theory.
   3. Z3 or Bitwuzla checks the negation; `unsat` means the property holds.
 
 Bitwuzla uses FP equality instead of Z3's non-standard fp.to_ieee_bv.  It is
@@ -25,16 +26,32 @@ FMul domains:
   v4+:   full input domain, including special values and overflow.  NaN
          results are compared by isNaN, ignoring payload/sign.
 
+FMulAdd and FDiv domains:
+  fmuladd.v1: full input/output domain and all five rounding modes.  NaN
+              results are compared by isNaN, ignoring payload/sign.
+  fdiv.v1:    positive normal operands and normal results, RTZ.  The
+              roundingMode input is left arbitrary, as in the hardware.
+
 Notes:
   * bf16 is tractable with Z3 4.13; the full V4/V5 bf16 proof succeeds.
   * fp16/fp32 full proofs are typically `unknown`/timeout with Z3's FP theory;
     use decomposition or a stronger FP solver for those.
   * These are conditional proofs: v1/v2/v3 have explicit domain assumptions.
+  * `--domain normal-band` for fmuladd keeps all three operands normal with
+    biased exponents in a narrow band and requires a normal result.  For fdiv
+    it additionally narrows the two operand exponents; the surrounding
+    positive-normal/normal-result assumptions remain.
+  * Z3 4.13.3 can report SAT with an invalid model for `fp.fma` queries
+    (`:model_validate true` reports "an invalid model was generated").  Treat
+    an fmuladd SAT result from Z3 as inconclusive; use `--solver bitwuzla`
+    when available.
 
 Examples:
   python3 scripts/sim/formal_fp.py
   python3 scripts/sim/formal_fp.py --format bf16 --version fmul.v4
   python3 scripts/sim/formal_fp.py --version fmul.v1 --format fp16 --timeout 300
+  python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format bf16
+  python3 scripts/sim/formal_fp.py --version fdiv.v1 --format bf16
 """
 
 import argparse
@@ -312,16 +329,188 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
     return q
 
 
+def make_fma_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
+                   domain):
+    body = smt2.read_text()
+    w, eb, sb = fmt["width"], fmt["eBits"], fmt["sBits"]
+    hi, lo = fmt["expHi"], fmt["expLo"]
+    if "refHi" in fmt:
+        a_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) a)"
+        b_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) b)"
+        c_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) c)"
+        res_bits = f"((_ extract {fmt['refHi']} {fmt['refLo']}) res)"
+        res_fp = f"((_ to_fp {eb} {sb}) {res_bits})"
+    else:
+        a_ref, b_ref, c_ref = "a", "b", "c"
+        res_bits = "res"
+        res_fp = f"((_ to_fp {eb} {sb}) res)"
+
+    # FMA uses the local rounding encoding:
+    #   RNE=0, RTZ=1, RUP=2, RDN=3, RNA=4.
+    # SMT-LIB names are RNE, RTZ, RTP, RTN, RNA.
+    q = f"""(set-logic ALL)
+(set-option :timeout {timeout_ms})
+{body}
+(declare-const st |{module}_s|)
+(define-fun a () (_ BitVec {w}) (|{module}_n io_a| st))
+(define-fun b () (_ BitVec {w}) (|{module}_n io_b| st))
+(define-fun c () (_ BitVec {w}) (|{module}_n io_c| st))
+(define-fun rm () (_ BitVec 3) (|{module}_n io_roundingMode| st))
+(define-fun res () (_ BitVec {w}) (|{module}_n io_res| st))
+(assert (bvule rm #b100))
+(define-fun ea () (_ BitVec {eb}) ((_ extract {hi} {lo}) a))
+(define-fun ebv () (_ BitVec {eb}) ((_ extract {hi} {lo}) b))
+(define-fun ec () (_ BitVec {eb}) ((_ extract {hi} {lo}) c))
+(define-fun fa () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {a_ref}))
+(define-fun fb () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {b_ref}))
+(define-fun fc () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {c_ref}))
+(define-fun rne () (_ FloatingPoint {eb} {sb}) (fp.fma RNE fa fb fc))
+(define-fun rtz () (_ FloatingPoint {eb} {sb}) (fp.fma RTZ fa fb fc))
+(define-fun rup () (_ FloatingPoint {eb} {sb}) (fp.fma RTP fa fb fc))
+(define-fun rdn () (_ FloatingPoint {eb} {sb}) (fp.fma RTN fa fb fc))
+(define-fun rna () (_ FloatingPoint {eb} {sb}) (fp.fma RNA fa fb fc))
+(define-fun ref () (_ FloatingPoint {eb} {sb})
+  (ite (= rm #b000) rne
+    (ite (= rm #b001) rtz
+      (ite (= rm #b010) rup
+        (ite (= rm #b011) rdn rna)))))
+(define-fun rf () (_ FloatingPoint {eb} {sb}) {res_fp})
+"""
+    if "refHi" in fmt:
+        pad = fmt["refLo"]
+        q += f"(define-fun pad_ok () Bool (= ((_ extract {pad - 1} 0) res) (_ bv0 {pad})))\n"
+    else:
+        q += "(define-fun pad_ok () Bool true)\n"
+
+    if domain == "normal-band":
+        bias = (1 << (eb - 1)) - 1
+        band_lo, band_hi = bias - 4, bias + 4
+        q += f"""(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+(assert (fp.isNormal fc))
+(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
+(assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
+(assert (and (bvuge ec (_ bv{band_lo} {eb})) (bvule ec (_ bv{band_hi} {eb}))))
+(assert (fp.isNormal ref))
+"""
+        if fp_eq:
+            q += "(assert (not (and pad_ok (= rf ref))))\n"
+        else:
+            q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
+    else:
+        # Full domain.  FMulAddV1 canonicalizes NaN, so ignore payload/sign
+        # for NaN results.
+        if fp_eq:
+            q += """(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= rf ref))))))
+"""
+        else:
+            q += f"""(assert
+  (not
+    (and pad_ok
+      (or
+        (and (fp.isNaN ref) (fp.isNaN rf))
+        (and (not (fp.isNaN ref)) (= {res_bits} (fp.to_ieee_bv ref)))))))
+"""
+    q += "(check-sat)\n"
+    if not fp_eq:
+        q += "(get-info :reason-unknown)\n"
+    return q
+
+
+def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
+                   domain):
+    body = smt2.read_text()
+    w, eb, sb = fmt["width"], fmt["eBits"], fmt["sBits"]
+    hi, lo = fmt["expHi"], fmt["expLo"]
+    if "refHi" in fmt:
+        a_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) a)"
+        b_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) b)"
+        res_bits = f"((_ extract {fmt['refHi']} {fmt['refLo']}) res)"
+        res_fp = f"((_ to_fp {eb} {sb}) {res_bits})"
+    else:
+        a_ref, b_ref, res_bits = "a", "b", "res"
+        res_fp = f"((_ to_fp {eb} {sb}) res)"
+
+    _, local = split_version(version)
+    ver = int(local[1:])
+    if ver == 1:
+        ref_def = (
+            f"(define-fun ref () (_ FloatingPoint {eb} {sb}) "
+            "(fp.div RTZ fa fb))"
+        )
+    else:
+        ref_def = f"""(define-fun rne () (_ FloatingPoint {eb} {sb}) (fp.div RNE fa fb))
+(define-fun rtz () (_ FloatingPoint {eb} {sb}) (fp.div RTZ fa fb))
+(define-fun rup () (_ FloatingPoint {eb} {sb}) (fp.div RTP fa fb))
+(define-fun rdn () (_ FloatingPoint {eb} {sb}) (fp.div RTN fa fb))
+(define-fun rna () (_ FloatingPoint {eb} {sb}) (fp.div RNA fa fb))
+(define-fun ref () (_ FloatingPoint {eb} {sb})
+  (ite (= rm #b000) rne
+    (ite (= rm #b001) rtz
+      (ite (= rm #b010) rup
+        (ite (= rm #b011) rdn rna)))))"""
+
+    q = f"""(set-logic ALL)
+(set-option :timeout {timeout_ms})
+{body}
+(declare-const st |{module}_s|)
+(define-fun a () (_ BitVec {w}) (|{module}_n io_a| st))
+(define-fun b () (_ BitVec {w}) (|{module}_n io_b| st))
+(define-fun rm () (_ BitVec 3) (|{module}_n io_roundingMode| st))
+(define-fun res () (_ BitVec {w}) (|{module}_n io_res| st))
+(assert (bvule rm #b100))
+(define-fun ea () (_ BitVec {eb}) ((_ extract {hi} {lo}) a))
+(define-fun ebv () (_ BitVec {eb}) ((_ extract {hi} {lo}) b))
+(define-fun fa () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {a_ref}))
+(define-fun fb () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {b_ref}))
+{ref_def}
+(define-fun rf () (_ FloatingPoint {eb} {sb}) {res_fp})
+"""
+    if "refHi" in fmt:
+        pad = fmt["refLo"]
+        q += f"(define-fun pad_ok () Bool (= ((_ extract {pad - 1} 0) res) (_ bv0 {pad})))\n"
+    else:
+        q += "(define-fun pad_ok () Bool true)\n"
+
+    # FDivV1 supports positive normal operands with normal results.  Keep rm
+    # arbitrary: the implementation ignores it and always matches RTZ.
+    q += f"""(assert (= ((_ extract {w - 1} {w - 1}) a) #b0))
+(assert (= ((_ extract {w - 1} {w - 1}) b) #b0))
+(assert (fp.isNormal fa))
+(assert (fp.isNormal fb))
+(assert (fp.isNormal ref))
+"""
+    if domain == "normal-band":
+        bias = (1 << (eb - 1)) - 1
+        band_lo, band_hi = bias - 4, bias + 4
+        q += f"""(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
+(assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
+"""
+    if fp_eq:
+        q += "(assert (not (and pad_ok (= rf ref))))\n"
+    else:
+        q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
+    q += "(check-sat)\n"
+    if not fp_eq:
+        q += "(get-info :reason-unknown)\n"
+    return q
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     all_versions = sorted(
         {v for v in discover_versions()
-         if split_version(v)[0] in ("fmul", "fadd")
-         and split_version(v)[1].startswith("v")},
+         if split_version(v)[1].startswith("v")},
         key=version_key,
     )
     ap.add_argument("--version", default="all",
-                    help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
+                    help="version name, e.g. fmul.v1, fadd.v1, fmuladd.v1, "
+                         "or fdiv.v1 (default: all)")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument("--timeout", type=int, default=120, help="Z3 timeout in seconds")
     ap.add_argument("--solver", choices=["z3", "bitwuzla"], default="z3")
@@ -347,15 +536,28 @@ def main():
     for version in versions:
         smt2, module, fmt = build_smt2(version, fmt_name, args.yosys)
         family, local = split_version(version)
-        query_domain = (("normal-band" if args.domain == "auto"
-                         else args.domain) if family == "fadd"
-                        else args.domain)
+        query_domain = (
+            "normal-band" if args.domain == "auto" and family == "fadd"
+            else args.domain
+        )
         if family == "fadd":
             q = make_add_query(version, fmt_name, smt2, module, fmt,
+                               args.timeout * 1000, fp_eq, query_domain)
+        elif family == "fmuladd":
+            q = make_fma_query(version, fmt_name, smt2, module, fmt,
+                               args.timeout * 1000, fp_eq, query_domain)
+        elif family == "fdiv":
+            q = make_div_query(version, fmt_name, smt2, module, fmt,
                                args.timeout * 1000, fp_eq, query_domain)
         else:
             q = make_query(version, fmt_name, smt2, module, fmt,
                            args.timeout * 1000, fp_eq, query_domain)
+        if args.solver == "z3":
+            q = q.replace(
+                "(set-logic ALL)\n",
+                "(set-logic ALL)\n(set-option :model_validate true)\n",
+                1,
+            )
         qpath = OUT / f"query_{module}_{fmt_name}.smt2"
         qpath.write_text(q)
         if args.domain != "auto":
@@ -367,6 +569,10 @@ def main():
                 scope = "supported-domain"
             else:
                 scope = "positive-normal-band"
+        elif family == "fmuladd":
+            scope = "full"
+        elif family == "fdiv":
+            scope = "supported-domain"
         elif int(local[1:]) >= 4:
             scope = "full"
         elif local == "v3":
@@ -382,6 +588,20 @@ def main():
             print(f"[formal {version} {fmt_name} {scope} {args.solver}] TIMEOUT")
             continue
         first = (cp.stdout.strip().splitlines() or ["<empty>"])[0]
+        invalid_model = "an invalid model was generated" in (
+            cp.stdout + cp.stderr
+        )
+        if first == "sat" and invalid_model:
+            print(
+                f"[formal {version} {fmt_name} {scope} {args.solver}] "
+                "SAT (invalid model)"
+            )
+            print(
+                "    Z3 model validation failed; result is inconclusive. "
+                "Try --solver bitwuzla."
+            )
+            print("    counterexample query:", qpath)
+            continue
         verdict = "PROVEN" if first == "unsat" else first.upper()
         print(f"[formal {version} {fmt_name} {scope} {args.solver}] {verdict}")
         if first == "unknown":
@@ -398,7 +618,7 @@ def main():
         print("FAIL: some formal checks failed")
         return 1
     # A timeout/unknown is not a proof failure, but it is not a proof either.
-    print("Done (unknown/timeout results are not proofs)")
+    print("Done (unknown/timeout/invalid-model results are not proofs)")
     return 0
 
 
