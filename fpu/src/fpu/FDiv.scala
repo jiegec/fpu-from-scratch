@@ -40,6 +40,7 @@ object FDiv {
     new File(out).mkdirs()
     val versions: Seq[FloatFmt => RawModule] = Seq(
       fmt => new FDivV1(fmt),
+      fmt => new FDivV2(fmt),
     )
     for (fmt <- FloatFmt.allFmts) {
       // e.g. generated/sv/fp32/

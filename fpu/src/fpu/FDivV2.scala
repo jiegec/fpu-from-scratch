@@ -6,7 +6,7 @@ import chisel3.experimental.prefix
 
 /** FDiv V2: divider for normal operands and normal results.
   *
-  * V2 TODO.
+  * Implements all five rounding modes. Overflow and underflow are not handled.
   */
 class FDivV2(val fmt: FloatFmt) extends RawModule {
   val io = IO(new FAddIO(fmt))
@@ -33,12 +33,12 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Restoring division of the (mBits + 1)-bit significands A and B.
-      // Generate mBits + 2 quotient bits: q0 is the integer bit and the
-      // remaining mBits + 1 bits are fractional bits. After the first
-      // step, manAIter holds a remainder r with 0 <= r < B, so r fits in
-      // mBits + 1 bits.
-      val manAIter = Wire(Vec(fmt.mBits + 2, UInt((fmt.mBits + 1).W)))
-      val resIter = Wire(Vec(fmt.mBits + 2, Bool()))
+      // Generate mBits + 3 quotient bits: q0 is the integer bit, q1..
+      // are fractional bits, and the extra q(mBits + 2) is the round
+      // bit when q0 == 0. After each step, manAIter holds a remainder r
+      // with 0 <= r < B, so r fits in mBits + 1 bits.
+      val manAIter = Wire(Vec(fmt.mBits + 4, UInt((fmt.mBits + 1).W)))
+      val resIter = Wire(Vec(fmt.mBits + 3, Bool()))
       // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
       manAIter(0) := step1.manAActual
       when(manAIter(0) >= step1.manBActual) {
@@ -48,32 +48,21 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
         resIter(0) := false.B
         manAIter(1) := manAIter(0)
       }
-      for (i <- 1 until (fmt.mBits + 2)) {
+      for (i <- 1 until (fmt.mBits + 3)) {
         // Compare 2 * r with B. The shift is performed only in the
         // comparison and subtraction expressions, so the stored
         // remainder stays in [0, B) and needs no extra bit.
         when((manAIter(i) << 1) >= step1.manBActual) {
           resIter(i) := true.B
-          if (i < fmt.mBits + 1) {
-            manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
-          }
+          manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
         }.otherwise {
           resIter(i) := false.B
-          if (i < fmt.mBits + 1) {
-            manAIter(i + 1) := manAIter(i) << 1
-          }
+          manAIter(i + 1) := manAIter(i) << 1
         }
       }
 
-      // Concatenate the quotient bits q0..q(mBits + 1), with q0 as the MSB.
+      // Concatenate the quotient bits q0..q(mBits + 2), with q0 as the MSB.
       val resMan = Cat(resIter)
-
-      // Compute round and sticky bit, although we are in division.
-      // Round: is the remainder >= B / 2?
-      // Sticky: is the remainder > B / 2?
-      val lastA = manAIter(fmt.mBits + 1)
-      val stickyBit = (lastA << 1) > step1.manBActual
-      val roundBit = (lastA << 1) === step1.manBActual || stickyBit
     }
   }
 
@@ -83,18 +72,25 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       // quotient lies in [1, 2). When A < B, q0 is 0, q1 is always 1,
       // and the quotient lies in (1/2, 1); drop q1 and decrement the
       // exponent by one.
-      val msb = step2.resMan(fmt.mBits + 1)
-      // step2.resMan is q0..q(mBits + 1). The normalized mantissa is
-      // q1..q(mBits + 1) when q0 == 1, or q2..q(mBits + 1) otherwise.
+      val msb = step2.resMan(fmt.mBits + 2)
+      // step2.resMan is q0..q(mBits + 2). The normalized mantissa is
+      // q1..q(mBits) when q0 == 1, or q2..q(mBits + 1) otherwise.
       val resMan = Mux(
         msb,
-        step2.resMan(fmt.mBits, 1),
-        step2.resMan(fmt.mBits - 1, 0)
+        step2.resMan(fmt.mBits + 1, 2),
+        step2.resMan(fmt.mBits, 1)
       )
-      // Handle round/sticky bits if MSB = 1
-      val roundBit = Mux(msb, step2.resMan(0), step2.roundBit)
-      val stickyBit =
-        Mux(msb, step2.roundBit | step2.stickyBit, step2.stickyBit)
+      // q(mBits + 1) is the round bit when q0 == 1; q(mBits + 2) is the
+      // round bit when q0 == 0.
+      val roundBit = Mux(msb, step2.resMan(1), step2.resMan(0))
+      // The sticky bit is the OR of all bits below the round bit, which
+      // is nonzero exactly when the remainder after the round bit is
+      // nonzero.
+      val stickyBit = Mux(
+        msb,
+        step2.manAIter(fmt.mBits + 2).orR,
+        step2.manAIter(fmt.mBits + 3).orR
+      )
 
       // The quotient exponent before normalization is expA - expB.
       val expDiff = step1.expAActual -& step1.expBActual
@@ -113,8 +109,8 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
         stickyBit,
         resMan(0)
       )
-      val resManAfterPlus = Mux(increment, resMan + 1.U, resMan)
-      val carryAfterPlus = resManAfterPlus(fmt.mBits + 1)
+      val resManAfterPlus = resMan +& increment
+      val carryAfterPlus = resManAfterPlus(fmt.mBits)
 
       // On carry, increment the exponent and clear the mantissa.
       val expMulAdjAfterPlus =
@@ -134,7 +130,7 @@ class FDivV2(val fmt: FloatFmt) extends RawModule {
       // the biased exponent lies in [1, 2 * bias] (fp32: [1, 254]).
       val resExp = step3.expMulAdjAfterPlus + fmt.bias.S
 
-      // The result is always positive.
+      // The result sign comes from step3.
       io.res := fmt.compose(
         step3.sign,
         // Keep the low eBits bits of the exponent; an out-of-range

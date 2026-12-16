@@ -4,7 +4,7 @@ Canonical names are `<family>.<version>`, for example:
 
     fmul.v1, fmul.v6, fmul.fudian, fmul.hardfloat, fmul.cvfpu
     fadd.v1, fadd.v2, fadd.fudian, fadd.hardfloat, fadd.cvfpu
-    fmuladd.v1, fdiv.v1
+    fmuladd.v1, fdiv.v1, fdiv.v2
 
 `discover_versions()` is the only discovery entry point; the family is a
 parameter, not a separate function.

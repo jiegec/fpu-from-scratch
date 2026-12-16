@@ -33,6 +33,9 @@ FMulAdd and FDiv domains:
               normal result range [2^eMin, 2^(eMax + 1)), so RTZ produces
               a normal result without overflow or underflow.  The
               roundingMode input is left arbitrary, as in the hardware.
+  fdiv.v2:    normal operands of either sign, exact quotient in the same
+              range, and all five rounding modes.  The result must be
+              normal for the selected rounding mode.
 
 Notes:
   * bf16 is tractable with Z3 4.13; the full V4/V5 bf16 proof succeeds.
@@ -46,10 +49,10 @@ Notes:
   * `--domain normal-operands` keeps every operand normal with arbitrary
     exponents and no restriction on the result.  For fmuladd this excludes
     only subnormal/zero/infinity/NaN inputs.
-  * For fdiv.v1, an RTZ overflow produces the largest finite normal number,
-    so `fp.isNormal ref` alone does not exclude overflow.  The query
-    constrains the exact quotient range from the operand exponents and
-    mantissas instead.
+  * For fdiv.v1/v2, an overflow that rounds toward zero produces the
+    largest finite normal number, so `fp.isNormal ref` alone does not
+    exclude overflow.  The query constrains the exact quotient range from
+    the operand exponents and mantissas instead.
   * Z3 can report SAT with an invalid model for `fp.fma` queries
     (`:model_validate true` reports "an invalid model was generated").  Treat
     an invalid-model SAT result as inconclusive.  For Bitwuzla, `--sat-solver
@@ -515,15 +518,18 @@ def make_div_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
     else:
         q += "(define-fun pad_ok () Bool true)\n"
 
-    # FDivV1 supports positive normal operands with normal results.  Keep rm
-    # arbitrary: the implementation ignores it and always matches RTZ.
-    q += f"""(assert (= ((_ extract {w - 1} {w - 1}) a) #b0))
+    # FDivV1 supports only positive normal operands; V2 also supports
+    # negative operands.  Keep rm arbitrary: V1 ignores it and always
+    # matches RTZ, while V2 selects one of the five rounding modes.
+    if ver == 1:
+        q += f"""(assert (= ((_ extract {w - 1} {w - 1}) a) #b0))
 (assert (= ((_ extract {w - 1} {w - 1}) b) #b0))
-(assert (fp.isNormal fa))
+"""
+    q += f"""(assert (fp.isNormal fa))
 (assert (fp.isNormal fb))
 (assert (fp.isNormal ref))
 """
-    if ver == 1:
+    if ver in (1, 2):
         # fp.isNormal ref is not sufficient to exclude overflow under RTZ:
         # an overflowing quotient rounds to the largest finite normal
         # number.  Restrict the exact quotient Q = (Ma / Mb) * 2^(Ea - Eb)

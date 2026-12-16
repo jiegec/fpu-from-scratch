@@ -13,6 +13,7 @@ per-version differences are described by VERSIONS below:
     fadd.v2: positive normal operands, all five rounding modes
     fmuladd.v1: full input/output domain, all five rounding modes, flags
     fdiv.v1: positive normal operands, RTZ, normal results only
+    fdiv.v2: normal operands, all five rounding modes, normal results only
 
 The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
 (scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
@@ -213,7 +214,7 @@ def _fdiv_profile(version):
         canonical_nan=n >= 4,
         check_flags=n >= 5,
         op="fdiv",
-        positive_normal=n <= 2,
+        positive_normal=n == 1,
         operands=2,
     )
 

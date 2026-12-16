@@ -27,6 +27,7 @@ Domains:
   fmuladd.v1: full domain and all five rounding modes; flags are compared
       under Verilator.
   fdiv.v1: positive normal operands, RTZ, normal results only.
+  fdiv.v2: normal operands, all five rounding modes, normal results only.
 
 Examples:
   scripts/sim/build_testfloat.sh
