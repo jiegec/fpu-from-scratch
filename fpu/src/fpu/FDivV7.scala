@@ -100,21 +100,32 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Radix-2 SRT division of the (mBits + 1)-bit mantissas A and B.
-      // q0 = (A >= B) is the integer bit.  The remaining mBits + 2
-      // fractional quotient digits are selected from {-1, 0, +1}:
-      //   +1 if 2r >= B, -1 if 2r <= -B, otherwise 0.
-      // The overlapping digit selection leaves the residual in (-B, B)
-      // without a restoring step.  The signed-digit quotient is converted
-      // to floor(A / B * 2^(mBits + 2)) and the corrected remainder in [0, B).
-      val fracBits = fmt.mBits + 2
-      val q0 = step1.manAActual >= step1.manBActual
+      // Radix-2 SRT division of the (mBits + 1)-bit significands A and B.
+      // Compute q = Q / 2 = A / (2 * B) so the normalized divisor
+      // d = B / 2^(mBits + 1) lies in [1/2, 1).  With the residual scaled by
+      // 2^(mBits + 2) (S = s * 2^(mBits + 2)), the initial residual is
+      // S(0) = A and the divisor is D = 2 * B.
+      //
+      // The digit selection thresholds are fixed constants ±1/2 on 2s:
+      //   q = +1 if 2s >= +1/2,
+      //   q = -1 if 2s <  -1/2,
+      //   q =  0 otherwise.
+      // Since 2s = S / 2^m and S stays in
+      // [-2^(mBits + 1), 2^(mBits + 1)), the top two bits of S select:
+      //   01 -> q = +1, 10 -> q = -1, 00 or 11 -> q = 0.
+      // These choices preserve the invariant: q = 0 gives |2s| < 1/2;
+      // q = +1 maps 2s >= 1/2 to 2s - d in [-1/2, 1/2) because
+      // d in [1/2, 1), and q = -1 is symmetric.
+      //
+      // The resulting mBits + 3 fractional digits of q give
+      // floor(Q * 2^(mBits + 2)), which is the resMan prefix.
+      val fracBits = fmt.mBits + 3
       // Wide enough for shifted partial remainders and their corrections.
       val remW = fmt.mBits + 4
       val bSigned = step1.manBActual.pad(remW).asSInt
+      val bTwice = Cat(bSigned.asUInt, 0.U(1.W)).asSInt
       val remIter = Wire(Vec(fracBits + 1, SInt(remW.W)))
-      remIter(0) := step1.manAActual.pad(remW).asSInt -
-        Mux(q0, bSigned, 0.S(remW.W))
+      remIter(0) := step1.manAActual.pad(remW).asSInt
 
       // Signed value of the fractional quotient digits, accumulated as
       // qAcc(i + 1) = 2 * qAcc(i) + d(i).
@@ -124,30 +135,34 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
 
       for (i <- 0 until fracBits) {
         val remDoubled = Cat(remIter(i).asUInt, 0.U(1.W)).asSInt
-        val bDoubled = bSigned.pad(remW + 1)
-        val digitPositive = remDoubled >= bDoubled
-        val digitNegative = remDoubled <= -bDoubled
-        remIter(i + 1) := Mux(
-          digitPositive,
-          remDoubled - bDoubled,
-          Mux(digitNegative, remDoubled + bDoubled, remDoubled)
-        )
-        qAcc(i + 1) :=
-          Cat(qAcc(i).asUInt, 0.U(1.W)).asSInt +
-            Mux(digitPositive, 1.S, Mux(digitNegative, -1.S, 0.S))
+        val remHigh = remIter(i)(fmt.mBits + 1, fmt.mBits)
+        val qAccShift = Cat(qAcc(i).asUInt, 0.U(1.W)).asSInt
+        when(remHigh === 1.U(2.W)) {
+          // q = +1: 2s >= 1/2
+          remIter(i + 1) := remDoubled - bTwice
+          qAcc(i + 1) := qAccShift + 1.S
+        }.elsewhen(remHigh === 2.U(2.W)) {
+          // q = -1: 2s < -1/2
+          remIter(i + 1) := remDoubled + bTwice
+          qAcc(i + 1) := qAccShift - 1.S
+        }.otherwise {
+          // q = 0: |2s| < 1/2
+          remIter(i + 1) := remDoubled
+          qAcc(i + 1) := qAccShift
+        }
       }
 
       val rFinal = remIter(fracBits)
       val rNegative = rFinal < 0.S
-      // floor(A / B * 2^fracBits) = q0 * 2^fracBits + qAcc - (r < 0).
+      // floor(A / B * 2^(mBits + 2)) = qAcc - (r < 0).
       val qFrac = qAcc(fracBits) - Mux(rNegative, 1.S, 0.S)
-      // The corrected remainder is in [0, B); only its nonzero status is
-      // needed for the sticky bit.
-      val remainder = Mux(rNegative, rFinal + bSigned, rFinal)
+      // Corrected residual in the S scale; only its nonzero status is needed
+      // for the sticky bit.
+      val remainder = Mux(rNegative, rFinal + bTwice, rFinal)
       val remainderNonZero = remainder =/= 0.S
 
-      // Concatenate q0..q(mBits + 2), with q0 as the MSB.
-      val resMan = Cat(q0, qFrac(fracBits - 1, 0).asUInt)
+      // qFrac is floor(Q * 2^(mBits + 2)), i.e. q0..q(mBits + 2).
+      val resMan = qFrac(fmt.mBits + 2, 0).asUInt
     }
   }
 
