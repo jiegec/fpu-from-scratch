@@ -7,8 +7,8 @@ import chisel3.experimental.prefix
 /** FDiv V8: divider for normal, subnormal, zero, infinity, and NaN operands,
   * with five rounding modes.
   *
-  * V8 uses radix-4 SRT division with quotient digits {-2, -1, 0, +1, +2}.
-  * A redundant quotient digit is selected from the partial remainder so the
+  * V8 uses radix-2 SRT division with quotient digits {-1, 0, +1}.  A
+  * redundant quotient digit is selected from the partial remainder so the
   * residual stays bounded without restoring it; the signed-digit quotient is
   * converted to the ordinary binary quotient before rounding.  NaNs are
   * canonicalized to a positive quiet NaN; payloads and signs are ignored.
@@ -100,112 +100,54 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Radix-4 SRT division of the (mBits + 1)-bit mantissas A and B.
-      // The mBits + 2 fractional quotient bits are generated as ceil((mBits
-      // + 2) / 2) radix-4 digits in {-2, -1, 0, +1, +2}.  The leading
-      // integer digit d0 is 1 or 2 so the initial residual A - d0 * B lies in
-      // [-B/2, B/2], inside the radix-4 SRT residual bound [-2B/3, 2B/3].
+      // Radix-2 SRT division of the (mBits + 1)-bit mantissas A and B.
+      // q0 = (A >= B) is the integer bit.  The remaining mBits + 2
+      // fractional quotient digits are selected from {-1, 0, +1}:
+      //   +1 if 2r >= B, -1 if 2r <= -B, otherwise 0.
+      // The overlapping digit selection leaves the residual in (-B, B)
+      // without a restoring step.  The signed-digit quotient is converted
+      // to floor(A / B * 2^(mBits + 2)) and the corrected remainder in [0, B).
       val fracBits = fmt.mBits + 2
-      val digits = (fracBits + 1) / 2
-      val extraBits = 2 * digits - fracBits
+      val q0 = step1.manAActual >= step1.manBActual
+      // Wide enough for shifted partial remainders and their corrections.
       val remW = fmt.mBits + 4
-      val qAccW = 2 * digits + 4
-
-      // Select the integer digit so that the initial residual is small
-      // enough for the radix-4 SRT recurrence.
-      val aWide = step1.manAActual.pad(fmt.mBits + 4)
-      val bWide = step1.manBActual.pad(fmt.mBits + 4)
-      val d0IsTwo = (aWide << 1) >= ((bWide << 1) + bWide)
-      val d0 = Mux(d0IsTwo, 2.U(2.W), 1.U(2.W))
-
-      val aSigned = step1.manAActual.pad(remW).asSInt
       val bSigned = step1.manBActual.pad(remW).asSInt
-      val bTwice = Cat(bSigned.asUInt, 0.U(1.W)).asSInt
-      val remIter = Wire(Vec(digits + 1, SInt(remW.W)))
-      remIter(0) := Mux(
-        d0IsTwo,
-        aSigned.pad(remW + 1) - bTwice,
-        aSigned.pad(remW + 1) - bSigned.pad(remW + 1)
-      )
+      val remIter = Wire(Vec(fracBits + 1, SInt(remW.W)))
+      remIter(0) := step1.manAActual.pad(remW).asSInt -
+        Mux(q0, bSigned, 0.S(remW.W))
 
-      // Signed value of the fractional radix-4 quotient digits,
-      // accumulated as qAcc(i + 1) = 4 * qAcc(i) + d(i).
-      val qAcc = Wire(Vec(digits + 1, SInt(qAccW.W)))
+      // Signed value of the fractional quotient digits, accumulated as
+      // qAcc(i + 1) = 2 * qAcc(i) + d(i).
+      val qAccW = fracBits + 3
+      val qAcc = Wire(Vec(fracBits + 1, SInt(qAccW.W)))
       qAcc(0) := 0.S(qAccW.W)
 
-      // Comparisons use 8 * r against B, 3B, -B and -3B:
-      //   d = +2 if 8r >= 3B, +1 if 8r >= B,
-      //       0 if -B < 8r < B,
-      //       -1 if -3B < 8r <= -B, else -2.
-      val cmpW = remW + 3
-      val bCmp = step1.manBActual.pad(cmpW).asSInt
-      val b2Cmp = bCmp + bCmp
-      val b3Cmp = b2Cmp + bCmp
-      for (i <- 0 until digits) {
-        val r8 = Cat(remIter(i).asUInt, 0.U(3.W)).asSInt
-        val ge3B = r8 >= b3Cmp
-        val geB = r8 >= bCmp
-        val gtNegB = r8 > -bCmp
-        val gtNeg3B = r8 > -b3Cmp
-        val digit = Mux(
-          ge3B, 2.S,
-          Mux(geB, 1.S,
-            Mux(gtNegB, 0.S,
-              Mux(gtNeg3B, -1.S, -2.S)))
-        )
-
-        val r4 = Cat(remIter(i).asUInt, 0.U(2.W)).asSInt
-        val r4Wide = r4.pad(cmpW)
+      for (i <- 0 until fracBits) {
+        val remDoubled = Cat(remIter(i).asUInt, 0.U(1.W)).asSInt
+        val bDoubled = bSigned.pad(remW + 1)
+        val digitPositive = remDoubled >= bDoubled
+        val digitNegative = remDoubled <= -bDoubled
         remIter(i + 1) := Mux(
-          ge3B, r4Wide - b2Cmp,
-          Mux(geB, r4Wide - bCmp,
-            Mux(gtNegB, r4Wide,
-              Mux(gtNeg3B, r4Wide + bCmp, r4Wide + b2Cmp)))
+          digitPositive,
+          remDoubled - bDoubled,
+          Mux(digitNegative, remDoubled + bDoubled, remDoubled)
         )
         qAcc(i + 1) :=
-          Cat(qAcc(i).asUInt, 0.U(2.W)).asSInt + digit
+          Cat(qAcc(i).asUInt, 0.U(1.W)).asSInt +
+            Mux(digitPositive, 1.S, Mux(digitNegative, -1.S, 0.S))
       }
 
-      val rFinal = remIter(digits)
+      val rFinal = remIter(fracBits)
       val rNegative = rFinal < 0.S
-      // floor((A - d0 * B) / B * 4^digits) = qAcc - (r < 0).
-      val q4 = qAcc(digits) - Mux(rNegative, 1.S, 0.S)
-      // Drop the optional extra radix-4 low bit so the quotient has exactly
-      // mBits + 2 fractional bits.
-      val qFrac =
-        if (extraBits == 0) {
-          q4
-        } else {
-          val q4U = q4.asUInt
-          Cat(
-            q4U(qAccW - 1),
-            q4U(qAccW - 1, 1)
-          ).asSInt
-        }
-
-      // The corrected remainder is in [0, B).  When an extra radix-4 bit is
-      // dropped, the remainder for the shorter prefix is
-      // (R4 + q4(0) * B) / 2; dividing by 2 is exact, so only the numerator
-      // needs to be checked for zero.
-      val r4Corrected = Mux(rNegative, rFinal + bSigned, rFinal)
-      val remForCheck =
-        if (extraBits == 0) {
-          r4Corrected
-        } else {
-          Mux(q4(0), r4Corrected + bSigned, r4Corrected)
-        }
-      val remainderNonZero = remForCheck =/= 0.S
-
-      // q0 * 2^(mBits + 2) is the integer bit position in the quotient
-      // prefix; adding the integer digit and the fractional part yields
-      // floor(A / B * 2^(mBits + 2)).
-      val d0Shifted = Wire(UInt((fracBits + 2).W))
-      d0Shifted := d0 << fracBits
-      val qTotal = Wire(SInt(qAccW.W))
-      qTotal := d0Shifted.pad(qAccW).asSInt + qFrac.pad(qAccW)
+      // floor(A / B * 2^fracBits) = q0 * 2^fracBits + qAcc - (r < 0).
+      val qFrac = qAcc(fracBits) - Mux(rNegative, 1.S, 0.S)
+      // The corrected remainder is in [0, B); only its nonzero status is
+      // needed for the sticky bit.
+      val remainder = Mux(rNegative, rFinal + bSigned, rFinal)
+      val remainderNonZero = remainder =/= 0.S
 
       // Concatenate q0..q(mBits + 2), with q0 as the MSB.
-      val resMan = qTotal(fracBits, 0).asUInt
+      val resMan = Cat(q0, qFrac(fracBits - 1, 0).asUInt)
     }
   }
 
