@@ -8,9 +8,11 @@ import chisel3.experimental.prefix
   * with five rounding modes.
   *
   * V6 uses non-restoring division: the partial remainder may be negative and
-  * each fractional quotient digit is +1 or -1.  The signed-digit quotient is
-  * converted to the ordinary binary quotient before rounding.  NaNs are
-  * canonicalized to a positive quiet NaN; payloads and signs are ignored.
+  * each fractional quotient digit is +1 or -1.  Digit -1 is encoded as 0 and
+  * digit +1 as 1, so the bit vector x converts to the signed-digit value
+  * x - (~x), followed by a borrow correction when the final remainder is
+  * negative.  NaNs are canonicalized to a positive quiet NaN; payloads and
+  * signs are ignored.
   *
   * Flags:
   *
@@ -103,51 +105,57 @@ class FDivV6(val fmt: FloatFmt) extends RawModule {
       // q0 = (A >= B) is the integer bit.  The remaining mBits + 2
       // fractional quotient bits are generated as signed digits in
       // {-1, +1}: a nonnegative partial remainder chooses +1 and a negative
-      // one chooses -1.  The signed-digit quotient is converted to the
-      // ordinary binary prefix floor(A / B * 2^(mBits + 2)) and the
-      // corrected remainder in [0, B).
-      val fracBits = fmt.mBits + 2
-      val q0 = step1.manAActual >= step1.manBActual
+      // one chooses -1.  Digit -1 is encoded as 0 and +1 as 1; the encoded
+      // bit vector x is converted to the signed-digit value x - (~x) before
+      // the final borrow correction.
       // Wide enough for shifted partial remainders and their corrections.
-      val remW = fmt.mBits + 4
-      val bSigned = step1.manBActual.pad(remW).asSInt
-      val remIter = Wire(Vec(fracBits + 1, SInt(remW.W)))
-      remIter(0) := step1.manAActual.pad(remW).asSInt -
-        Mux(q0, bSigned, 0.S(remW.W))
-
-      // Signed value of the fractional quotient digits, accumulated as
-      // qAcc(i + 1) = 2 * qAcc(i) + d(i).
-      val qAccW = fracBits + 3
-      val qAcc = Wire(Vec(fracBits + 1, SInt(qAccW.W)))
-      qAcc(0) := 0.S(qAccW.W)
-
-      for (i <- 0 until fracBits) {
-        // A zero remainder chooses +1; the final correction restores the
-        // ordinary binary quotient and a zero remainder.
-        val digitPositive = remIter(i) >= 0.S
-        val remDoubled = Cat(remIter(i).asUInt, 0.U(1.W)).asSInt
-        val bDoubled = bSigned.pad(remW + 1)
-        remIter(i + 1) := Mux(
-          digitPositive,
-          remDoubled - bDoubled,
-          remDoubled + bDoubled
-        )
-        qAcc(i + 1) :=
-          Cat(qAcc(i).asUInt, 0.U(1.W)).asSInt +
-            Mux(digitPositive, 1.S, -1.S)
+      val manAIter = Wire(Vec(fmt.mBits + 4, SInt((fmt.mBits + 4).W)))
+      val resIter = Wire(Vec(fmt.mBits + 3, Bool()))
+      val bSigned = step1.manBActual.pad(fmt.mBits + 4).asSInt
+      manAIter(0) := step1.manAActual.pad(fmt.mBits + 4).asSInt
+      // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
+      when(manAIter(0) >= bSigned) {
+        resIter(0) := true.B
+        manAIter(1) := manAIter(0) - bSigned
+      }.otherwise {
+        resIter(0) := false.B
+        manAIter(1) := manAIter(0)
       }
 
-      val rFinal = remIter(fracBits)
+      val bDoubled = bSigned.pad(fmt.mBits + 5)
+      for (i <- 1 until (fmt.mBits + 3)) {
+        // A nonnegative remainder subtracts B (+1); a negative one adds B
+        // (-1). A zero remainder chooses +1; the final correction restores a
+        // zero remainder.  resIter(1..mBits + 2) stores the encoded digits.
+        val digitPositive = manAIter(i) >= 0.S
+        resIter(i) := digitPositive
+        val remDoubled = Cat(manAIter(i).asUInt, 0.U(1.W)).asSInt
+        when(digitPositive) {
+          manAIter(i + 1) := remDoubled - bDoubled
+        }.otherwise {
+          manAIter(i + 1) := remDoubled + bDoubled
+        }
+      }
+
+      val rFinal = manAIter(fmt.mBits + 3)
       val rNegative = rFinal < 0.S
-      // floor(A / B * 2^fracBits) = q0 * 2^fracBits + qAcc - (r < 0).
-      val qFrac = qAcc(fracBits) - Mux(rNegative, 1.S, 0.S)
+      // Signed-digit value of the fractional quotient:
+      // sum d(i) * 2^(mBits + 1 - i) = x - (~x), where x is the encoded
+      // fractional digit vector resIter(1..mBits + 2).
+      val digitX = Cat(resIter)(fmt.mBits + 1, 0)
+      val qSigned =
+        Cat(0.U(1.W), digitX).asSInt -
+          Cat(0.U(1.W), ~digitX).asSInt
+      // floor(A / B * 2^(mBits + 2)) =
+      //   q0 * 2^(mBits + 2) + qSigned - (r < 0).
+      val qFrac = qSigned - Mux(rNegative, 1.S, 0.S)
       // The corrected remainder is in [0, B); only its nonzero status is
       // needed for the sticky bit.
       val remainder = Mux(rNegative, rFinal + bSigned, rFinal)
       val remainderNonZero = remainder =/= 0.S
 
       // Concatenate q0..q(mBits + 2), with q0 as the MSB.
-      val resMan = Cat(q0, qFrac(fracBits - 1, 0).asUInt)
+      val resMan = Cat(resIter(0), qFrac(fmt.mBits + 1, 0).asUInt)
     }
   }
 
