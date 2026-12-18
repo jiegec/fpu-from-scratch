@@ -102,8 +102,9 @@ class FDivV6(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Non-restoring division of the (mBits + 1)-bit significands A and B.
-      // The signed partial remainder is kept in two's-complement form and
-      // always lies in (-B, B), so mBits + 2 bits suffice.
+      // The signed partial remainder is kept in two's-complement form.
+      // After the first quotient bit it lies in [-B, B), so mBits + 2 bits
+      // suffice.
       // q0 = (A >= B) is the integer bit.  Each remaining fractional
       // quotient digit is +1 or -1: a nonnegative remainder selects +1
       // (encoded as 1) and a negative remainder selects -1 (encoded as 0),

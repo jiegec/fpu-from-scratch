@@ -106,63 +106,119 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
       // 2^(mBits + 2) (S = s * 2^(mBits + 2)), the initial residual is
       // S(0) = A and the divisor is D = 2 * B.
       //
-      // The digit selection thresholds are fixed constants ±1/2 on 2s:
-      //   q = +1 if 2s >= +1/2,
-      //   q = -1 if 2s <  -1/2,
-      //   q =  0 otherwise.
-      // Since 2s = S / 2^m and S stays in
-      // [-2^(mBits + 1), 2^(mBits + 1)), the top two bits of S select:
-      //   01 -> q = +1, 10 -> q = -1, 00 or 11 -> q = 0.
-      // These choices preserve the invariant: q = 0 gives |2s| < 1/2;
-      // q = +1 maps 2s >= 1/2 to 2s - d in [-1/2, 1/2) because
-      // d in [1/2, 1), and q = -1 is symmetric.
+      // The residual is kept in carry-save form S = sum + carry.  The update
+      // is a 3:2 compression of (2 * sum, 2 * carry, -q * D); no carry
+      // propagation is needed inside the loop.
+      //
+      // For the full residual bound S in [-D, D), digit selection has the
+      // overlap
+      //   q = +1 valid for S >= 0,
+      //   q = -1 valid for S <  0,
+      //   q =  0 valid for |S| < B.
+      // The digit selection uses only an estimate of
+      //   V = 2s = S / 2^(mBits + 1).
+      // Truncating sum and carry at bit mBits - 1 gives
+      //   TS = floor(sum / 2^(mBits - 1))
+      //        + floor(carry / 2^(mBits - 1))
+      // and t = TS / 4 is a one-sided estimate of V:
+      //   V = t + error,  0 <= error < 1/2.
+      // Because the residual has full redundancy, choose
+      //   TS >= 0   -> q = +1  (V >= 0),
+      //   TS < -2   -> q = -1  (V < 0),
+      //   otherwise -> q = 0   (V in [-1/2, 1/2) and d >= 1/2).
+      // The sum of the digit choices, with truncation error, preserves
+      // S in [-D, D).
       //
       // The resulting mBits + 3 fractional digits of q give
       // floor(Q * 2^(mBits + 2)), which is the resMan prefix.
+      //
+      // S(0) = A > 0, so the first quotient digit is unconditionally +1.
+      // Peel that iteration: initialize the carry-save residual after the
+      // first digit as S(1) = 2 * A - D using sum(0) = 2 * A + 1 and
+      // carry(0) = ~D, then run only the remaining mBits + 2 digits.
+      // Store +1 and -1 digit positions separately as N-bit vectors.  Their
+      // difference is the signed-digit quotient value; no quotient carry
+      // chain is needed inside the loop.
       val fracBits = fmt.mBits + 3
-      // Wide enough for shifted partial remainders and their corrections.
-      val remW = fmt.mBits + 4
+      // One extra guard bit keeps the signed carry-save sum exact.
+      val remW = fmt.mBits + 5
       val bSigned = step1.manBActual.pad(remW).asSInt
-      val bTwice = Cat(bSigned.asUInt, 0.U(1.W)).asSInt
-      val remIter = Wire(Vec(fracBits + 1, SInt(remW.W)))
-      remIter(0) := step1.manAActual.pad(remW).asSInt
+      val dUInt = Cat(bSigned.asUInt(remW - 2, 0), 0.U(1.W))
+      val negDUInt = ~dUInt
+      val sumIter = Wire(Vec(fracBits, SInt(remW.W)))
+      val carryIter = Wire(Vec(fracBits, SInt(remW.W)))
+      sumIter(0) :=
+        Cat(step1.manAActual, 1.U(1.W)).pad(remW).asSInt
+      carryIter(0) := negDUInt.asSInt
 
-      // Signed value of the fractional quotient digits, accumulated as
-      // qAcc(i + 1) = 2 * qAcc(i) + d(i).
-      val qAccW = fracBits + 3
-      val qAcc = Wire(Vec(fracBits + 1, SInt(qAccW.W)))
-      qAcc(0) := 0.S(qAccW.W)
+      val posIter = Wire(Vec(fracBits, UInt(fracBits.W)))
+      val negIter = Wire(Vec(fracBits, UInt(fracBits.W)))
+      posIter(0) := 1.U
+      negIter(0) := 0.U
 
-      for (i <- 0 until fracBits) {
-        val remDoubled = Cat(remIter(i).asUInt, 0.U(1.W)).asSInt
-        val remHigh = remIter(i)(fmt.mBits + 1, fmt.mBits)
-        val qAccShift = Cat(qAcc(i).asUInt, 0.U(1.W)).asSInt
-        when(remHigh === 1.U(2.W)) {
-          // q = +1: 2s >= 1/2
-          remIter(i + 1) := remDoubled - bTwice
-          qAcc(i + 1) := qAccShift + 1.S
-        }.elsewhen(remHigh === 2.U(2.W)) {
-          // q = -1: 2s < -1/2
-          remIter(i + 1) := remDoubled + bTwice
-          qAcc(i + 1) := qAccShift - 1.S
+      def csa(a: UInt, b: UInt, c: UInt): (UInt, UInt) = {
+        val sum = a ^ b ^ c
+        val carry = ((a & b) | (a & c) | (b & c))(remW - 2, 0)
+        (sum, Cat(carry, 0.U(1.W)))
+      }
+
+      for (i <- 0 until (fracBits - 1)) {
+        val sumShift = Cat(sumIter(i).asUInt(remW - 2, 0), 0.U(1.W))
+        val carryShift = Cat(carryIter(i).asUInt(remW - 2, 0), 0.U(1.W))
+        val sumTop =
+          sumIter(i)(fmt.mBits + 4, fmt.mBits - 1).asSInt
+        val carryTop =
+          carryIter(i)(fmt.mBits + 4, fmt.mBits - 1).asSInt
+        val estimate = sumTop.pad(7) + carryTop.pad(7)
+        // Precompute all three CSA candidates in parallel with digit
+        // selection.  For q = +1, add 1 to the shifted sum and use ~D,
+        // since (2 * sum + 1) + 2 * carry + ~D = 2S - D.
+        val sumShiftPlusOne =
+          Cat(sumIter(i).asUInt(remW - 2, 0), 1.U(1.W))
+        val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negDUInt)
+        val (sumNeg, carryNeg) = csa(sumShift, carryShift, dUInt)
+        val (sumZero, carryZero) = csa(sumShift, carryShift, 0.U(remW.W))
+        when(estimate >= 0.S) {
+          // q = +1
+          sumIter(i + 1) := sumPos.asSInt
+          carryIter(i + 1) := carryPos.asSInt
+          posIter(i + 1) := Cat(posIter(i)(fracBits - 2, 0), 1.U(1.W))
+          negIter(i + 1) := Cat(negIter(i)(fracBits - 2, 0), 0.U(1.W))
+        }.elsewhen(estimate < -2.S) {
+          // q = -1
+          sumIter(i + 1) := sumNeg.asSInt
+          carryIter(i + 1) := carryNeg.asSInt
+          posIter(i + 1) := Cat(posIter(i)(fracBits - 2, 0), 0.U(1.W))
+          negIter(i + 1) := Cat(negIter(i)(fracBits - 2, 0), 1.U(1.W))
         }.otherwise {
-          // q = 0: |2s| < 1/2
-          remIter(i + 1) := remDoubled
-          qAcc(i + 1) := qAccShift
+          // q = 0
+          sumIter(i + 1) := sumZero.asSInt
+          carryIter(i + 1) := carryZero.asSInt
+          posIter(i + 1) := Cat(posIter(i)(fracBits - 2, 0), 0.U(1.W))
+          negIter(i + 1) := Cat(negIter(i)(fracBits - 2, 0), 0.U(1.W))
         }
       }
 
-      val rFinal = remIter(fracBits)
-      val rNegative = rFinal < 0.S
-      // floor(A / B * 2^(mBits + 2)) = qAcc - (r < 0).
-      val qFrac = qAcc(fracBits) - Mux(rNegative, 1.S, 0.S)
-      // Corrected residual in the S scale; only its nonzero status is needed
-      // for the sticky bit.
-      val remainder = Mux(rNegative, rFinal + bTwice, rFinal)
-      val remainderNonZero = remainder =/= 0.S
-
-      // qFrac is floor(Q * 2^(mBits + 2)), i.e. q0..q(mBits + 2).
-      val resMan = qFrac(fmt.mBits + 2, 0).asUInt
+      // The residual fits in mBits + 3 signed bits, so the final CPA only
+      // needs the low mBits + 3 bits; its carry out is discarded modulo the
+      // signed residual width.
+      val finalS =
+        (sumIter(fracBits - 1)(fmt.mBits + 2, 0).asUInt +
+          carryIter(fracBits - 1)(fmt.mBits + 2, 0).asUInt).asSInt
+      val rNegative = finalS(fmt.mBits + 2)
+      // resMan = posDigits - negDigits - (rNegative ? 1 : 0), computed as a
+      // single N-bit addition using the carry-in:
+      //   pos + ~neg + (rNegative ? 0 : 1)
+      val resSum =
+        posIter(fracBits - 1) + (~negIter(fracBits - 1)) +
+          (!rNegative).asUInt
+      val resMan = resSum(fracBits - 1, 0)
+      // Corrected residual is zero iff finalS is 0 or -D; precompute -D in
+      // the same mBits + 3 residual width and compare, avoiding a second
+      // full adder after the final CPA.
+      val dSmall = dUInt(fmt.mBits + 2, 0)
+      val negDSmall = (0.U((fmt.mBits + 3).W) - dSmall).asSInt
+      val remainderNonZero = finalS =/= 0.S && finalS =/= negDSmall
     }
   }
 
