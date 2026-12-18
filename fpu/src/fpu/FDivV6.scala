@@ -108,11 +108,13 @@ class FDivV6(val fmt: FloatFmt) extends RawModule {
       // one chooses -1.  Digit -1 is encoded as 0 and +1 as 1; the encoded
       // bit vector x is converted to the signed-digit value x - (~x) before
       // the final borrow correction.
-      // Wide enough for shifted partial remainders and their corrections.
-      val manAIter = Wire(Vec(fmt.mBits + 4, SInt((fmt.mBits + 4).W)))
+      // The signed partial remainder lies in (-B, B), with B < 2^(mBits + 1),
+      // so mBits + 2 signed bits hold it.  The doubled remainder is one bit
+      // wider in the comparison expression.
+      val manAIter = Wire(Vec(fmt.mBits + 4, SInt((fmt.mBits + 2).W)))
       val resIter = Wire(Vec(fmt.mBits + 3, Bool()))
-      val bSigned = step1.manBActual.pad(fmt.mBits + 4).asSInt
-      manAIter(0) := step1.manAActual.pad(fmt.mBits + 4).asSInt
+      val bSigned = step1.manBActual.pad(fmt.mBits + 2).asSInt
+      manAIter(0) := step1.manAActual.pad(fmt.mBits + 2).asSInt
       // First quotient bit: q0 = (A >= B), with remainder A - q0 * B.
       when(manAIter(0) >= bSigned) {
         resIter(0) := true.B
@@ -122,7 +124,7 @@ class FDivV6(val fmt: FloatFmt) extends RawModule {
         manAIter(1) := manAIter(0)
       }
 
-      val bDoubled = bSigned.pad(fmt.mBits + 5)
+      val bDoubled = bSigned.pad(fmt.mBits + 3)
       for (i <- 1 until (fmt.mBits + 3)) {
         // A nonnegative remainder subtracts B (+1); a negative one adds B
         // (-1). A zero remainder chooses +1; the final correction restores a
