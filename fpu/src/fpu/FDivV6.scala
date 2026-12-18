@@ -145,10 +145,11 @@ class FDivV6(val fmt: FloatFmt) extends RawModule {
       // floor(A / B * 2^(mBits + 2)) =
       //   q0 * 2^(mBits + 2) + qSigned - (rFinal < 0).
       val qFrac = qSigned - rNegative.asUInt
-      // Restore the remainder to [0, B).  Only its nonzero status is needed
+      // The corrected remainder is zero iff rFinal is 0 (nonnegative) or
+      // -B (negative with a borrow).  Only its nonzero status is needed
       // for the sticky bit.
-      val remainder = Mux(rNegative, rFinal + step1.manBActual, rFinal)
-      val remainderNonZero = remainder =/= 0.U
+      val negB = 0.U((fmt.mBits + 2).W) - step1.manBActual
+      val remainderNonZero = rFinal =/= 0.U && rFinal =/= negB
 
       // Concatenate q0 with the converted fractional quotient bits, with q0
       // as the MSB.
