@@ -119,17 +119,16 @@ class FDivV6(val fmt: FloatFmt) extends RawModule {
         resIter(0) := false.B
         manAIter(1) := manAIter(0)
       }
-
       for (i <- 1 until (fmt.mBits + 3)) {
         // A nonnegative remainder subtracts B (+1); a negative one adds B
         // (-1). A zero remainder chooses +1; the final correction restores a
         // zero remainder.  resIter(1..mBits + 2) stores the encoded digits.
         // The two's-complement sign bit is the top bit.
-        val digitPositive = !manAIter(i)(fmt.mBits + 1)
-        resIter(i) := digitPositive
-        when(digitPositive) {
+        when(!manAIter(i)(fmt.mBits + 1)) {
+          resIter(i) := true.B
           manAIter(i + 1) := (manAIter(i) << 1) - step1.manBActual
         }.otherwise {
+          resIter(i) := false.B
           manAIter(i + 1) := (manAIter(i) << 1) + step1.manBActual
         }
       }
