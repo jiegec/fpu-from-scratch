@@ -1,0 +1,203 @@
+// Shared Verilator harness template for the division latency tests.
+// The Python driver prepends exactly one LATENCY_HARNESS_* macro definition
+// in the generated sim.cpp.  Only the port adapters and the one result-timing
+// difference are conditional; the vector loop is shared.
+
+#define @HARNESS_MACRO@ 1
+
+#if (defined(LATENCY_HARNESS_HARDFLOAT) + \
+     defined(LATENCY_HARNESS_FUDIAN) + \
+     defined(LATENCY_HARNESS_FDIV_MULTI)) != 1
+#error "define exactly one of LATENCY_HARNESS_HARDFLOAT, LATENCY_HARNESS_FUDIAN or LATENCY_HARNESS_FDIV_MULTI"
+#endif
+
+#include <verilated.h>
+#include "V@TOP@.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+// ---------------------------------------------------------------------------
+// Port adapters: only protocol-specific port names and handshakes live here.
+// ---------------------------------------------------------------------------
+#if defined(LATENCY_HARNESS_HARDFLOAT)
+#define DUT_IDLE() do {                                  \
+    dut->io_inValid = 0;                                 \
+    dut->io_sqrtOp = 0;                                  \
+    dut->io_a = 0;                                       \
+    dut->io_b = 0;                                       \
+    dut->io_roundingMode = 0;                            \
+    dut->io_detectTininess = 1;                          \
+  } while (0)
+#define DUT_SET_OPERANDS(a_, b_) do {                    \
+    dut->io_a = (a_);                                    \
+    dut->io_b = (b_);                                    \
+    dut->io_sqrtOp = 0;                                  \
+    dut->io_roundingMode = 0;                            \
+    dut->io_detectTininess = 1;                          \
+  } while (0)
+#define DUT_SET_IN_VALID(v_) (dut->io_inValid = (v_))
+#define DUT_IN_VALID()       (dut->io_inValid)
+#define DUT_IN_READY()       (dut->io_inReady)
+#define DUT_OUT_VALID()      (dut->io_outValid_div)
+#define DUT_RESULT()         (dut->io_out)
+#define DUT_FLAGS()          (static_cast<unsigned>(dut->io_exceptionFlags))
+#elif defined(LATENCY_HARNESS_FUDIAN)
+#define DUT_IDLE() do {                                  \
+    dut->io_in_valid = 0;                                \
+    dut->io_out_ready = 1;                               \
+    dut->io_sqrtOp = 0;                                  \
+    dut->io_kill = 0;                                    \
+    dut->io_a = 0;                                       \
+    dut->io_b = 0;                                       \
+    dut->io_roundingMode = 0;                            \
+  } while (0)
+#define DUT_SET_OPERANDS(a_, b_) do {                    \
+    dut->io_a = (a_);                                    \
+    dut->io_b = (b_);                                    \
+    dut->io_sqrtOp = 0;                                  \
+    dut->io_roundingMode = 0;                            \
+    dut->io_out_ready = 1;                               \
+    dut->io_kill = 0;                                    \
+  } while (0)
+#define DUT_SET_IN_VALID(v_) (dut->io_in_valid = (v_))
+#define DUT_IN_VALID()       (dut->io_in_valid)
+#define DUT_IN_READY()       (dut->io_in_ready)
+#define DUT_OUT_VALID()      (dut->io_out_valid)
+#define DUT_RESULT()         (dut->io_res)
+#define DUT_FLAGS() (                                    \
+    (static_cast<unsigned>(dut->io_flags_invalid) << 4) | \
+    (static_cast<unsigned>(dut->io_flags_divide_by_zero) << 3) | \
+    (static_cast<unsigned>(dut->io_flags_overflow) << 2) | \
+    (static_cast<unsigned>(dut->io_flags_underflow) << 1) | \
+    static_cast<unsigned>(dut->io_flags_inexact))
+#elif defined(LATENCY_HARNESS_FDIV_MULTI)
+#define DUT_IDLE() do {                                  \
+    dut->io_input_valid = 0;                             \
+    dut->io_input_bits_a = 0;                            \
+    dut->io_input_bits_b = 0;                            \
+    dut->io_input_bits_roundingMode = 0;                 \
+    dut->io_input_bits_tininessMode = 1;                 \
+  } while (0)
+#define DUT_SET_OPERANDS(a_, b_) do {                    \
+    dut->io_input_bits_a = (a_);                         \
+    dut->io_input_bits_b = (b_);                         \
+    dut->io_input_bits_roundingMode = 0;                 \
+    dut->io_input_bits_tininessMode = 1;                 \
+  } while (0)
+#define DUT_SET_IN_VALID(v_) (dut->io_input_valid = (v_))
+#define DUT_IN_VALID()       (dut->io_input_valid)
+#define DUT_IN_READY()       (dut->io_input_ready)
+#define DUT_OUT_VALID()      (dut->io_output_valid)
+#define DUT_RESULT()         (dut->io_output_bits_res)
+#define DUT_FLAGS() (                                    \
+    (static_cast<unsigned>(dut->io_output_bits_flags_invalid) << 4) | \
+    (static_cast<unsigned>(dut->io_output_bits_flags_divide_by_zero) << 3) | \
+    (static_cast<unsigned>(dut->io_output_bits_flags_overflow) << 2) | \
+    (static_cast<unsigned>(dut->io_output_bits_flags_underflow) << 1) | \
+    static_cast<unsigned>(dut->io_output_bits_flags_inexact))
+#endif
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: %s <vectors>\n", argv[0]);
+    return 2;
+  }
+  Verilated::commandArgs(argc, argv);
+  auto* dut = new V@TOP@;
+  const int hexw = @HEXW@;
+
+  auto tick = [&]() {
+    dut->clock = 0; dut->eval();
+    dut->clock = 1; dut->eval();
+    dut->clock = 0; dut->eval();
+  };
+
+  dut->clock = 0;
+  dut->reset = 1;
+  DUT_IDLE();
+  dut->eval();
+  tick(); tick(); tick();
+  dut->reset = 0;
+  tick();
+
+  // Columns: category, out_valid_latency, result_latency, result, flags
+  std::printf("category,out_valid_latency,result_latency,result,flags\n");
+
+  std::ifstream in(argv[1]);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream ls(line);
+    std::string category;
+    unsigned long long a = 0, b = 0;
+    ls >> category >> std::hex >> a >> std::hex >> b;
+    if (!ls) {
+      std::fprintf(stderr, "bad vector line: %s\n", line.c_str());
+      return 2;
+    }
+
+    // Clean reset between vectors.
+    DUT_SET_IN_VALID(0);
+    dut->reset = 1;
+    dut->eval();
+    tick(); tick();
+    dut->reset = 0;
+    tick();
+
+    DUT_SET_OPERANDS(a, b);
+    DUT_SET_IN_VALID(1);
+    dut->eval();
+
+    int cycle = 0;
+    int guard = 0;
+    while (!(DUT_IN_READY() && DUT_IN_VALID()) && guard < 1000000) {
+      tick(); ++cycle; ++guard; dut->eval();
+    }
+    if (!(DUT_IN_READY() && DUT_IN_VALID())) {
+      std::fprintf(stderr, "timeout waiting for input handshake: %s\n",
+                   line.c_str());
+      return 2;
+    }
+    const int handshake_cycle = cycle;
+
+    tick(); ++cycle;
+    DUT_SET_IN_VALID(0);
+    dut->eval();
+
+    bool valid = false;
+    guard = 0;
+    while (!valid && guard < 1000000) {
+      valid = DUT_OUT_VALID();
+      if (!valid) {
+        tick(); ++cycle; ++guard; dut->eval();
+      }
+    }
+    if (!valid) {
+      std::fprintf(stderr, "timeout waiting for output valid: %s\n",
+                   line.c_str());
+      return 2;
+    }
+
+    const int out_valid_latency = cycle - handshake_cycle;
+
+#if defined(LATENCY_HARNESS_FUDIAN)
+    // This fudian version loads io_res/fflags at the end of post_0, one cycle
+    // after out_valid; sample them after that extra clock.
+    tick(); ++cycle;
+#endif
+    const int result_latency = cycle - handshake_cycle;
+    const uint64_t res = static_cast<uint64_t>(DUT_RESULT());
+    const unsigned flags = DUT_FLAGS();
+    std::printf("%s,%d,%d,%0*llx,%x\n",
+                category.c_str(), out_valid_latency, result_latency, hexw,
+                static_cast<unsigned long long>(res), flags);
+  }
+
+  dut->final();
+  delete dut;
+  return 0;
+}

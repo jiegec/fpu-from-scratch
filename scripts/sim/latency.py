@@ -46,9 +46,9 @@ Extension points
 * Add a design/format in MODELS and register its RTL generation group in
   RTL_GROUPS.
 * Add a format in fp_ref.FMTS and an emitter entry for it.
-* Add a new harness by adding a template under scripts/sim/ and registering
-  it in HARNESSES; the harness prints the five CSV columns documented in the
-  template.
+* Add a new harness by adding an #elif branch to scripts/sim/latency_tb.cpp.in
+  and registering its macro in HARNESS_MACROS; each branch prints the five
+  CSV columns documented in the template.
 * Add a vector condition category in generate_vectors().
 """
 from __future__ import annotations
@@ -422,10 +422,11 @@ RTL_GROUPS = {
     ),
 }
 
-HARNESSES = {
-    "hardfloat": HERE / "latency_hardfloat_tb.cpp.in",
-    "fudian": HERE / "latency_fudian_tb.cpp.in",
-    "fdiv_multi": HERE / "latency_fdiv_multi_tb.cpp.in",
+HARNESS_TEMPLATE = HERE / "latency_tb.cpp.in"
+HARNESS_MACROS = {
+    "hardfloat": "LATENCY_HARNESS_HARDFLOAT",
+    "fudian": "LATENCY_HARNESS_FUDIAN",
+    "fdiv_multi": "LATENCY_HARNESS_FDIV_MULTI",
 }
 
 SUMMARY_FIELDS = [
@@ -529,11 +530,16 @@ def build_sim(model: Model, rtl_root: Path, work: Path, logs: Path,
     sim_dir.mkdir(parents=True, exist_ok=True)
     exe = sim_dir / "sim"
     cpp = sim_dir / "sim.cpp"
-    template = HARNESSES[model.harness]
+    template = HARNESS_TEMPLATE
+    try:
+        harness_macro = HARNESS_MACROS[model.harness]
+    except KeyError:
+        raise SystemExit(f"unknown harness {model.harness!r} for {model.id}")
     cpp_text = (
         template.read_text()
         .replace("@TOP@", model.top)
         .replace("@HEXW@", str(fmt.hexw))
+        .replace("@HARNESS_MACRO@", harness_macro)
     )
     if not cpp.exists() or cpp.read_text() != cpp_text:
         cpp.write_text(cpp_text)
