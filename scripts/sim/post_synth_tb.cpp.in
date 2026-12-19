@@ -7,11 +7,14 @@
 
 // Clocked testbench for a synthesized FMul/FAdd register wrapper.
 //
-// vec.bin contains little-endian (a, b) uint32 pairs.  For each pair the
-// testbench applies all five rounding-mode encodings in order and writes
-// (result, packed flags) for each mode.  The wrapper registers both operands
-// and the result, so each transaction needs two rising edges: one to capture
-// the operands, one to capture the combinational result.
+// vec.bin contains little-endian (a, b) operand pairs, each word 32 or 64 bits
+// wide depending on the format.  For each pair the testbench applies all five
+// rounding-mode encodings in order and writes (result, packed flags) for each
+// mode.  The wrapper registers both operands and the result, so each
+// transaction needs two rising edges: one to capture the operands, one to
+// capture the combinational result.
+using data_t = @TYPE@;
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
   V@MODULE@* dut = new V@MODULE@;
@@ -23,7 +26,7 @@ int main(int argc, char** argv) {
   dut->io_tininessMode = 1;
   std::ifstream fin(vec_path, std::ios::binary);
   std::ofstream fout(res_path, std::ios::binary);
-  uint32_t a, b;
+  data_t a, b;
   while (fin.read(reinterpret_cast<char*>(&a), sizeof(a))) {
     if (!fin.read(reinterpret_cast<char*>(&b), sizeof(b))) break;
     for (int i = 0; i < rm_count; ++i) {
@@ -38,14 +41,14 @@ int main(int argc, char** argv) {
       dut->eval();
       dut->clk = 1;
       dut->eval();
-      uint32_t r = dut->io_res;
-      uint32_t f = (uint32_t(dut->io_flags_invalid) << 4)
-                 | (uint32_t(dut->io_flags_divide_by_zero) << 3)
-                 | (uint32_t(dut->io_flags_overflow) << 2)
-                 | (uint32_t(dut->io_flags_underflow) << 1)
-                 | uint32_t(dut->io_flags_inexact);
-      fout.write(reinterpret_cast<const char*>(&r), 4);
-      fout.write(reinterpret_cast<const char*>(&f), 4);
+      data_t r = static_cast<data_t>(dut->io_res);
+      data_t f = (static_cast<data_t>(dut->io_flags_invalid) << 4)
+               | (static_cast<data_t>(dut->io_flags_divide_by_zero) << 3)
+               | (static_cast<data_t>(dut->io_flags_overflow) << 2)
+               | (static_cast<data_t>(dut->io_flags_underflow) << 1)
+               | static_cast<data_t>(dut->io_flags_inexact);
+      fout.write(reinterpret_cast<const char*>(&r), sizeof(r));
+      fout.write(reinterpret_cast<const char*>(&f), sizeof(f));
       dut->clk = 0;
       dut->eval();
     }

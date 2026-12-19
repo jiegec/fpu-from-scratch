@@ -57,7 +57,8 @@ object FudianFADDEmit {
     ("bf16", 8, 8, 16, 0),
     ("fp16", 5, 11, 16, 0),
     ("tf32", 8, 11, 32, 13),
-    ("fp32", 8, 24, 32, 0)
+    ("fp32", 8, 24, 32, 0),
+    ("fp64", 11, 53, 64, 0)
   )
 
   def emit(outRoot: os.Path): Unit = {

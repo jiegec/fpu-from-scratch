@@ -155,3 +155,26 @@ module CvfpuFMUL_bf16(
     .io_flags_inexact(io_flags_inexact)
   );
 endmodule
+
+module CvfpuFMUL_fp64(
+  input  logic [63:0] io_a,
+  input  logic [63:0] io_b,
+  input  logic [2:0]  io_roundingMode,
+  input  logic        io_tininessMode,
+  output logic [63:0] io_res,
+  output logic        io_flags_invalid,
+  output logic        io_flags_divide_by_zero,
+  output logic        io_flags_overflow,
+  output logic        io_flags_underflow,
+  output logic        io_flags_inexact
+);
+  cvfpu_fmul #(.WIDTH(64), .FMT(fpnew_pkg::FP64), .FMT_CONFIG(5'b01000)) u (
+    .io_a(io_a), .io_b(io_b), .io_roundingMode(io_roundingMode),
+    .io_tininessMode(io_tininessMode), .io_res(io_res),
+    .io_flags_invalid(io_flags_invalid),
+    .io_flags_divide_by_zero(io_flags_divide_by_zero),
+    .io_flags_overflow(io_flags_overflow),
+    .io_flags_underflow(io_flags_underflow),
+    .io_flags_inexact(io_flags_inexact)
+  );
+endmodule

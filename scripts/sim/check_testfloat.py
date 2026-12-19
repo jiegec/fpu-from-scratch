@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Run FPU implementations against Berkeley TestFloat vectors.
 
-TestFloat's `testfloat_gen` produces f16/f32 cases together with the
+TestFloat's `testfloat_gen` produces f16/f32/f64 cases together with the
 SoftFloat reference result and exception flags.  The generated (a, b) pairs
 are simulated with scripts/sim/tb_fmul.sv and compared bit-for-bit.
 
-TestFloat 3e has arithmetic only for f16/f32 (bf16 is conversion-only), so
-bf16/tf32 remain covered by scripts/sim/check_ref.py.
+TestFloat 3e has no binary arithmetic for bf16/tf32 (bf16 is conversion-only),
+so bf16/tf32 remain covered by scripts/sim/check_ref.py.
 
 The exhaustive f16/f32 mulAdd case set is larger than six million level-1
 vectors, so fmuladd streams TestFloat's endless level-2 generator and stops
@@ -19,6 +19,7 @@ Examples:
   python3 scripts/sim/check_testfloat.py --version fmul.v3 --format fp32 --vectors 100000
   python3 scripts/sim/check_testfloat.py --version fdiv.v1 --format fp16
   python3 scripts/sim/check_testfloat.py --version fmuladd.v1 --format fp16
+  python3 scripts/sim/check_testfloat.py --version fmuladd.v1 --format fp64
   python3 scripts/sim/check_testfloat.py --build
 """
 
@@ -31,7 +32,7 @@ from pathlib import Path
 
 import check_ref as base
 import fp_ref as ref
-from versions import family_info, version_key
+from versions import family_info, supports_format, version_key
 
 PROFILES = {
     **base.MUL_VERSIONS, **base.FADD_VERSIONS,
@@ -49,7 +50,7 @@ DEFAULT_BIN = (
     / PLATFORM
     / "testfloat_gen"
 )
-TF_FORMATS = {"fp32": "f32", "fp16": "f16"}
+TF_FORMATS = {"fp32": "f32", "fp16": "f16", "fp64": "f64"}
 TF_ROUND = {
     "rne": "near_even",
     "rz": "minMag",
@@ -290,9 +291,9 @@ def main():
                     help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
     ap.add_argument(
         "--format",
-        choices=["all", "fp32", "fp16"],
+        choices=["all", "fp32", "fp16", "fp64"],
         default="all",
-        help="TestFloat only supports f32/f16 arithmetic; bf16/tf32 use check_ref.py",
+        help="TestFloat supports f64/f32/f16; bf16/tf32 use check_ref.py",
     )
     ap.add_argument(
         "--vectors",
@@ -338,7 +339,11 @@ def main():
     base.WORK = ROOT / "out" / "testfloat"
 
     versions = list(PROFILES) if args.version == "all" else [args.version]
-    formats = ["fp32", "fp16"] if args.format == "all" else [args.format]
+    formats = (
+        ["fp32", "fp16", "fp64"]
+        if args.format == "all"
+        else [args.format]
+    )
 
     def run_pair(version, fmt_name):
         profile = PROFILES[version]
@@ -385,7 +390,12 @@ def main():
         )
         return lines, ok
 
-    pairs = [(version, fmt) for version in versions for fmt in formats]
+    pairs = [
+        (version, fmt)
+        for version in versions
+        for fmt in formats
+        if supports_format(version, fmt)
+    ]
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
         results = list(pool.map(lambda p: run_pair(*p), pairs))
 

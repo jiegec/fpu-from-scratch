@@ -3,9 +3,9 @@
 
 One vector generator and one evaluator are shared by all versions.
 
-The generated SystemVerilog in generated/sv/<fmt>/ is simulated with iverilog
-(scripts/sim/tb_fmul.sv) and compared bit-for-bit against the exact reference
-model in fp_ref.py.
+The generated SystemVerilog in generated/sv/<fmt>/ is simulated with Verilator
+(or iverilog, scripts/sim/tb_fmul.sv) and compared bit-for-bit against the
+exact reference model in fp_ref.py.
 
 Examples:
     mill -i fpu.runMain fpu.FMul
@@ -15,6 +15,7 @@ Examples:
     python3 scripts/sim/check_ref.py --version fadd.v1 --format fp32
     python3 scripts/sim/check_ref.py --version fmuladd.v1 --format fp16
     python3 scripts/sim/check_ref.py --version fdiv.v1 --format fp32
+    python3 scripts/sim/check_ref.py --version fmuladd.v1 --format fp64
 """
 
 import argparse
@@ -651,11 +652,15 @@ def run_dut_verilator(
     """Fast combinational simulation via Verilator."""
     if shutil.which("verilator") is None:
         raise SystemExit("verilator not found")
+    if width > 64:
+        raise SystemExit(f"verilator testbench does not support width {width}")
     work.mkdir(parents=True, exist_ok=True)
     data = work if data is None else data
     data.mkdir(parents=True, exist_ok=True)
     operands = len(vecs[0])
-    vals = array("I")
+    typecode = "I" if width <= 32 else "Q"
+    cpp_type = "uint32_t" if width <= 32 else "uint64_t"
+    vals = array(typecode)
     for vec in vecs:
         vals.extend(vec)
     with open(data / "vec.bin", "wb") as fh:
@@ -667,6 +672,7 @@ def run_dut_verilator(
     cpp_text = (
         tmpl.replace("@MODULE@", module)
         .replace("@OPERANDS@", str(operands))
+        .replace("@TYPE@", cpp_type)
     )
     obj = work / "obj_dir"
     exe = obj / "sim"
@@ -700,7 +706,7 @@ def run_dut_verilator(
         print(sp.stdout)
         print(sp.stderr)
         raise SystemExit(f"verilator sim failed for {module}/{width}")
-    result = array("I")
+    result = array(typecode)
     stride = 2 if show_flags else 1
     want = rm_count * stride * len(vecs)
     with open(data / "res.bin", "rb") as fh:

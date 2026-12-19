@@ -6,6 +6,7 @@
 #include <string>
 
 #define OPERANDS @OPERANDS@
+using data_t = @TYPE@;
 
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
@@ -22,9 +23,9 @@ int main(int argc, char** argv) {
 
   std::ifstream fin(vec_path, std::ios::binary);
   std::ofstream fout(res_path, std::ios::binary);
-  uint32_t a, b;
+  data_t a, b;
 #if OPERANDS == 3
-  uint32_t c;
+  data_t c;
 #endif
   while (fin.read(reinterpret_cast<char*>(&a), sizeof(a))) {
     if (!fin.read(reinterpret_cast<char*>(&b), sizeof(b))) break;
@@ -39,14 +40,14 @@ int main(int argc, char** argv) {
     for (int i = 0; i < rm_count; ++i) {
       dut->io_roundingMode = rm_start + i;
       dut->eval();
-      uint32_t r = static_cast<uint32_t>(dut->io_res);
+      data_t r = static_cast<data_t>(dut->io_res);
       fout.write(reinterpret_cast<const char*>(&r), sizeof(r));
       if (write_flags) {
-        uint32_t f = (static_cast<uint32_t>(dut->io_flags_invalid) << 4)
-                   | (static_cast<uint32_t>(dut->io_flags_divide_by_zero) << 3)
-                   | (static_cast<uint32_t>(dut->io_flags_overflow) << 2)
-                   | (static_cast<uint32_t>(dut->io_flags_underflow) << 1)
-                   | static_cast<uint32_t>(dut->io_flags_inexact);
+        data_t f = (static_cast<data_t>(dut->io_flags_invalid) << 4)
+                 | (static_cast<data_t>(dut->io_flags_divide_by_zero) << 3)
+                 | (static_cast<data_t>(dut->io_flags_overflow) << 2)
+                 | (static_cast<data_t>(dut->io_flags_underflow) << 1)
+                 | static_cast<data_t>(dut->io_flags_inexact);
         fout.write(reinterpret_cast<const char*>(&f), sizeof(f));
       }
     }

@@ -22,6 +22,7 @@ FMTS = {
     "tf32": dict(width=32, eBits=8, mBits=10),
     "fp16": dict(width=16, eBits=5, mBits=10),
     "bf16": dict(width=16, eBits=8, mBits=7),
+    "fp64": dict(width=64, eBits=11, mBits=52),
 }
 for _f in FMTS.values():
     _f["bias"] = (1 << (_f["eBits"] - 1)) - 1
@@ -840,4 +841,10 @@ def model_selftest():
     # fp16 smallest subnormal * 1.0
     one16 = encode(0, fp16["bias"], 0, fp16)
     assert ieee_ref(encode(0, 0, 1, fp16), one16, fp16, "rz")[1] == 0x0001
+
+    # fp64: 1.0 * 1.0 and the qNaN mantissa MSB (1 << 51).
+    fp64 = FMTS["fp64"]
+    one64 = encode(0, fp64["bias"], 0, fp64)
+    assert ieee_ref(one64, one64, fp64, "rne")[1] == one64
+    assert nan_bits(fp64) == 0x7FF8000000000000
     return True

@@ -100,22 +100,24 @@ def find_netlist(version, fmt, tech, root):
     return net, net.name[:-len(".syn.v")]
 
 
-def write_vectors(path, vecs):
+def write_vectors(path, vecs, width):
     import struct
+    pack = struct.Struct("<II" if width <= 32 else "<QQ")
     with open(path, "wb") as fh:
         for a, b in vecs:
-            fh.write(struct.pack("<II", a, b))
+            fh.write(pack.pack(a, b))
 
 
-def read_results(path, nvec):
+def read_results(path, nvec, width):
     import struct
+    pack = struct.Struct("<II" if width <= 32 else "<QQ")
     data = []
     with open(path, "rb") as fh:
         while True:
-            chunk = fh.read(8)
-            if len(chunk) < 8:
+            chunk = fh.read(pack.size)
+            if len(chunk) < pack.size:
                 break
-            data.append(struct.unpack("<II", chunk))
+            data.append(pack.unpack(chunk))
     if len(data) != 5 * nvec:
         raise RuntimeError(f"got {len(data)} result slots for {nvec} vectors")
     return [[data[5 * i + j][0] for j in range(5)] for i in range(nvec)]
@@ -134,10 +136,13 @@ def run_dc_one(version, fmt, args, cells):
 
     f = ref.FMTS[fmt]
     vecs = check_ref.gen_vectors(version, f, random.Random(args.seed), args.random)
-    write_vectors(work / "vec.bin", vecs)
+    write_vectors(work / "vec.bin", vecs, f["width"])
 
     tmpl = TB_TEMPLATE.read_text()
-    (work / "tb.cpp").write_text(tmpl.replace("@MODULE@", top))
+    cpp_type = "uint32_t" if f["width"] <= 32 else "uint64_t"
+    (work / "tb.cpp").write_text(
+        tmpl.replace("@MODULE@", top).replace("@TYPE@", cpp_type)
+    )
     obj = work / "obj"
     exe = obj / "sim"
     cmd = [
@@ -161,7 +166,10 @@ def run_dc_one(version, fmt, args, cells):
                     bad=None, tested=0, vectors=len(vecs),
                     note="verilator run failed", path=str(work))
 
-    hw = [list(x) for x in read_results(work / "res.bin", len(vecs))]
+    hw = [
+        list(x)
+        for x in read_results(work / "res.bin", len(vecs), f["width"])
+    ]
     profile = copy.deepcopy(check_ref.VERSIONS[version])
     profile["check_flags"] = False
     res = check_ref.evaluate(profile, f, vecs, hw, args.max_examples)

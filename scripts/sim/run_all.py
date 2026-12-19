@@ -4,7 +4,7 @@
 Runs, in order:
   1. scripts/sim/check_ref.py       -- exact reference-model regression
                                        (FMul/FAdd/FMulAdd/FDiv)
-  2. scripts/sim/check_testfloat.py  -- Berkeley TestFloat f16/f32 vectors
+  2. scripts/sim/check_testfloat.py  -- Berkeley TestFloat f64/f32/f16 vectors
 
 Missing RTL / TestFloat binaries are built automatically (use --no-build to
 forbid that, or --build to force a rebuild).  Both suites run even if the first
@@ -47,7 +47,7 @@ def have_rtl():
             rtl.append((version, f"{chisel_top(version)}.sv"))
     return bool(rtl) and all(
         (ROOT / "generated" / "sv" / fmt / name).is_file()
-        for fmt in ("fp32", "tf32", "fp16", "bf16")
+        for fmt in ("fp32", "tf32", "fp16", "bf16", "fp64")
         for _, name in rtl
     )
 
