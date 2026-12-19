@@ -35,6 +35,92 @@ import chisel3.experimental.prefix
 class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
   val io = IO(new FDivMultiCycleIO(fmt))
 
+  // ------------------------------------------------------------------
+  // Radix-2 SRT division
+  // ------------------------------------------------------------------
+  // A and B are the (mBits + 1)-bit significands, with
+  //   A, B in [2^mBits, 2^(mBits + 1)).
+  // Keep a redundant residual R with
+  //   -B <= R < B.
+  // For R' = 2R - qB, the three quotient digits have overlapping
+  // legal ranges:
+  //   q = -1: 2R in [-2B, 0)  gives R' = 2R + B in [-B, B)
+  //   q =  0: 2R in [-B,  B)  gives R' = 2R     in [-B, B)
+  //   q = +1: 2R in [ 0, 2B)  gives R' = 2R - B in [-B, B)
+  //
+  // Since A / B lies in (1/2, 2), the first digit (weight 1) can be
+  // peeled as q0 = +1.  Its residual is
+  //   R(0) = A - B,  which lies in (-B, B).
+  // Each iteration cycle then produces one of the remaining mBits + 2
+  // fractional digits.
+  //
+  // Carry-save form (no shifted carry vector):
+  //   R = sum + 2 * carry
+  // An equal-width 3:2 CSA computes
+  //   sum   = a ^ b ^ c
+  //   carry = (a & b) | (a & c) | (b & c)
+  // so a + b + c = sum + 2 * carry.  The update is a CSA over:
+  //   q = -1: (2*sum, 4*carry,  B)
+  //   q =  0: (2*sum, 4*carry,  0)
+  //   q = +1: (2*sum + 1, 4*carry, ~B)  because ~B + 1 = -B
+  // Thus no carry propagation is needed inside the loop.
+  //
+  // Widths:
+  //   true residual R : mBits + 2 bits (since -B <= R < B and
+  //                     B < 2^(mBits + 1)).
+  //   sum             : mBits + 3 bits.
+  //   carry           : mBits + 2 bits (stored subset).
+  // CSA returns sum and carry both at the operand width mBits + 3.
+  // The highest bit read from sum is mBits + 2 (its 4-bit estimate
+  // slice); the highest bit read from carry is mBits + 1 (its 4-bit
+  // estimate slice).  Carry bit mBits + 2 has weight 2^(mBits + 3)
+  // in 2*carry, so discarding it preserves R modulo 2^(mBits + 3).
+  // Updates are bitwise CSA and left shifts, so bits above mBits + 2
+  // cannot affect any bit used below.  The iteration registers store raw
+  // two's-complement bit patterns as UInt; signed interpretation is
+  // only applied to the 4-bit estimate and the final residual slice.
+  //
+  // High-bit digit selection:
+  //   u = 2^(mBits - 1)
+  //   sumTop   = sum[mBits + 2 : mBits - 1]
+  //            = low 4 bits of floor(sum / u)
+  //   carryTop = carry[mBits + 1 : mBits - 2]
+  //            = low 4 bits of floor(2 * carry / u)
+  // Let TS = floor(sum / u) + floor(2 * carry / u) be the untruncated
+  // estimate.  Each floor loses less than one unit, so
+  //   0 <= R / u - TS < 2.
+  // Because -B <= R < B and B < 2^(mBits + 1),
+  //   R / u in (-4, 4),  hence TS in (-6, 4),
+  // which fits in signed 4 bits.  Adding the two raw 4-bit slices
+  // modulo 16 therefore yields the exact signed TS (modulo-16
+  // wraparound of the components changes the floors by multiples of
+  // 16 for sum and 32 for carry, which vanish modulo 16).
+  //
+  // Digit choice from TS:
+  //   TS >= 0  -> q = +1, because R / u >= 0 so R >= 0;
+  //   TS < -1  -> q = -1, because TS <= -2 and R / u < TS + 2 <= 0;
+  //   TS = -1  -> q =  0, because R / u in [-1, 1), while q = 0 is
+  //               legal for |R| < B/2, i.e. |R / u| < B / 2^mBits,
+  //               and B >= 2^mBits makes that bound at least 1.
+  // These choices preserve -B <= R < B.
+  //
+  // Quotient digits:
+  //   q0 = +1 is index 0; indices 1..mBits+2 are the fractional
+  //   signed digits.  posReg - negReg is their signed-digit value,
+  //   with q0 at bit mBits + 2.  The final residual sign supplies
+  //   the borrow:
+  //     floor(Q * 2^(mBits + 2))
+  //       = posBits - negBits - (finalR < 0)
+  //       = posBits + ~negBits + (finalR >= 0)
+  //   which is one N-bit addition.
+  //
+  // Final residual and sticky:
+  //   R = sum + 2*carry fits in mBits + 2 signed bits, so the final
+  //   residual is the low mBits + 2 bits of
+  //     sum[mBits + 1 : 0] + (carry[mBits : 0] << 1).
+  //   The corrected remainder is zero iff finalR is 0 or -B, so
+  //   compare finalR against 0 and -B without another adder.
+
   // Three control states: input decode, radix-2 SRT iterations, output
   // normalization/rounding.
   val sInput :: sIterate :: sOutput :: Nil = Enum(3)
@@ -79,6 +165,8 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
 
       // Convert the exponent field to an unbiased exponent. Subnormals use
       // eMin = 1 - bias.
+      // expAUnbiased/expBUnbiased: SInt(eBits); normal inputs use
+      // [eMin, eMax].
       val expAUnbiased =
         Mux(
           isSubnormalA,
@@ -93,16 +181,25 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
         )
 
       // Normalize a subnormal mantissa: shift it left until its highest set
-      // bit reaches bit mBits.
+      // bit reaches bit mBits. manLeftShift has log2Ceil(mBits + 1) bits;
+      // the logic assigns 0..mBits (fp32: 5 bits, values 0..23).
       def normalizeSubnormal(man: UInt, exp: SInt): (UInt, SInt) = {
         val manLeftShift = WireInit(0.U(log2Ceil(fmt.mBits + 1).W))
         for (i <- 0 until fmt.mBits) {
           when(man(i) === 1.U) {
+            // Later assignments win, so the highest set bit determines the
+            // shift. Bit i moves to bit mBits after shifting by mBits - i.
             manLeftShift := (fmt.mBits - i).U
           }
         }
 
+        // Normalize the mantissa and adjust the exponent.
+        // resMan: mBits + 1; resExp: SInt(eBits + 1), range
+        // [eMin - mBits, eMin].
         val resMan = (man << manLeftShift)(fmt.mBits, 0)
+        // The smallest fp32 subnormal is 1 - bias - mBits = -149, which fits
+        // eBits + 1 signed bits. Zero-extend to eBits + 1 bits first, so the
+        // subtraction itself cannot overflow.
         val resExp = exp - manLeftShift.pad(fmt.eBits + 1).asSInt
         (resMan, resExp)
       }
@@ -112,6 +209,8 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
 
       // Use the normalized subnormal mantissa, or restore the implicit leading
       // one for normal inputs. manAActual/manBActual are mBits + 1 bits.
+      // expAActual/expBActual are SInt(eBits + 1); normal inputs are in
+      // [eMin, eMax], subnormals in [eMin - mBits, eMin].
       val manAActual =
         Mux(isSubnormalA, manANormal, manA + (BigInt(1) << fmt.mBits).U)
       val expAActual = Mux(isSubnormalA, expANormal, expAUnbiased)
@@ -124,7 +223,8 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
     }
   }
 
-  // Equal-width 3:2 carry-save adder: a + b + c = sum + 2 * carry.
+  // Equal-width 3:2 carry-save adder.  Both sum and carry have the
+  // operand width; carry is returned unshifted.
   def csa(a: UInt, b: UInt, c: UInt): (UInt, UInt) = {
     val w = a.getWidth
     assert(b.getWidth == w)
@@ -134,7 +234,8 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
     (sum, carry)
   }
 
-  // Initial residual R(0) = A - B = A + ~B + 1 in carry-save form.
+  // Initial residual R(0) = A - B = A + ~B + 1.  Use one 3:2 CSA so
+  // no separate wide subtractor is needed on the input path.
   val initB = step1.manBActual.pad(fmt.mBits + 3)
   val initNegB = ~initB
   val initA = step1.manAActual.pad(fmt.mBits + 3)
@@ -142,6 +243,8 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
     csa(initA, initNegB, 1.U((fmt.mBits + 3).W))
   val expDiff = step1.expAActual -& step1.expBActual
 
+  // Handshake completes in the input state: latch the decoded metadata and
+  // initialize R(0), the signed-digit accumulators (q0 = +1) and the counter.
   io.input.ready := state === sInput
 
   when(state === sInput) {
@@ -173,11 +276,18 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
   // for all three candidates and selected by the digit.
   val bUInt = manBReg.pad(fmt.mBits + 3)
   val negBUInt = ~bUInt
+  // Operands to the update CSA: 2*sum + 4*carry - qB.
   val sumShift = Cat(sumReg(fmt.mBits + 1, 0), 0.U(1.W))
   val carryShift = Cat(carryReg(fmt.mBits, 0), 0.U(2.W))
+  // Raw 4-bit slices for the high-bit estimate.
   val sumTop = sumReg(fmt.mBits + 2, fmt.mBits - 1)
   val carryTop = carryReg(fmt.mBits + 1, fmt.mBits - 2)
+  // Low 4 bits of the two floor values.  Their sum modulo 16 is
+  // the signed 4-bit TS described above.
   val estimate = (sumTop +& carryTop)(3, 0).asSInt
+  // Precompute all three CSA candidates in parallel with digit
+  // selection.  For q = +1, add 1 to the shifted sum and use ~B,
+  // since (2 * sum + 1) + 4 * carry + ~B = 2R - B.
   val sumShiftPlusOne = Cat(sumReg(fmt.mBits + 1, 0), 1.U(1.W))
   val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negBUInt)
   val (sumNeg, carryNeg) = csa(sumShift, carryShift, bUInt)
@@ -185,6 +295,7 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
     csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
   val digitPositive = estimate >= 0.S
   val digitNegative = estimate < -1.S
+  // q = +1 / -1 / 0
   val nextSum = Mux(
     digitPositive, sumPos,
     Mux(digitNegative, sumNeg, sumZero)
@@ -193,6 +304,9 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
     digitPositive, carryPos(fmt.mBits + 1, 0),
     Mux(digitNegative, carryNeg(fmt.mBits + 1, 0), carryZero(fmt.mBits + 1, 0))
   )
+  // Append this cycle's digit to the signed-digit quotient masks.  Starting
+  // with q0 = +1 in posReg, shifting left places q0 at bit mBits + 2 after
+  // the mBits + 2 iterations.
   val nextPos = Cat(posReg(fmt.mBits + 1, 0), digitPositive.asUInt)
   val nextNeg = Cat(negReg(fmt.mBits + 1, 0), digitNegative.asUInt)
 
@@ -208,31 +322,49 @@ class FDivMultiCycleV1(val fmt: FloatFmt) extends Module {
     }
   }
 
+  // A Valid response occupies exactly the output state; the following cycle
+  // returns to input processing so a new division starts only after this one
+  // has completed.
   when(state === sOutput) {
     state := sInput
   }
 
-  // Convert the final carry-save residual and signed-digit quotient to the
-  // binary quotient used by the rounding stages.
+  // Final residual R = sum + 2*carry, kept modulo the signed
+  // mBits + 2-bit residual width.
   val finalS =
     (sumReg(fmt.mBits + 1, 0) +
       Cat(carryReg(fmt.mBits, 0), 0.U(1.W))).asSInt
   val rNegative = finalS(fmt.mBits + 1)
+  // resMan = posDigits - negDigits - (rNegative ? 1 : 0), computed as a
+  // single N-bit addition using the carry-in:
+  //   pos + ~neg + (rNegative ? 0 : 1)
   val resSum = posReg + (~negReg) + (!rNegative).asUInt
   val rawResMan = resSum(fmt.mBits + 2, 0)
+  // Corrected residual is zero iff finalS is 0 or -B; precompute -B in
+  // the same mBits + 2 residual width and compare, avoiding a second
+  // full adder after the final CPA.
   val bSmall = Cat(0.U(1.W), manBReg)
   val negBSmall = (0.U((fmt.mBits + 2).W) - bSmall).asSInt
   val remainderNonZero = finalS =/= 0.S && finalS =/= negBSmall
 
   val step3 = prefix("step3") {
     new {
-      // Normalize the quotient into [1, 2).
+      // Normalize the quotient into [1, 2). When A >= B, q0 is 1 and the
+      // quotient lies in [1, 2). When A < B, q0 is 0, q1 is always 1,
+      // and the quotient lies in (1/2, 1); drop q1 and decrement the
+      // exponent by one.
       val msb = rawResMan(fmt.mBits + 2)
+      // rawResMan contains q0..q(mBits + 2). The normalized mantissa
+      // consists of q1..q(mBits) when q0 == 1, or q2..q(mBits + 1)
+      // otherwise.
       val resMan = Mux(
         msb,
         rawResMan(fmt.mBits + 1, 2),
         rawResMan(fmt.mBits, 1)
       )
+      // The quotient exponent before normalization is expA - expB.
+      // expDiffReg/expAdj: SInt(eBits + 2).
+      // expAdj is the adjusted unbiased exponent.
       val expAdj = Mux(msb, expDiffReg, expDiffReg - 1.S)
     }
   }
