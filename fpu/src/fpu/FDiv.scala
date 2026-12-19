@@ -90,7 +90,8 @@ object FDivMultiCycle {
   def main(args: Array[String]): Unit = {
     Common.emit(
       Seq(
-        fmt => new FDivMultiCycleV1(fmt)
+        fmt => new FDivMultiCycleV1(fmt),
+        fmt => new FDivMultiCycleV2(fmt)
       )
     )
   }
