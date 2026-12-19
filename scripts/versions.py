@@ -72,6 +72,9 @@ FAMILIES["fdiv.multicycle"] = {
     "parent": "fdiv",
     "chisel_module": "FDivMultiCycle",
     "build_main": "fpu.FDivMultiCycle",
+    "native_sequential": True,
+    "clock_port": "clock",
+    "reset_port": "reset",
 }
 
 # Availability probes for external (third-party) implementations.  Each probe

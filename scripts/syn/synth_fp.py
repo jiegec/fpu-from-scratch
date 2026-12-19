@@ -523,12 +523,18 @@ def dc_tcl(fmt, version, args):
     """
     outdir = os.path.abspath(os.path.join(args.out, fmt, version))
     os.makedirs(outdir, exist_ok=True)
+    info = family_info(split_version(version)[0])
     top = design_top(fmt, version)
     width = FORMAT_WIDTH[fmt]
-    wrapper = os.path.join(outdir, "reg_wrapper.sv")
     operands = family_info(split_version(version)[0])["operands"]
-    top = write_rtl_reg_wrapper(wrapper, top, width, operands)
-    sources = [os.path.abspath(wrapper)]
+    if info.get("native_sequential", False):
+        # The generated RTL already exposes its own clock/reset and registers;
+        # do not wrap it in the combinational IO register wrapper.
+        sources = []
+    else:
+        wrapper = os.path.join(outdir, "reg_wrapper.sv")
+        top = write_rtl_reg_wrapper(wrapper, top, width, operands)
+        sources = [os.path.abspath(wrapper)]
     sources += [os.path.abspath(p)
                 for p in design_sources(fmt, version, args.sv)]
     for src in sources:
@@ -570,8 +576,12 @@ def dc_tcl(fmt, version, args):
     ]
     if args.dc_cores > 0:
         lines.append(f"set_host_options -max_cores {args.dc_cores}")
+    clock_port = info.get("clock_port", "clk")
     lines.append(f"create_clock -name clk -period "
-                 f"{args.period * args.time_scale} [get_ports clk]")
+                 f"{args.period * args.time_scale} [get_ports {clock_port}]")
+    reset_port = info.get("reset_port")
+    if reset_port:
+        lines.append(f"set_false_path -from [get_ports {reset_port}]")
     lines += [
         "",
         "link",
