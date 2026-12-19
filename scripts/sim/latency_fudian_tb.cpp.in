@@ -1,0 +1,124 @@
+#include <verilated.h>
+#include "V@TOP@.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+// Division latency is measured from the input-handshake cycle (cycle i) to
+// the cycle where out_valid is first sampled high.  This fudian version loads
+// io_res at the end of its post_0 cycle, i.e. one cycle after out_valid, so
+// result_latency records out_valid_latency + 1 and the result is sampled
+// after that extra clock.
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: %s <vectors>\n", argv[0]);
+    return 2;
+  }
+  Verilated::commandArgs(argc, argv);
+  auto* dut = new V@TOP@;
+  const int hexw = @HEXW@;
+
+  auto tick = [&]() {
+    dut->clock = 0; dut->eval();
+    dut->clock = 1; dut->eval();
+    dut->clock = 0; dut->eval();
+  };
+
+  dut->clock = 0;
+  dut->reset = 1;
+  dut->io_in_valid = 0;
+  dut->io_out_ready = 1;
+  dut->io_sqrtOp = 0;
+  dut->io_kill = 0;
+  dut->io_a = 0;
+  dut->io_b = 0;
+  dut->io_roundingMode = 0; // RNE
+  dut->eval();
+  tick(); tick(); tick();
+  dut->reset = 0;
+  tick();
+
+  std::printf("category,out_valid_latency,result_latency,result,flags\n");
+
+  std::ifstream in(argv[1]);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream ls(line);
+    std::string cat;
+    unsigned long long a = 0, b = 0;
+    ls >> cat >> std::hex >> a >> std::hex >> b;
+    if (!ls) {
+      std::fprintf(stderr, "bad vector line: %s\n", line.c_str());
+      return 2;
+    }
+
+    dut->io_in_valid = 0;
+    dut->reset = 1;
+    dut->eval();
+    tick(); tick();
+    dut->reset = 0;
+    tick();
+
+    dut->io_a = a;
+    dut->io_b = b;
+    dut->io_sqrtOp = 0;
+    dut->io_roundingMode = 0;
+    dut->io_out_ready = 1;
+    dut->io_kill = 0;
+    dut->io_in_valid = 1;
+    dut->eval();
+
+    int cycle = 0;
+    int guard = 0;
+    while (!(dut->io_in_ready && dut->io_in_valid) && guard < 1000000) {
+      tick(); ++cycle; ++guard; dut->eval();
+    }
+    if (!(dut->io_in_ready && dut->io_in_valid)) {
+      std::fprintf(stderr, "timeout waiting for input handshake: %s\n",
+                   line.c_str());
+      return 2;
+    }
+    const int handshake_cycle = cycle;
+
+    tick(); ++cycle;
+    dut->io_in_valid = 0;
+    dut->eval();
+
+    bool valid = false;
+    guard = 0;
+    while (!valid && guard < 1000000) {
+      valid = dut->io_out_valid;
+      if (!valid) {
+        tick(); ++cycle; ++guard; dut->eval();
+      }
+    }
+    if (!valid) {
+      std::fprintf(stderr, "timeout waiting for output valid: %s\n",
+                   line.c_str());
+      return 2;
+    }
+
+    const int valid_lat = cycle - handshake_cycle;
+    // io_res and flags update at the end of post_0.
+    tick(); ++cycle;
+    const int result_lat = cycle - handshake_cycle;
+    const uint64_t res = static_cast<uint64_t>(dut->io_res);
+    const unsigned flags =
+        (static_cast<unsigned>(dut->io_flags_invalid) << 4) |
+        (static_cast<unsigned>(dut->io_flags_divide_by_zero) << 3) |
+        (static_cast<unsigned>(dut->io_flags_overflow) << 2) |
+        (static_cast<unsigned>(dut->io_flags_underflow) << 1) |
+        static_cast<unsigned>(dut->io_flags_inexact);
+    std::printf("%s,%d,%d,%0*llx,%x\n",
+                cat.c_str(), valid_lat, result_lat, hexw,
+                static_cast<unsigned long long>(res), flags);
+  }
+
+  dut->final();
+  delete dut;
+  return 0;
+}

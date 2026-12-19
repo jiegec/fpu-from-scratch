@@ -1,0 +1,116 @@
+#include <verilated.h>
+#include "V@TOP@.h"
+
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+#include <string>
+
+// Division latency for the local FDivMultiCycleV1 Decoupled-input /
+// Valid-output interface.  Cycle i is the cycle in which input.valid and
+// input.ready handshake.  The response is combinational from registered state
+// in sOutput, so res/flags are valid in the same cycle as output.valid.
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: %s <vectors>\n", argv[0]);
+    return 2;
+  }
+  Verilated::commandArgs(argc, argv);
+  auto* dut = new V@TOP@;
+  const int hexw = @HEXW@;
+
+  auto tick = [&]() {
+    dut->clock = 0; dut->eval();
+    dut->clock = 1; dut->eval();
+    dut->clock = 0; dut->eval();
+  };
+
+  dut->clock = 0;
+  dut->reset = 1;
+  dut->io_input_valid = 0;
+  dut->io_input_bits_a = 0;
+  dut->io_input_bits_b = 0;
+  dut->io_input_bits_roundingMode = 0; // RNE
+  dut->io_input_bits_tininessMode = 1; // after rounding
+  dut->eval();
+  tick(); tick(); tick();
+  dut->reset = 0;
+  tick();
+
+  std::printf("category,out_valid_latency,result_latency,result,flags\n");
+
+  std::ifstream in(argv[1]);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    std::istringstream ls(line);
+    std::string cat;
+    unsigned long long a = 0, b = 0;
+    ls >> cat >> std::hex >> a >> std::hex >> b;
+    if (!ls) {
+      std::fprintf(stderr, "bad vector line: %s\n", line.c_str());
+      return 2;
+    }
+
+    dut->io_input_valid = 0;
+    dut->reset = 1;
+    dut->eval();
+    tick(); tick();
+    dut->reset = 0;
+    tick();
+
+    dut->io_input_bits_a = a;
+    dut->io_input_bits_b = b;
+    dut->io_input_bits_roundingMode = 0;
+    dut->io_input_bits_tininessMode = 1;
+    dut->io_input_valid = 1;
+    dut->eval();
+
+    int cycle = 0;
+    int guard = 0;
+    while (!(dut->io_input_ready && dut->io_input_valid) && guard < 1000000) {
+      tick(); ++cycle; ++guard; dut->eval();
+    }
+    if (!(dut->io_input_ready && dut->io_input_valid)) {
+      std::fprintf(stderr, "timeout waiting for input handshake: %s\n",
+                   line.c_str());
+      return 2;
+    }
+    const int handshake_cycle = cycle;
+
+    tick(); ++cycle;
+    dut->io_input_valid = 0;
+    dut->eval();
+
+    bool valid = false;
+    guard = 0;
+    while (!valid && guard < 1000000) {
+      valid = dut->io_output_valid;
+      if (!valid) {
+        tick(); ++cycle; ++guard; dut->eval();
+      }
+    }
+    if (!valid) {
+      std::fprintf(stderr, "timeout waiting for output valid: %s\n",
+                   line.c_str());
+      return 2;
+    }
+
+    const int lat = cycle - handshake_cycle;
+    const uint64_t res = static_cast<uint64_t>(dut->io_output_bits_res);
+    const unsigned flags =
+        (static_cast<unsigned>(dut->io_output_bits_flags_invalid) << 4) |
+        (static_cast<unsigned>(dut->io_output_bits_flags_divide_by_zero) << 3) |
+        (static_cast<unsigned>(dut->io_output_bits_flags_overflow) << 2) |
+        (static_cast<unsigned>(dut->io_output_bits_flags_underflow) << 1) |
+        static_cast<unsigned>(dut->io_output_bits_flags_inexact);
+    std::printf("%s,%d,%d,%0*llx,%x\n",
+                cat.c_str(), lat, lat, hexw,
+                static_cast<unsigned long long>(res), flags);
+  }
+
+  dut->final();
+  delete dut;
+  return 0;
+}
