@@ -52,8 +52,8 @@ class FAddV5(val fmt: FloatFmt) extends RawModule {
 
       // Restore the implicit leading one for normal inputs.  manAActual and
       // manBActual are mBits+1 bits wide; normal values have bit mBits set.
-      val manAActual = Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
-      val manBActual = Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
+      val manAActual = Mux(isSubnormalA, manA, manA + (BigInt(1) << fmt.mBits).U)
+      val manBActual = Mux(isSubnormalB, manB, manB + (BigInt(1) << fmt.mBits).U)
 
       // Sort A and B by exponent field: A becomes X on ties.  At the
       // subnormal/min-normal boundary the exponent fields can differ while the

@@ -75,10 +75,10 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
       // expAActual is SInt(eBits + 1); normal inputs are in [eMin, eMax],
       // subnormals in [eMin - mBits, eMin].
       val manAActual =
-        Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
+        Mux(isSubnormalA, manANormal, manA + (BigInt(1) << fmt.mBits).U)
       val expAActual = Mux(isSubnormalA, expANormal, expAUnbiased)
       val manBActual =
-        Mux(isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
+        Mux(isSubnormalB, manBNormal, manB + (BigInt(1) << fmt.mBits).U)
       val expBActual = Mux(isSubnormalB, expBNormal, expBUnbiased)
 
       // Result sign.
@@ -169,7 +169,7 @@ class FMulV4(val fmt: FloatFmt) extends RawModule {
         val rightShift = (1 - fmt.bias).S - step3.expMulAdj
         // Include the implicit leading one; it can become round or sticky.
         // resManWithLeadingOne: mBits + 1 bits.
-        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        val resManWithLeadingOne = step3.resMan + (BigInt(1) << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
 
         // round = mantissa bit (rightShift - 1).

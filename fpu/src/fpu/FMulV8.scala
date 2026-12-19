@@ -200,7 +200,7 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
       when(step3.outputSubnormal) {
         // Include the implicit leading one; it can become round or sticky.
         // resManWithLeadingOne: mBits + 1 bits.
-        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        val resManWithLeadingOne = step3.resMan + (BigInt(1) << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> step3.rightShift
 
         // The exact product is below 2^eMin; rounding may still promote it
@@ -293,7 +293,7 @@ class FMulV8(val fmt: FloatFmt) extends RawModule {
         tinyAfterRound := false.B
       }.otherwise {
         // expMulAdj == 0: only an all-ones significand can carry.
-        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
+        when(step3.resMan === ((BigInt(1) << fmt.mBits) - 1).U) {
           // Recompute the increment from step3 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
           val incrementForTiny = Common.roundingLogic(

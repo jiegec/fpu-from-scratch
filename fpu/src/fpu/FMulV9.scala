@@ -363,7 +363,7 @@ class FMulV9(val fmt: FloatFmt) extends RawModule {
         // instead of the mantissa above; rounding at the subnormal LSB would
         // round a tie up to the smallest normal and report the result as not
         // tiny.
-        when(step4.resManForTiny === ((1 << fmt.mBits) - 1).U) {
+        when(step4.resManForTiny === ((BigInt(1) << fmt.mBits) - 1).U) {
           // Recompute the increment at that finer precision.  This is the
           // rounding that can cross into the smallest normal.
           val incrementForTiny = Common.roundingLogic(

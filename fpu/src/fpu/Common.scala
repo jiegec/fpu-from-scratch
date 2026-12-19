@@ -124,7 +124,7 @@ final case class FloatFmt(
   def expQNaN: UInt = ((1 << eBits) - 1).U(eBits.W)
 
   /** Mantissa field of a quiet NaN: only the MSB is set. */
-  def manQNaN: UInt = (1 << (mBits - 1)).U(mBits.W)
+  def manQNaN: UInt = (BigInt(1) << (mBits - 1)).U(mBits.W)
 
   /** Biased exponent field of the largest finite value. */
   def expMaxFinite: UInt = ((1 << eBits) - 2).U(eBits.W)

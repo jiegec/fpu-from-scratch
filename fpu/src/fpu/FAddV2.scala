@@ -56,8 +56,8 @@ class FAddV2(val fmt: FloatFmt) extends RawModule {
 
       // Restore the implicit leading one.  manXActual and manYActual are
       // mBits+1 bits wide and lie in [2^mBits, 2^(mBits+1)).
-      val manXActual = manX + (1 << fmt.mBits).U
-      val manYActual = manY + (1 << fmt.mBits).U
+      val manXActual = manX + (BigInt(1) << fmt.mBits).U
+      val manYActual = manY + (BigInt(1) << fmt.mBits).U
     }
   }
 

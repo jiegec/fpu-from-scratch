@@ -26,8 +26,8 @@ class FMulV1(val fmt: FloatFmt) extends RawModule {
 
       // Restore the implicit leading one.  manAActual is mBits + 1 bits and
       // lies in [2^mBits, 2^(mBits + 1)).
-      val manAActual = manA + (1 << fmt.mBits).U
-      val manBActual = manB + (1 << fmt.mBits).U
+      val manAActual = manA + (BigInt(1) << fmt.mBits).U
+      val manBActual = manB + (BigInt(1) << fmt.mBits).U
 
       // Result sign.
       val resSign = signA ^ signB

@@ -64,9 +64,9 @@ class FMulV7(val fmt: FloatFmt) extends RawModule {
       // Keep the subnormal mantissa unnormalized; for normal inputs, restore
       // the hidden leading one.  manAActual is mBits + 1 bits wide.
       val manAActual =
-        Mux(isSubnormalA, manA, manA + (1 << fmt.mBits).U)
+        Mux(isSubnormalA, manA, manA + (BigInt(1) << fmt.mBits).U)
       val manBActual =
-        Mux(isSubnormalB, manB, manB + (1 << fmt.mBits).U)
+        Mux(isSubnormalB, manB, manB + (BigInt(1) << fmt.mBits).U)
 
       // Result sign.
       val resSign = signA ^ signB
@@ -194,7 +194,7 @@ class FMulV7(val fmt: FloatFmt) extends RawModule {
       when(step3.outputSubnormal) {
         // Include the implicit leading one; it can become round or sticky.
         // resManWithLeadingOne: mBits + 1 bits.
-        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        val resManWithLeadingOne = step3.resMan + (BigInt(1) << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> step3.rightShift
 
         // The exact product is below 2^eMin; rounding may still promote it
@@ -286,7 +286,7 @@ class FMulV7(val fmt: FloatFmt) extends RawModule {
         tinyAfterRound := false.B
       }.otherwise {
         // expMulAdj == eMin - 1: only an all-ones significand can carry.
-        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
+        when(step3.resMan === ((BigInt(1) << fmt.mBits) - 1).U) {
           // Recompute the increment from step3 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
           val incrementForTiny = Common.roundingLogic(
