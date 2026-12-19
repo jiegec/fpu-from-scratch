@@ -87,10 +87,10 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
       // expAActual/expBActual are SInt(eBits + 1); normal inputs are in
       // [eMin, eMax], subnormals in [eMin - mBits, eMin].
       val manAActual =
-        Mux(isSubnormalA, manANormal, manA + (1 << fmt.mBits).U)
+        Mux(isSubnormalA, manANormal, manA + (BigInt(1) << fmt.mBits).U)
       val expAActual = Mux(isSubnormalA, expANormal, expAUnbiased)
       val manBActual =
-        Mux(isSubnormalB, manBNormal, manB + (1 << fmt.mBits).U)
+        Mux(isSubnormalB, manBNormal, manB + (BigInt(1) << fmt.mBits).U)
       val expBActual = Mux(isSubnormalB, expBNormal, expBUnbiased)
 
       // Result sign.
@@ -274,7 +274,7 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
         val rightShift = (1 - fmt.bias).S - step3.expAdj
         // Include the implicit leading one; it can become round or sticky.
         // resManWithLeadingOne: mBits + 1 bits.
-        val resManWithLeadingOne = step3.resMan + (1 << fmt.mBits).U
+        val resManWithLeadingOne = step3.resMan + (BigInt(1) << fmt.mBits).U
         resManAfterShift := resManWithLeadingOne >> rightShift.asUInt
 
         // The exact quotient is below 2^eMin; rounding may still promote it
@@ -362,7 +362,7 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
         tinyAfterRound := false.B
       }.otherwise {
         // expAdj == eMin - 1: only an all-ones significand can carry.
-        when(step3.resMan === ((1 << fmt.mBits) - 1).U) {
+        when(step3.resMan === ((BigInt(1) << fmt.mBits) - 1).U) {
           // Recompute the increment from step4 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
           val incrementForTiny = Common.roundingLogic(

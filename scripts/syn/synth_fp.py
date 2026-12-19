@@ -90,7 +90,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
 CACHE = os.path.join(ROOT, ".cache")
 SV_DIR = os.path.join(ROOT, "generated", "sv")
 OUT_ROOT = os.path.join(ROOT, "synth")
-FORMAT_WIDTH = {"bf16": 16, "fp16": 16, "tf32": 32, "fp32": 32}
+FORMAT_WIDTH = {"bf16": 16, "fp16": 16, "tf32": 32, "fp32": 32,
+                "fp64": 64}
 
 
 def design_top(fmt, version):
@@ -777,7 +778,8 @@ def main():
     ap.add_argument("--out", default="",
                     help="output directory (default: "
                          "synth/<op>/<tool>/<tech>)")
-    ap.add_argument("--fmt", default="", help="comma-separated: bf16,fp16,tf32,fp32")
+    ap.add_argument("--fmt", default="",
+                    help="comma-separated: bf16,fp16,tf32,fp32,fp64")
     ap.add_argument("--version", default="", help="comma-separated versions (default: auto-discovered)")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--period", type=float, default=0.5,

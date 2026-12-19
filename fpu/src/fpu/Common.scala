@@ -130,7 +130,7 @@ final case class FloatFmt(
   def expMaxFinite: UInt = ((1 << eBits) - 2).U(eBits.W)
 
   /** Mantissa field of the largest finite value: all ones. */
-  def manMaxFinite: UInt = ((1 << mBits) - 1).U(mBits.W)
+  def manMaxFinite: UInt = ((BigInt(1) << mBits) - 1).U(mBits.W)
 }
 
 object FloatFmt {
@@ -138,9 +138,10 @@ object FloatFmt {
   val tf32 = FloatFmt("tf32", 32, 8, 10)
   val fp16 = FloatFmt("fp16", 16, 5, 10)
   val bf16 = FloatFmt("bf16", 16, 8, 7)
+  val fp64 = FloatFmt("fp64", 64, 11, 52)
 
-  /** Formats emitted by the FMul generator. */
-  val allFmts = Seq(fp32, tf32, fp16, bf16)
+  /** Formats emitted by the generators. */
+  val allFmts = Seq(fp32, tf32, fp16, bf16, fp64)
 }
 
 /** IEEE-754 exception flags. */
