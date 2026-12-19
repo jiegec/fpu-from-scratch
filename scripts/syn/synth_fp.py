@@ -245,9 +245,8 @@ def generate_sv():
     env.setdefault("COURSIER_ARCHIVE_CACHE", os.path.join(CACHE, "coursier-arc"))
     for cmd in GENERATOR_COMMANDS:
         print("generating SystemVerilog:", " ".join(cmd))
-        family = next(name for name, info in FAMILIES.items()
-                      if cmd[-1].endswith(info["build_main"].split(".")[-1]))
-        log = os.path.join(OUT_ROOT, "logs", f"generate_{family}.log")
+        log_name = cmd[-1].split(".")[-1].lower()
+        log = os.path.join(OUT_ROOT, "logs", f"generate_{log_name}.log")
         rc, text = run(cmd, log_path=log, env=env)
         if rc != 0:
             sys.exit("mill failed:\n" + text[-4000:])

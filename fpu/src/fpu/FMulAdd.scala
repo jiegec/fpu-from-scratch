@@ -1,9 +1,7 @@
 package fpu
 
-import circt.stage.ChiselStage
 import chisel3._
 import chisel3.util._
-import java.io.File
 
 /** Inputs and result of a combinational floating-point fused multiply-add.
   *
@@ -41,22 +39,10 @@ object FMulAdd {
   /** Emit SystemVerilog for every supported format into generated/sv/<format>/.
     */
   def main(args: Array[String]): Unit = {
-    val out = "generated"
-    new File(out).mkdirs()
-    val versions: Seq[FloatFmt => RawModule] = Seq(
-      fmt => new FMulAddV1(fmt)
+    Common.emit(
+      Seq(
+        fmt => new FMulAddV1(fmt)
+      )
     )
-    for (fmt <- FloatFmt.allFmts) {
-      // e.g. generated/sv/fp32/
-      val dir = s"$out/sv/${fmt.name}"
-      for (gen <- versions) {
-        ChiselStage.emitSystemVerilogFile(
-          gen(fmt),
-          Array("--target-dir", dir),
-          Array("--disable-all-randomization")
-        )
-      }
-      println(s"emitted $dir")
-    }
   }
 }

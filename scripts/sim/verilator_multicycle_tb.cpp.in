@@ -1,0 +1,79 @@
+#include "V@MODULE@.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+
+#define OPERANDS @OPERANDS@
+using data_t = @TYPE@;
+
+int main(int argc, char** argv) {
+  Verilated::commandArgs(argc, argv);
+  V@MODULE@* dut = new V@MODULE@;
+  int rm_start = 0;
+  int rm_count = 5;
+  if (argc > 1) rm_start = std::atoi(argv[1]);
+  if (argc > 2) rm_count = std::atoi(argv[2]);
+  std::string vec_path = argc > 3 ? argv[3] : "vec.bin";
+  std::string res_path = argc > 4 ? argv[4] : "res.bin";
+  int write_flags = argc > 5 ? std::atoi(argv[5]) : 0;
+  int tininess = argc > 6 ? std::atoi(argv[6]) : 1;
+
+  auto tick = [&]() {
+    dut->clock = 0;
+    dut->eval();
+    dut->clock = 1;
+    dut->eval();
+    dut->clock = 0;
+    dut->eval();
+  };
+
+  dut->reset = 1;
+  dut->io_input_valid = 0;
+  dut->io_input_bits_a = 0;
+  dut->io_input_bits_b = 0;
+  dut->io_input_bits_roundingMode = 0;
+  dut->io_input_bits_tininessMode = tininess;
+  for (int i = 0; i < 4; ++i) tick();
+  dut->reset = 0;
+  dut->eval();
+
+  std::ifstream fin(vec_path, std::ios::binary);
+  std::ofstream fout(res_path, std::ios::binary);
+  data_t a, b;
+  while (fin.read(reinterpret_cast<char*>(&a), sizeof(a))) {
+    if (!fin.read(reinterpret_cast<char*>(&b), sizeof(b))) break;
+    for (int i = 0; i < rm_count; ++i) {
+      int guard = 0;
+      while (!dut->io_input_ready && guard++ < 10000) tick();
+      if (!dut->io_input_ready) return 2;
+      dut->io_input_bits_a = a;
+      dut->io_input_bits_b = b;
+      dut->io_input_bits_roundingMode = rm_start + i;
+      dut->io_input_bits_tininessMode = tininess;
+      dut->io_input_valid = 1;
+      dut->eval();
+      tick();
+      dut->io_input_valid = 0;
+      guard = 0;
+      while (!dut->io_output_valid && guard++ < 10000) tick();
+      if (!dut->io_output_valid) return 3;
+      data_t r = static_cast<data_t>(dut->io_output_bits_res);
+      fout.write(reinterpret_cast<const char*>(&r), sizeof(r));
+      if (write_flags) {
+        data_t f =
+            (static_cast<data_t>(dut->io_output_bits_flags_invalid) << 4)
+          | (static_cast<data_t>(dut->io_output_bits_flags_divide_by_zero) << 3)
+          | (static_cast<data_t>(dut->io_output_bits_flags_overflow) << 2)
+          | (static_cast<data_t>(dut->io_output_bits_flags_underflow) << 1)
+          | static_cast<data_t>(dut->io_output_bits_flags_inexact);
+        fout.write(reinterpret_cast<const char*>(&f), sizeof(f));
+      }
+      tick();
+    }
+  }
+  dut->final();
+  delete dut;
+  return 0;
+}

@@ -1,9 +1,7 @@
 package fpu
 
-import circt.stage.ChiselStage
 import chisel3._
 import chisel3.util._
-import java.io.File
 
 /** Inputs and result of a combinational floating-point multiplier.
   *
@@ -36,30 +34,18 @@ object FMul {
   /** Emit SystemVerilog for every supported format into generated/sv/<format>/.
     */
   def main(args: Array[String]): Unit = {
-    val out = "generated"
-    new File(out).mkdirs()
-    val versions: Seq[FloatFmt => RawModule] = Seq(
-      fmt => new FMulV1(fmt),
-      fmt => new FMulV2(fmt),
-      fmt => new FMulV3(fmt),
-      fmt => new FMulV4(fmt),
-      fmt => new FMulV5(fmt),
-      fmt => new FMulV6(fmt),
-      fmt => new FMulV7(fmt),
-      fmt => new FMulV8(fmt),
-      fmt => new FMulV9(fmt)
+    Common.emit(
+      Seq(
+        fmt => new FMulV1(fmt),
+        fmt => new FMulV2(fmt),
+        fmt => new FMulV3(fmt),
+        fmt => new FMulV4(fmt),
+        fmt => new FMulV5(fmt),
+        fmt => new FMulV6(fmt),
+        fmt => new FMulV7(fmt),
+        fmt => new FMulV8(fmt),
+        fmt => new FMulV9(fmt)
+      )
     )
-    for (fmt <- FloatFmt.allFmts) {
-      // e.g. generated/sv/fp32/
-      val dir = s"$out/sv/${fmt.name}"
-      for (gen <- versions) {
-        ChiselStage.emitSystemVerilogFile(
-          gen(fmt),
-          Array("--target-dir", dir),
-          Array("--disable-all-randomization")
-        )
-      }
-      println(s"emitted $dir")
-    }
   }
 }

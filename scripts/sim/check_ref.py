@@ -37,13 +37,14 @@ import fp_ref as ref
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 TB = HERE / "tb_fmul.sv"
+TB_MULTI = HERE / "tb_fdiv_multi.sv"
 WORK = ROOT / "out" / "fmul_tests"
 SIMULATOR = "iverilog"
 RTL_DIR = None
 
 sys.path.insert(0, str(HERE.parent))
 from versions import (GENERATOR_COMMANDS, chisel_top, discover_versions,
-                      family_info, split_version, supports_format,
+                      family_info, root_family, split_version, supports_format,
                       version_key)
 
 
@@ -180,11 +181,12 @@ def _fmuladd_profile(version):
 
 
 def _fdiv_profile(version):
-    _, local = split_version(version)
-    n = int(local[1:])
+    family, local = split_version(version)
+    multi_cycle = family == "fdiv.multicycle"
+    n = 8 if multi_cycle else int(local[1:])
     full = n >= 4
     return dict(
-        module=f"FDiv{local.upper()}",
+        module=chisel_top(version),
         tb_modes=([("rz", 1)] if n == 1 else
                   [(mode, bit) for bit, mode in ref.MODES]),
         input_kinds=({"normal", "subnormal", "zero", "inf", "nan"}
@@ -202,6 +204,7 @@ def _fdiv_profile(version):
         full_domain=full,
         canonical_nan=n >= 4,
         check_flags=n >= 5,
+        multi_cycle=multi_cycle,
         op="fdiv",
         positive_normal=n == 1,
         operands=2,
@@ -224,7 +227,7 @@ FMULADD_VERSIONS = {
 }
 FDIV_VERSIONS = {
     v: _fdiv_profile(v) for v in _DISCOVERED
-    if split_version(v)[0] == "fdiv"
+    if root_family(split_version(v)[0]) == "fdiv"
 }
 VERSIONS = {
     **MUL_VERSIONS, **FADD_VERSIONS, **FMULADD_VERSIONS, **FDIV_VERSIONS
@@ -647,7 +650,7 @@ BUILD_LOCKS = {}
 
 def run_dut_verilator(
     module, duts, work, width, vecs, rm_start=0, rm_count=5, data=None,
-    show_flags=False, tininess=1, incdirs=()
+    show_flags=False, tininess=1, incdirs=(), multi_cycle=False
 ):
     """Fast combinational simulation via Verilator."""
     if shutil.which("verilator") is None:
@@ -667,7 +670,11 @@ def run_dut_verilator(
         vals.tofile(fh)
 
     cpp = work / "sim.cpp"
-    tmpl_path = HERE / "verilator_tb.cpp.in"
+    tmpl_path = HERE / (
+        "verilator_multicycle_tb.cpp.in"
+        if multi_cycle
+        else "verilator_tb.cpp.in"
+    )
     tmpl = tmpl_path.read_text()
     cpp_text = (
         tmpl.replace("@MODULE@", module)
@@ -786,10 +793,12 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
 
     work = WORK / version / fmt_name
     data = work if data_tag is None else work / data_tag
+    profile = VERSIONS[version]
+    multi_cycle = bool(profile.get("multi_cycle", False))
     if SIMULATOR == "verilator":
         return run_dut_verilator(
             module, duts, work, f["width"], vecs, rm_start, rm_count, data,
-            show_flags, tininess, incdirs
+            show_flags, tininess, incdirs, multi_cycle
         )
     data.mkdir(parents=True, exist_ok=True)
     hexw = f["width"] // 4
@@ -807,7 +816,7 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
     if len(vecs[0]) == 3:
         cmd.append("-DOPERANDS3")
     cmd += [
-        "-o", str(exe), str(TB),
+        "-o", str(exe), str(TB_MULTI if multi_cycle else TB),
         *[f"-I{d}" for d in incdirs],
         *[str(d) for d in duts],
     ]
