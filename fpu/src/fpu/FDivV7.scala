@@ -101,57 +101,50 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
   val step2 = prefix("step2") {
     new {
       // Radix-2 SRT division of the (mBits + 1)-bit significands A and B.
-      // Use the residual bound -B <= R < B directly (rather than storing
-      // the doubled residual S = 2R), saving one bit of residual and
-      // carry-save component width.  The quotient digit stream starts at
-      // weight 1, where the first digit is unconditionally +1 because
-      // A / B lies in [1/2, 2).  The residual after that first digit is
-      // R(0) = A - B, which lies in (-B, B).
+      // Compute q = Q / 2 = A / (2 * B) so the normalized divisor
+      // d = B / 2^(mBits + 1) lies in [1/2, 1).  With the residual scaled by
+      // 2^(mBits + 2) (S = s * 2^(mBits + 2)), the initial residual is
+      // S(0) = A and the divisor is D = 2 * B.
       //
-      // The residual is kept in carry-save form R = sum + carry.  The update
-      // is a 3:2 compression of (2 * sum, 2 * carry, -q * B); no carry
+      // The residual is kept in carry-save form S = sum + carry.  The update
+      // is a 3:2 compression of (2 * sum, 2 * carry, -q * D); no carry
       // propagation is needed inside the loop.
       //
-      // For the full residual bound R in [-B, B), digit selection has the
+      // For the full residual bound S in [-D, D), digit selection has the
       // overlap
-      //   q = +1 valid for R >= 0,
-      //   q = -1 valid for R <  0,
-      //   q =  0 valid for |R| < B / 2.
-      // The digit selection uses only an estimate of R normalized by
-      // 2^mBits:
-      //   V = R / 2^mBits.
-      // Truncating sum and carry at bit mBits - 2 gives
-      //   TS = floor(sum / 2^(mBits - 2))
-      //        + floor(carry / 2^(mBits - 2))
+      //   q = +1 valid for S >= 0,
+      //   q = -1 valid for S <  0,
+      //   q =  0 valid for |S| < B.
+      // The digit selection uses only an estimate of
+      //   V = 2s = S / 2^(mBits + 1).
+      // Truncating sum and carry at bit mBits - 1 gives
+      //   TS = floor(sum / 2^(mBits - 1))
+      //        + floor(carry / 2^(mBits - 1))
       // and t = TS / 4 is a one-sided estimate of V:
       //   V = t + error,  0 <= error < 1/2.
       // Because the residual has full redundancy, choose
       //   TS >= 0   -> q = +1  (V >= 0),
       //   TS < -2   -> q = -1  (V < 0),
-      //   otherwise -> q = 0   (V in [-1/2, 1/2) and B / 2^(mBits + 1)
-      //                          >= 1/2).
+      //   otherwise -> q = 0   (V in [-1/2, 1/2) and d >= 1/2).
       // The sum of the digit choices, with truncation error, preserves
-      // R in [-B, B).
+      // S in [-D, D).
       //
-      // The integer digit q0 = 1 plus mBits + 2 signed fractional digits
-      // give
+      // The resulting mBits + 3 fractional digits of q give
       // floor(Q * 2^(mBits + 2)), which is the resMan prefix.
       //
-      // Peel the integer digit q0 = 1 and initialize R(0) = A - B using
-      // A + ~B + 1 = A - B.  Compress the three terms directly with a
-      // carry-save adder so no wide incrementer is needed on the input
-      // path.
-      // The loop then runs the remaining mBits + 2 fractional digits.
+      // S(0) = A > 0, so the first quotient digit is unconditionally +1.
+      // Peel that iteration: initialize the carry-save residual after the
+      // first digit as S(1) = 2 * A - D using sum(0) = 2 * A + 1 and
+      // carry(0) = ~D, then run only the remaining mBits + 2 digits.
       // Store +1 and -1 digit positions separately as N-bit vectors.  Their
       // difference is the signed-digit quotient value; no quotient carry
       // chain is needed inside the loop.
       val fracBits = fmt.mBits + 3
-      // Two guard bits above the mBits + 2-bit signed residual keep the
-      // redundant component range exact; this is one bit narrower than
-      // storing S = 2R with a 2B divisor.
-      val remW = fmt.mBits + 4
-      val bUInt = step1.manBActual.pad(remW)
-      val negBUInt = ~bUInt
+      // One extra guard bit keeps the signed carry-save sum exact.
+      val remW = fmt.mBits + 5
+      val bSigned = step1.manBActual.pad(remW).asSInt
+      val dUInt = Cat(bSigned.asUInt(remW - 2, 0), 0.U(1.W))
+      val negDUInt = ~dUInt
       val sumIter = Wire(Vec(fracBits, SInt(remW.W)))
       val carryIter = Wire(Vec(fracBits, SInt((remW - 1).W)))
 
@@ -161,9 +154,12 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         (sum, carry)
       }
 
-      val aUInt = step1.manAActual.pad(remW)
+      // Initialize S(1) = 2A - D = 2A + ~D + 1 with one CSA so the
+      // residual is in sum + 2 * carry form.
+      val aShiftUInt =
+        Cat(step1.manAActual, 0.U(1.W)).pad(remW)
       val (initSum, initCarry) =
-        csa(aUInt, negBUInt, 1.U(remW.W))
+        csa(aShiftUInt, negDUInt, 1.U(remW.W))
       sumIter(0) := initSum.asSInt
       carryIter(0) := initCarry.asSInt
 
@@ -176,13 +172,14 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         val sumShift = Cat(sumIter(i).asUInt(remW - 2, 0), 0.U(1.W))
         val carryShift = Cat(carryIter(i).asUInt(remW - 3, 0), 0.U(2.W))
         val sumTop =
-          sumIter(i)(fmt.mBits + 3, fmt.mBits - 2).asSInt
+          sumIter(i)(fmt.mBits + 4, fmt.mBits - 1).asSInt
         val carryTop =
-          carryIter(i)(fmt.mBits + 2, fmt.mBits - 3).asSInt
+          carryIter(i)(fmt.mBits + 3, fmt.mBits - 2).asSInt
         // Split the two 6-bit signed high slices into signed high parts
-        // and unsigned low 4-bit parts; the high addition and the low
+        // and unsigned low 4-bit parts.  The high addition and the low
         // carry generation proceed in parallel, then the low carry selects
-        // the high sum.  The exact estimate is 16 * high + lowRem.
+        // the high sum.  This mirrors the high-bit estimate from SRT: the
+        // exact sum is 16 * high + lowRem.
         val sumHi = sumTop(5, 4).asSInt
         val sumLo = sumTop(3, 0).asUInt
         val carryHi = carryTop(5, 4).asSInt
@@ -190,7 +187,8 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         val lowSum = sumLo +& carryLo
         val lowCarry = lowSum(4)
         val lowRem = lowSum(3, 0)
-        val highBase = sumHi.pad(3) + carryHi.pad(3)
+        val highBase =
+          sumHi.pad(3) + carryHi.pad(3)
         val highPlusOne = highBase + 1.S(3.W)
         val high = Wire(SInt(3.W))
         when(lowCarry) {
@@ -202,13 +200,14 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         val highNegOne = high(1, 0).asUInt.andR
         val zeroDigitBand = highNegOne && lowRem(3, 1).andR
         // Precompute all three CSA candidates in parallel with digit
-        // selection.  For q = +1, add 1 to the shifted sum and use ~B,
-        // since (2 * sum + 1) + 2 * carry + ~B = 2R - B.
+        // selection.  For q = +1, add 1 to the shifted sum and use ~D,
+        // since (2 * sum + 1) + 2 * carry + ~D = 2S - D.
         val sumShiftPlusOne =
           Cat(sumIter(i).asUInt(remW - 2, 0), 1.U(1.W))
-        val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negBUInt)
-        val (sumNeg, carryNeg) = csa(sumShift, carryShift, bUInt)
+        val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negDUInt)
+        val (sumNeg, carryNeg) = csa(sumShift, carryShift, dUInt)
         val (sumZero, carryZero) = csa(sumShift, carryShift, 0.U(remW.W))
+        // TS >= 0 -> q = +1; TS in {-2, -1} -> q = 0; else q = -1.
         when(!highNegative) {
           // q = +1
           sumIter(i + 1) := sumPos.asSInt
@@ -230,17 +229,16 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         }
       }
 
-      // The residual fits in mBits + 2 signed bits, so the final CPA only
-      // needs the low mBits + 2 bits; its carry out is discarded modulo the
-      // signed residual width.  sumIter + 2 * carryIter is the residual, so
-      // shift the unshifted carry vector by one when doing the final add.
+      // The residual fits in mBits + 3 signed bits, so the final CPA only
+      // needs the low mBits + 3 bits; its carry out is discarded modulo the
+      // signed residual width.
       val finalS =
-        (sumIter(fracBits - 1)(fmt.mBits + 1, 0).asUInt +
+        (sumIter(fracBits - 1)(fmt.mBits + 2, 0).asUInt +
           Cat(
-            carryIter(fracBits - 1)(fmt.mBits, 0).asUInt,
+            carryIter(fracBits - 1)(fmt.mBits + 1, 0).asUInt,
             0.U(1.W)
           )).asSInt
-      val rNegative = finalS(fmt.mBits + 1)
+      val rNegative = finalS(fmt.mBits + 2)
       // resMan = posDigits - negDigits - (rNegative ? 1 : 0), computed as a
       // single N-bit addition using the carry-in:
       //   pos + ~neg + (rNegative ? 0 : 1)
@@ -248,12 +246,12 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         posIter(fracBits - 1) + (~negIter(fracBits - 1)) +
           (!rNegative).asUInt
       val resMan = resSum(fracBits - 1, 0)
-      // Corrected residual is zero iff finalS is 0 or -B; precompute -B in
-      // the same mBits + 2 residual width and compare, avoiding a second
+      // Corrected residual is zero iff finalS is 0 or -D; precompute -D in
+      // the same mBits + 3 residual width and compare, avoiding a second
       // full adder after the final CPA.
-      val bSmall = bUInt(fmt.mBits + 1, 0)
-      val negBSmall = (0.U((fmt.mBits + 2).W) - bSmall).asSInt
-      val remainderNonZero = finalS =/= 0.S && finalS =/= negBSmall
+      val dSmall = dUInt(fmt.mBits + 2, 0)
+      val negDSmall = (0.U((fmt.mBits + 3).W) - dSmall).asSInt
+      val remainderNonZero = finalS =/= 0.S && finalS =/= negDSmall
     }
   }
 
