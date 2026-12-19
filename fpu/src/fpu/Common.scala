@@ -1,7 +1,9 @@
 package fpu
 
+import circt.stage.ChiselStage
 import chisel3._
 import chisel3.util._
+import java.io.File
 
 object RoundingMode extends ChiselEnum {
 
@@ -186,6 +188,26 @@ object TininessMode extends ChiselEnum {
 }
 
 object Common {
+
+  /** Emit the given module generators for every supported format into
+    * generated/sv/<format>/.
+    */
+  def emit(versions: Seq[FloatFmt => RawModule]): Unit = {
+    val out = "generated"
+    new File(out).mkdirs()
+    for (fmt <- FloatFmt.allFmts) {
+      // e.g. generated/sv/fp32/
+      val dir = s"$out/sv/${fmt.name}"
+      for (gen <- versions) {
+        ChiselStage.emitSystemVerilogFile(
+          gen(fmt),
+          Array("--target-dir", dir),
+          Array("--disable-all-randomization")
+        )
+      }
+      println(s"emitted $dir")
+    }
+  }
 
   /** Decide whether to add one to the truncated mantissa.
     *

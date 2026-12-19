@@ -1,9 +1,7 @@
 package fpu
 
-import circt.stage.ChiselStage
 import chisel3._
 import chisel3.util._
-import java.io.File
 
 /** Inputs and result of a combinational floating-point divider.
   *
@@ -70,29 +68,30 @@ object FDiv {
   /** Emit SystemVerilog for every supported format into generated/sv/<format>/.
     */
   def main(args: Array[String]): Unit = {
-    val out = "generated"
-    new File(out).mkdirs()
-    val versions: Seq[FloatFmt => RawModule] = Seq(
-      fmt => new FDivV1(fmt),
-      fmt => new FDivV2(fmt),
-      fmt => new FDivV3(fmt),
-      fmt => new FDivV4(fmt),
-      fmt => new FDivV5(fmt),
-      fmt => new FDivV6(fmt),
-      fmt => new FDivV7(fmt),
-      fmt => new FDivV8(fmt)
+    Common.emit(
+      Seq(
+        fmt => new FDivV1(fmt),
+        fmt => new FDivV2(fmt),
+        fmt => new FDivV3(fmt),
+        fmt => new FDivV4(fmt),
+        fmt => new FDivV5(fmt),
+        fmt => new FDivV6(fmt),
+        fmt => new FDivV7(fmt),
+        fmt => new FDivV8(fmt)
+      )
     )
-    for (fmt <- FloatFmt.allFmts) {
-      // e.g. generated/sv/fp32/
-      val dir = s"$out/sv/${fmt.name}"
-      for (gen <- versions) {
-        ChiselStage.emitSystemVerilogFile(
-          gen(fmt),
-          Array("--target-dir", dir),
-          Array("--disable-all-randomization")
-        )
-      }
-      println(s"emitted $dir")
-    }
+  }
+}
+
+object FDivMultiCycle {
+
+  /** Emit the multi-cycle divider for every supported format.
+    */
+  def main(args: Array[String]): Unit = {
+    Common.emit(
+      Seq(
+        fmt => new FDivMultiCycleV1(fmt)
+      )
+    )
   }
 }
