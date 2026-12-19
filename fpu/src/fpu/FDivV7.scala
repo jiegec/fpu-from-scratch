@@ -191,10 +191,8 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
           high := highBase
         }
         val highNegative = high(2)
-        // The residual bound keeps TS in [-9, 7], so the high part is only
-        // -1 (bits 111) or 0 (bits 000).  In the negative-high branch the
-        // q = 0 range TS in {-2, -1} is simply lowRem in {14, 15}.
-        val zeroDigitBand = lowRem(3, 1).andR
+        val highNegOne = high(1, 0).asUInt.andR
+        val zeroDigitBand = highNegOne && lowRem(3, 1).andR
         // Precompute all three CSA candidates in parallel with digit
         // selection.  For q = +1, add 1 to the shifted sum and use ~D,
         // since (2 * sum + 1) + 2 * carry + ~D = 2S - D.
