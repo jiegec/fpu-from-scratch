@@ -100,68 +100,90 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
 
   val step2 = prefix("step2") {
     new {
-      // Radix-2 SRT division of the (mBits + 1)-bit significands A and B.
-      // The residual R obeys -B <= R < B.  The integer quotient digit q0
-      // has weight 1 and is unconditionally 1 because A / B lies in
-      // [1/2, 2).  After peeling q0, the initial residual is
-      // R(0) = A - B, which also lies in (-B, B).  The loop computes the
-      // remaining mBits + 2 fractional digits.
+      // ------------------------------------------------------------------
+      // Radix-2 SRT division
+      // ------------------------------------------------------------------
+      // A and B are the (mBits + 1)-bit significands, with
+      //   A, B in [2^mBits, 2^(mBits + 1)).
+      // Keep a redundant residual R with
+      //   -B <= R < B.
+      // For R' = 2R - qB, the three quotient digits have overlapping
+      // legal ranges:
+      //   q = -1: 2R in [-2B, 0)  gives R' = 2R + B in [-B, B)
+      //   q =  0: 2R in [-B,  B)  gives R' = 2R     in [-B, B)
+      //   q = +1: 2R in [ 0, 2B)  gives R' = 2R - B in [-B, B)
       //
-      // Residual representation:
+      // Since A / B lies in (1/2, 2), the first digit (weight 1) can be
+      // peeled as q0 = +1.  Its residual is
+      //   R(0) = A - B,  which lies in (-B, B).
+      // The loop then produces the remaining mBits + 2 fractional digits.
+      //
+      // Carry-save form (no shifted carry vector):
       //   R = sum + 2 * carry
-      // A 3:2 CSA with equal-width operands returns
+      // An equal-width 3:2 CSA computes
       //   sum   = a ^ b ^ c
       //   carry = (a & b) | (a & c) | (b & c)
-      // without shifting carry, so a + b + c = sum + 2 * carry.
-      // The update R' = 2R - qB is therefore a CSA over
-      //   (2*sum, 4*carry, -qB)
-      // and needs no carry propagation inside the loop.
+      // so a + b + c = sum + 2 * carry.  The update is a CSA over:
+      //   q = -1: (2*sum, 4*carry,  B)
+      //   q =  0: (2*sum, 4*carry,  0)
+      //   q = +1: (2*sum + 1, 4*carry, ~B)  because ~B + 1 = -B
+      // Thus no carry propagation is needed inside the loop.
       //
-      // Width choice: the true residual R fits in mBits + 2 signed bits.
-      // Updates are bitwise CSA and left shifts, so only the low bits
-      // that are actually read matter.  sum needs mBits + 3 bits because
-      // its top estimate slice is bits [mBits + 2 : mBits - 1].  carry is
-      // returned by csa at the same mBits + 3 width, but bit mBits + 2 is
-      // never read, so only the low mBits + 2 bits are stored.  Taking
-      // sum modulo 2^(mBits + 3) and carry modulo 2^(mBits + 2) can only
-      // change R = sum + 2*carry by multiples of 2^(mBits + 3); those
-      // changes are multiples of 16 units of 2^(mBits - 1) (or 32 units
-      // of 2^(mBits - 2)) and do not affect the modulo-16 estimate below.
+      // Widths:
+      //   true residual R : mBits + 2 bits (since -B <= R < B and
+      //                     B < 2^(mBits + 1)).
+      //   sum             : mBits + 3 bits.
+      //   carry           : mBits + 2 bits (stored subset).
+      // CSA returns sum and carry both at the operand width mBits + 3.
+      // The highest bit read from sum is mBits + 2 (its 4-bit estimate
+      // slice); the highest bit read from carry is mBits + 1 (its 4-bit
+      // estimate slice).  Carry bit mBits + 2 has weight 2^(mBits + 3)
+      // in 2*carry, so discarding it preserves R modulo 2^(mBits + 3).
+      // Updates are bitwise CSA and left shifts, so bits above mBits + 2
+      // cannot affect any bit used below.  Iteration vectors store raw
+      // two's-complement bit patterns as UInt; signed interpretation is
+      // only applied to the 4-bit estimate and the final residual slice.
       //
-      // The two iteration vectors store raw two's-complement bit patterns
-      // as UInt.  Signed interpretation is only needed when slicing a
-      // top estimate or the final residual.
+      // High-bit digit selection:
+      //   u = 2^(mBits - 1)
+      //   sumTop   = sum[mBits + 2 : mBits - 1]
+      //            = low 4 bits of floor(sum / u)
+      //   carryTop = carry[mBits + 1 : mBits - 2]
+      //            = low 4 bits of floor(2 * carry / u)
+      // Let TS = floor(sum / u) + floor(2 * carry / u) be the untruncated
+      // estimate.  Each floor loses less than one unit, so
+      //   0 <= R / u - TS < 2.
+      // Because -B <= R < B and B < 2^(mBits + 1),
+      //   R / u in (-4, 4),  hence TS in (-6, 4),
+      // which fits in signed 4 bits.  Adding the two raw 4-bit slices
+      // modulo 16 therefore yields the exact signed TS (modulo-16
+      // wraparound of the components changes the floors by multiples of
+      // 16 for sum and 32 for carry, which vanish modulo 16).
       //
-      // Digit selection uses u = 2^(mBits - 1) and estimates R/u:
-      //   sumTop   = low 4 bits of floor(sum / u)
-      //   carryTop = low 4 bits of floor(2 * carry / u)
-      //            = low 4 bits of floor(carry / 2^(mBits - 2))
-      //   TS = sumTop + carryTop
-      // Here TS denotes the untruncated sum of the two floors; each floor
-      // loses less than one unit, so 0 <= R/u - TS < 2.
-      // Since -B <= R < B and B < 2^(mBits + 1), R/u lies in (-4, 4),
-      // hence TS lies in (-6, 4), which fits in signed 4 bits.  We only
-      // keep the low 4 bits of both floor values and add modulo 16;
-      // those 4 bits are the exact signed 4-bit TS because TS fits in
-      // signed 4 bits.  Component wraparound modulo 2^(mBits + 3) only
-      // changes the floors by multiples of 16 (for sum) or 32 (for carry),
-      // so the low 4-bit result is unchanged.
+      // Digit choice from TS:
+      //   TS >= 0  -> q = +1, because R / u >= 0 so R >= 0;
+      //   TS < -1  -> q = -1, because TS <= -2 and R / u < TS + 2 <= 0;
+      //   TS = -1  -> q =  0, because R / u in [-1, 1), while q = 0 is
+      //               legal for |R| < B/2, i.e. |R / u| < B / 2^mBits,
+      //               and B >= 2^mBits makes that bound at least 1.
+      // These choices preserve -B <= R < B.
       //
-      // In the overlap interval, the digit choices are:
-      //   TS >= 0   -> q = +1  (R >= 0)
-      //   TS < -1   -> q = -1  (R < 0, since error < 2)
-      //   TS == -1  -> q =  0  (R/u in (-1, 1), and q = 0 is valid for
-      //                         |R| < B/2 while |R/u| < B/2^mBits)
-      // The chosen digit preserves R in (-B, B).
+      // Quotient digits:
+      //   q0 = +1 is index 0; indices 1..mBits+2 are the fractional
+      //   signed digits.  posBits - negBits is their signed-digit value,
+      //   with q0 at bit mBits + 2.  The final residual sign supplies
+      //   the borrow:
+      //     floor(Q * 2^(mBits + 2))
+      //       = posBits - negBits - (finalR < 0)
+      //       = posBits + ~negBits + (finalR >= 0)
+      //   which is one N-bit addition.
       //
-      // The integer digit q0 = 1 plus mBits + 2 signed fractional digits
-      // give floor(Q * 2^(mBits + 2)), the resMan prefix.
-      //
-      // Peel q0 and initialize R(0) = A - B using A + ~B + 1 = A - B.
-      // The initial 3:2 CSA performs this subtraction without a wide
-      // incrementer on the input path.  Quotient digits are stored as
-      // separate +1 / -1 Bool vectors, and the final pos - neg conversion
-      // subtracts the final borrow in one N-bit addition.
+      // Final residual and sticky:
+      //   R = sum + 2*carry fits in mBits + 2 signed bits, so the final
+      //   residual is the low mBits + 2 bits of
+      //     sum[mBits + 1 : 0] + (carry[mBits : 0] << 1).
+      //   The corrected remainder is zero iff finalR is 0 or -B, so
+      //   compare finalR against 0 and -B without another adder.
       val bUInt = step1.manBActual.pad(fmt.mBits + 3)
       val negBUInt = ~bUInt
       val sumIter =
@@ -180,6 +202,8 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         (sum, carry)
       }
 
+      // Initial residual R(0) = A - B = A + ~B + 1.  Use one 3:2 CSA so
+      // no separate wide subtractor is needed on the input path.
       val aUInt = step1.manAActual.pad(fmt.mBits + 3)
       val (initSum, initCarry) =
         csa(aUInt, negBUInt, 1.U((fmt.mBits + 3).W))
@@ -195,10 +219,12 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
       negDigit(0) := false.B
 
       for (i <- 0 until (fmt.mBits + 2)) {
+        // Operands to the update CSA: 2*sum + 4*carry - qB.
         val sumShift =
           Cat(sumIter(i)(fmt.mBits + 1, 0), 0.U(1.W))
         val carryShift =
           Cat(carryIter(i)(fmt.mBits, 0), 0.U(2.W))
+        // Raw 4-bit slices for the high-bit estimate.
         val sumTop =
           sumIter(i)(fmt.mBits + 2, fmt.mBits - 1)
         val carryTop =
@@ -234,10 +260,8 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         negDigit(i + 1) := digitNegative
       }
 
-      // The residual fits in mBits + 2 signed bits, so the final CPA only
-      // needs the low mBits + 2 bits; its carry out is discarded modulo the
-      // signed residual width.  R = sum + 2 * carry, so shift the
-      // unshifted carry by one in the final addition.
+      // Final residual R = sum + 2*carry, kept modulo the signed
+      // mBits + 2-bit residual width.
       val finalS =
         (sumIter(fmt.mBits + 2)(fmt.mBits + 1, 0) +
           Cat(
