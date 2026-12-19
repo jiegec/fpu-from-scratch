@@ -5,7 +5,7 @@ The script extends the existing FPU test flow with latency measurements:
 
 * generates the SystemVerilog wrappers with Mill (the emitters live under
   third_party/{hardfloat,fudian}/emit; the local fpu.FDivMultiCycle emitter
-  writes generated/sv/<format>/FDivMultiCycleV1.sv);
+  writes generated/sv/<format>/FDivMultiCycleV*.sv);
 * builds one Verilator model per (version, format);
 * generates deterministic division vectors, runs every vector, validates the
   result against the exact RNE reference, and writes raw results plus
@@ -43,8 +43,11 @@ Outputs (under --work-dir, default out/latency):
 
 Extension points
 ----------------
-* Add a design/format in MODELS and register its RTL generation group in
-  RTL_GROUPS.
+* Add a static design/format in _STATIC_MODELS and register its RTL
+  generation group in RTL_GROUPS.
+* Add a local multi-cycle version by adding FDivMultiCycleV<N>.scala and
+  registering it in the fpu.FDivMultiCycle emitter; its fp32/fp64 models are
+  discovered automatically from the source tree.
 * Add a format in fp_ref.FMTS and an emitter entry for it.
 * Add a new harness by adding an #elif branch to scripts/sim/latency_tb.cpp.in
   and registering its macro in HARNESS_MACROS; each branch prints the five
@@ -69,8 +72,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 DEFAULT_WORK = ROOT / "out" / "latency"
 
+sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 import fp_ref as ref
+from versions import chisel_top, discover_versions, split_version
 
 DEFAULT_SEED = 20261219
 DEFAULT_RANDOM_DIV = 40
@@ -378,7 +383,7 @@ class Model:
         return f"{self.version}_{self.fmt}"
 
 
-MODELS = (
+_STATIC_MODELS = (
     Model("hardfloat_small_1", "fp32", "HardfloatDivSqrtSmall1_fp32",
           "hardfloat", "hardfloat_small_1_fp32", "hardfloat"),
     Model("hardfloat_small_1", "fp64", "HardfloatDivSqrtSmall1_fp64",
@@ -393,11 +398,29 @@ MODELS = (
           "fudian", "fudian_fdiv_fp32", "fudian"),
     Model("fudian", "fp64", "FudianFDIV_fp64",
           "fudian", "fudian_fdiv_fp64", "fudian"),
-    Model("fdiv.multicycle.v1", "fp32", "FDivMultiCycleV1",
-          "fpu_multicycle", "fdiv_multicycle_v1_fp32", "fdiv_multi"),
-    Model("fdiv.multicycle.v1", "fp64", "FDivMultiCycleV1",
-          "fpu_multicycle", "fdiv_multicycle_v1_fp64", "fdiv_multi"),
 )
+
+# The local multi-cycle divider is not hardcoded to a version list.  Source
+# discovery uses the same FDivMultiCycleV*.scala convention as the rest of the
+# test flow (scripts/versions.py), and each discovered version is modeled in
+# the formats emitted by fpu.FDivMultiCycle.
+MULTICYCLE_FORMATS = ("fp32", "fp64")
+
+
+def discover_multicycle_models() -> tuple[Model, ...]:
+    models = []
+    for version in discover_versions(family="fdiv.multicycle"):
+        top = chisel_top(version)
+        local = split_version(version)[1]
+        for fmt in MULTICYCLE_FORMATS:
+            models.append(Model(
+                version, fmt, top, "fpu_multicycle",
+                f"fdiv_multicycle_{local}_{fmt}", "fdiv_multi",
+            ))
+    return tuple(models)
+
+
+MODELS = (*_STATIC_MODELS, *discover_multicycle_models())
 
 # Each group describes how to generate its SystemVerilog:
 #   cmd      -- command prefix; for output="work_rtl" the RTL root is appended
