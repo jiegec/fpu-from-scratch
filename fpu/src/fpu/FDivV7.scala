@@ -169,7 +169,32 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
           sumIter(i)(fmt.mBits + 4, fmt.mBits - 1).asSInt
         val carryTop =
           carryIter(i)(fmt.mBits + 4, fmt.mBits - 1).asSInt
-        val estimate = sumTop.pad(7) + carryTop.pad(7)
+        // Split the two 6-bit signed high slices into signed high parts
+        // and unsigned low 4-bit parts.  The high addition and the low
+        // carry generation proceed in parallel, then the low carry selects
+        // the high sum.  This mirrors the high-bit estimate from SRT: the
+        // exact sum is 16 * high + lowRem.
+        val sumHi = sumTop(5, 4).asSInt
+        val sumLo = sumTop(3, 0).asUInt
+        val carryHi = carryTop(5, 4).asSInt
+        val carryLo = carryTop(3, 0).asUInt
+        val lowSum = sumLo +& carryLo
+        val lowCarry = lowSum(4)
+        val lowRem = lowSum(3, 0)
+        val highBase =
+          sumHi.pad(3) + carryHi.pad(3)
+        val highPlusOne = highBase + 1.S(3.W)
+        val high = Wire(SInt(3.W))
+        when(lowCarry) {
+          high := highPlusOne
+        }.otherwise {
+          high := highBase
+        }
+        val highNegative = high(2)
+        // The residual bound keeps TS in [-9, 7], so the high part is only
+        // -1 (bits 111) or 0 (bits 000).  In the negative-high branch the
+        // q = 0 range TS in {-2, -1} is simply lowRem in {14, 15}.
+        val zeroDigitBand = lowRem(3, 1).andR
         // Precompute all three CSA candidates in parallel with digit
         // selection.  For q = +1, add 1 to the shifted sum and use ~D,
         // since (2 * sum + 1) + 2 * carry + ~D = 2S - D.
@@ -178,13 +203,14 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negDUInt)
         val (sumNeg, carryNeg) = csa(sumShift, carryShift, dUInt)
         val (sumZero, carryZero) = csa(sumShift, carryShift, 0.U(remW.W))
-        when(estimate >= 0.S) {
+        // TS >= 0 -> q = +1; TS in {-2, -1} -> q = 0; else q = -1.
+        when(!highNegative) {
           // q = +1
           sumIter(i + 1) := sumPos.asSInt
           carryIter(i + 1) := carryPos.asSInt
           posIter(i + 1) := Cat(posIter(i)(fracBits - 2, 0), 1.U(1.W))
           negIter(i + 1) := Cat(negIter(i)(fracBits - 2, 0), 0.U(1.W))
-        }.elsewhen(estimate < -2.S) {
+        }.elsewhen(!zeroDigitBand) {
           // q = -1
           sumIter(i + 1) := sumNeg.asSInt
           carryIter(i + 1) := carryNeg.asSInt
