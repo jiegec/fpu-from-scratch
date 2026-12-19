@@ -118,21 +118,28 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
       // and needs no carry propagation inside the loop.
       //
       // Width choice: the true residual R fits in mBits + 2 signed bits.
-      // The two redundant components must remain signed while storing
-      // values that only cancel in sum + 2*carry and that are shifted
-      // left by 1 and 2 before every update.  mBits + 5 bits is the
-      // smallest width that keeps this representation exact; at
-      // mBits + 4, boundary significands overflow.
+      // The redundant components only need mBits + 3 bits: updates are
+      // bitwise CSA and left shifts, so bits above bit mBits + 2 never
+      // affect the low bits used below.  Bit mBits + 2 itself is needed
+      // because sum's top estimate slice is bits [mBits + 2 : mBits - 1].
+      // Mismatches caused by taking components modulo 2^(mBits + 3) are
+      // multiples of 2^(mBits + 3), hence even multiples of 2^(mBits - 1),
+      // and do not change the modulo-16 estimate below.
       //
       // Digit selection uses u = 2^(mBits - 1) and estimates R/u:
-      //   sumTop  = floor(sum / u)
-      //   carryTop = floor(2 * carry / u) = floor(carry / 2^(mBits - 2))
+      //   sumTop   = low 4 bits of floor(sum / u)
+      //   carryTop = low 4 bits of floor(2 * carry / u)
+      //            = low 4 bits of floor(carry / 2^(mBits - 2))
       //   TS = sumTop + carryTop
-      // Each floor loses less than one unit, so 0 <= R/u - TS < 2.
+      // Here TS denotes the untruncated sum of the two floors; each floor
+      // loses less than one unit, so 0 <= R/u - TS < 2.
       // Since -B <= R < B and B < 2^(mBits + 1), R/u lies in (-4, 4),
       // hence TS lies in (-6, 4), which fits in signed 4 bits.  We only
       // keep the low 4 bits of both floor values and add modulo 16;
-      // the result is the exact signed 4-bit TS.
+      // those 4 bits are the exact signed 4-bit TS because TS fits in
+      // signed 4 bits.  Component wraparound modulo 2^(mBits + 3) only
+      // changes the floors by multiples of 16 (for sum) or 32 (for carry),
+      // so the low 4-bit result is unchanged.
       //
       // In the overlap interval, the digit choices are:
       //   TS >= 0   -> q = +1  (R >= 0)
@@ -149,12 +156,12 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
       // incrementer on the input path.  Quotient digits are stored as
       // separate +1 / -1 Bool vectors, and the final pos - neg conversion
       // subtracts the final borrow in one N-bit addition.
-      val bUInt = step1.manBActual.pad(fmt.mBits + 5)
+      val bUInt = step1.manBActual.pad(fmt.mBits + 3)
       val negBUInt = ~bUInt
       val sumIter =
-        Wire(Vec(fmt.mBits + 3, SInt((fmt.mBits + 5).W)))
+        Wire(Vec(fmt.mBits + 3, SInt((fmt.mBits + 3).W)))
       val carryIter =
-        Wire(Vec(fmt.mBits + 3, SInt((fmt.mBits + 5).W)))
+        Wire(Vec(fmt.mBits + 3, SInt((fmt.mBits + 3).W)))
 
       // Equal-width 3:2 carry-save adder.  Both sum and carry have the
       // operand width; carry is returned unshifted.
@@ -167,9 +174,9 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         (sum, carry)
       }
 
-      val aUInt = step1.manAActual.pad(fmt.mBits + 5)
+      val aUInt = step1.manAActual.pad(fmt.mBits + 3)
       val (initSum, initCarry) =
-        csa(aUInt, negBUInt, 1.U((fmt.mBits + 5).W))
+        csa(aUInt, negBUInt, 1.U((fmt.mBits + 3).W))
       sumIter(0) := initSum.asSInt
       carryIter(0) := initCarry.asSInt
 
@@ -183,9 +190,9 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
 
       for (i <- 0 until (fmt.mBits + 2)) {
         val sumShift =
-          Cat(sumIter(i).asUInt(fmt.mBits + 3, 0), 0.U(1.W))
+          Cat(sumIter(i).asUInt(fmt.mBits + 1, 0), 0.U(1.W))
         val carryShift =
-          Cat(carryIter(i).asUInt(fmt.mBits + 2, 0), 0.U(2.W))
+          Cat(carryIter(i).asUInt(fmt.mBits, 0), 0.U(2.W))
         val sumTop =
           sumIter(i)(fmt.mBits + 2, fmt.mBits - 1)
         val carryTop =
@@ -197,11 +204,11 @@ class FDivV7(val fmt: FloatFmt) extends RawModule {
         // selection.  For q = +1, add 1 to the shifted sum and use ~B,
         // since (2 * sum + 1) + 4 * carry + ~B = 2R - B.
         val sumShiftPlusOne =
-          Cat(sumIter(i).asUInt(fmt.mBits + 3, 0), 1.U(1.W))
+          Cat(sumIter(i).asUInt(fmt.mBits + 1, 0), 1.U(1.W))
         val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negBUInt)
         val (sumNeg, carryNeg) = csa(sumShift, carryShift, bUInt)
         val (sumZero, carryZero) =
-          csa(sumShift, carryShift, 0.U((fmt.mBits + 5).W))
+          csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
         val digitPositive = estimate >= 0.S
         val digitNegative = estimate < -1.S
         when(digitPositive) {
