@@ -42,8 +42,7 @@ object FDiv {
         fmt => new FDivV4(fmt),
         fmt => new FDivV5(fmt),
         fmt => new FDivV6(fmt),
-        fmt => new FDivV7(fmt),
-        fmt => new FDivV8(fmt)
+        fmt => new FDivV7(fmt)
       )
     )
   }

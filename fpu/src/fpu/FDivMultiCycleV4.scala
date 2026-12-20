@@ -4,14 +4,33 @@ import chisel3._
 import chisel3.util._
 import chisel3.experimental.prefix
 
-/** FDiv V8: divider for normal, subnormal, zero, infinity, and NaN operands,
-  * with five rounding modes.
+/** FDivMultiCycleV4: multi-cycle divider for normal, subnormal, zero,
+  * infinity, and NaN operands, with five rounding modes.
   *
-  * V8 uses radix-4 SRT division with quotient digits {-2, -1, 0, +1, +2}.
-  * A redundant quotient digit is selected from the partial remainder so the
-  * residual stays bounded without restoring it; the signed-digit quotient is
-  * converted to the ordinary binary quotient before rounding.  NaNs are
-  * canonicalized to a positive quiet NaN; payloads and signs are ignored.
+  * V4 is based on V3 and executes one radix-4 SRT step followed by one
+  * radix-2 SRT step per iteration cycle, producing three binary quotient bits
+  * per cycle.  The radix-4 step follows FDivV8:
+  *
+  *   - normalized significands A, B lie in [2^mBits, 2^(mBits + 1)).
+  *   - The leading digit d0 is 1 or 2 so the true signed residual
+  *     R(0) = A - d0 * B lies in [-B/2, B/2].  The residual is kept as a
+  *     signed two's-complement word (not carry-save).
+  *   - For 4R = 8r / 2, digit d in {-2, -1, 0, +1, +2} is selected from
+  *     the comparisons of 8r against B and 3B (FDivV8 thresholds), and the
+  *     residual updates to R' = 4R - d * B, remaining in [-B/2, B/2].
+  *   - The radix-2 step selects q in {-1, 0, +1} from 4R against +/-B and
+  *     updates R' = 2R - q * B, also keeping the residual in [-B/2, B/2].
+  *
+  * Quotient digits are accumulated as signed-digit bit masks: one radix-4
+  * digit occupies two adjacent mask positions and one radix-2 digit occupies
+  * one.  There are mBits + 2 binary fractional digits in total, so the
+  * iteration takes ceil((mBits + 2) / 3) cycles.  When the digit count is not
+  * divisible by three, the final cycle performs only the SRT4 step (remainder
+  * 2) or only the SRT2 step (remainder 1).
+  *
+  * The three states match V1/V2/V3: input processing, quotient iteration, and
+  * output processing with rounding, normalization, flags and one Valid
+  * response.  Only one division is in flight at a time.
   *
   * Flags:
   *
@@ -19,18 +38,96 @@ import chisel3.experimental.prefix
   * invalid        -- sNaN input, 0 / 0, or infinity / infinity
   * divide_by_zero -- finite non-zero / zero
   * overflow       -- rounded exponent exceeds eMax
-  * underflow      -- tiny (per io.tininessMode) and inexact
+  * underflow      -- tiny (per io.input.bits.tininessMode) and inexact
   * inexact        -- a discarded bit is non-zero, or overflow
   * }}}
   */
-class FDivV8(val fmt: FloatFmt) extends RawModule {
-  val io = IO(new FDivIO(fmt))
+class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
+  val io = IO(new FDivMultiCycleIO(fmt))
+
+  // ------------------------------------------------------------------
+  // Radix-4 SRT followed by radix-2 SRT
+  // ------------------------------------------------------------------
+  // A and B are the (mBits + 1)-bit significands, with
+  //   A, B in [2^mBits, 2^(mBits + 1)).
+  // The quotient A / B lies in (1/2, 2).  V4 combines one radix-4 SRT digit
+  // (two binary quotient bits) with one radix-2 SRT digit (one binary bit)
+  // per iteration cycle, for three fractional quotient bits per cycle.
+  //
+  // True signed residual:
+  //   R' = radix * R - digit * B
+  // The residual stays in [-B/2, B/2] throughout:
+  //   - Initial digit d0 in {1, 2} is chosen so R(0) = A - d0 * B lies in
+  //     [-B/2, B/2].
+  //   - The radix-4 digit d in {-2, -1, 0, +1, +2} uses the FDivV8 high-bit
+  //     comparisons, choosing d from 8R against +/-B and +/-3B, and updates
+  //     R' = 4R - d * B.  With |R| <= B/2, |4R| <= 2B and the selected digit
+  //     leaves R' in [-B/2, B/2].
+  //   - The radix-2 digit q in {-1, 0, +1} chooses from 4R against +/-B and
+  //     updates R' = 2R - q * B, again preserving |R'| <= B/2.
+  //
+  // Quotient digits are stored as signed-digit masks posReg/negReg:
+  //   radix-4 d = 2  -> +1 at the high bit only
+  //   radix-4 d = 1  -> +1 at the low bit only
+  //   radix-4 d = -1 -> -1 at the low bit only
+  //   radix-4 d = -2 -> -1 at the high bit only
+  //   radix-2 q = +1 -> +1 at its single bit; -1 -> -1 at its single bit.
+  // q0 (the integer digit d0 in {1, 2}) is initially loaded into posReg and
+  // shifted into its final position by all remaining binary digits.
+  //
+  // Final quotient and remainder:
+  //   posReg - negReg is the signed-digit quotient value; the final residual
+  //   sign supplies a borrow:
+  //     floor(A / B * 2^(mBits + 2))
+  //       = posBits - negBits - (R < 0)
+  //       = posBits + ~negBits + (R >= 0)
+  //   The exact remainder is zero iff the final true residual is zero.
+
+  // Three control states: input decode, radix-4/radix-2 SRT iterations, and
+  // output normalization/rounding.  There are mBits + 2 binary fractional
+  // digits in total and each iteration cycle produces three of them, except
+  // the final cycle when the total digit count is not divisible by three
+  // (e.g. fp32 has 25 digits = 8 * 3 + 1).
+  val sInput :: sIterate :: sOutput :: Nil = Enum(3)
+  val state = RegInit(sInput)
+  val totalDigits = fmt.mBits + 2
+  val iterCycles = (totalDigits + 2) / 3
+  val digitsMod3 = totalDigits % 3
+  val lastCycle = (iterCycles - 1).U
+  val iter = RegInit(0.U(log2Ceil(iterCycles).W))
+
+  // True signed residual (range [-B/2, B/2]), quotient bit masks, and widths.
+  // The masks are two bits wider than V3 because the leading radix-4 digit d0
+  // can be 2 (represented as +1 at the extra high bit).
+  val remW = fmt.mBits + 4
+  val cmpW = remW + 3
+  val maskW = fmt.mBits + 4
+  val remReg = RegInit(0.S(remW.W))
+  val posReg = RegInit(0.U(maskW.W))
+  val negReg = RegInit(0.U(maskW.W))
+
+  // Operand metadata retained across the iterative state.
+  val manBReg = RegInit(0.U((fmt.mBits + 1).W))
+  val expDiffReg = RegInit(0.S((fmt.eBits + 2).W))
+  val resSignReg = RegInit(false.B)
+  val roundingModeReg = RegInit(RoundingMode.RNE)
+  val tininessModeReg = RegInit(TininessMode.Before)
+  val isZeroAReg = RegInit(false.B)
+  val isZeroBReg = RegInit(false.B)
+  val isInfAReg = RegInit(false.B)
+  val isInfBReg = RegInit(false.B)
+  val isNaNAReg = RegInit(false.B)
+  val isNaNBReg = RegInit(false.B)
+  val isSNaNAReg = RegInit(false.B)
+  val isSNaNBReg = RegInit(false.B)
+
+  val in = io.input.bits
 
   val step1 = prefix("step1") {
     new {
       // Extract the sign, biased exponent, and fraction fields.
-      val (signA, expA, manA) = fmt.decompose(io.a)
-      val (signB, expB, manB) = fmt.decompose(io.b)
+      val (signA, expA, manA) = fmt.decompose(in.a)
+      val (signB, expB, manB) = fmt.decompose(in.b)
 
       // Classify the operands; special values are selected in step 6.
       val (isZeroA, isSubnormalA, isInfA, isNaNA, isQNaNA, isSNaNA) =
@@ -98,116 +195,171 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
     }
   }
 
-  val step2 = prefix("step2") {
-    new {
-      // Radix-4 SRT division of the (mBits + 1)-bit mantissas A and B.
-      // The mBits + 2 fractional quotient bits are generated as ceil((mBits
-      // + 2) / 2) radix-4 digits in {-2, -1, 0, +1, +2}.  The leading
-      // integer digit d0 is 1 or 2 so the initial residual A - d0 * B lies in
-      // [-B/2, B/2], inside the radix-4 SRT residual bound [-2B/3, 2B/3].
-      val fracBits = fmt.mBits + 2
-      val digits = (fracBits + 1) / 2
-      val extraBits = 2 * digits - fracBits
-      val remW = fmt.mBits + 4
-      val qAccW = 2 * digits + 4
+  // Leading radix-4 digit d0 in {1, 2}, chosen as in FDivV8 so the initial
+  // residual R(0) = A - d0 * B lies in [-B/2, B/2].  d0 = 2 when
+  // 2A >= 3B, otherwise d0 = 1.
+  val aWide = step1.manAActual.pad(remW)
+  val bWide = step1.manBActual.pad(remW)
+  val d0IsTwo = (aWide << 1) >= ((bWide << 1) + bWide)
+  val aSigned = step1.manAActual.pad(remW).asSInt
+  val bSigned = step1.manBActual.pad(remW).asSInt
+  val bTwice = Cat(bSigned.asUInt, 0.U(1.W)).asSInt
+  val initRemWide = Mux(
+    d0IsTwo,
+    aSigned.pad(remW + 1) - bTwice,
+    aSigned.pad(remW + 1) - bSigned.pad(remW + 1)
+  )
+  val initRem = initRemWide(remW - 1, 0).asSInt
+  val expDiff = step1.expAActual -& step1.expBActual
 
-      // Select the integer digit so that the initial residual is small
-      // enough for the radix-4 SRT recurrence.
-      val aWide = step1.manAActual.pad(fmt.mBits + 4)
-      val bWide = step1.manBActual.pad(fmt.mBits + 4)
-      val d0IsTwo = (aWide << 1) >= ((bWide << 1) + bWide)
-      val d0 = Mux(d0IsTwo, 2.U(2.W), 1.U(2.W))
+  // Handshake completes in the input state: latch the decoded metadata and
+  // initialize R(0), the signed-digit accumulators (q0 = d0 in {1, 2}) and
+  // the counter.
+  io.input.ready := state === sInput
 
-      val aSigned = step1.manAActual.pad(remW).asSInt
-      val bSigned = step1.manBActual.pad(remW).asSInt
-      val bTwice = Cat(bSigned.asUInt, 0.U(1.W)).asSInt
-      val remIter = Wire(Vec(digits + 1, SInt(remW.W)))
-      remIter(0) := Mux(
-        d0IsTwo,
-        aSigned.pad(remW + 1) - bTwice,
-        aSigned.pad(remW + 1) - bSigned.pad(remW + 1)
-      )
-
-      // Signed value of the fractional radix-4 quotient digits,
-      // accumulated as qAcc(i + 1) = 4 * qAcc(i) + d(i).
-      val qAcc = Wire(Vec(digits + 1, SInt(qAccW.W)))
-      qAcc(0) := 0.S(qAccW.W)
-
-      // Comparisons use 8 * r against B, 3B, -B and -3B:
-      //   d = +2 if 8r >= 3B, +1 if 8r >= B,
-      //       0 if -B < 8r < B,
-      //       -1 if -3B < 8r <= -B, else -2.
-      val cmpW = remW + 3
-      val bCmp = step1.manBActual.pad(cmpW).asSInt
-      val b2Cmp = bCmp + bCmp
-      val b3Cmp = b2Cmp + bCmp
-      for (i <- 0 until digits) {
-        val r8 = Cat(remIter(i).asUInt, 0.U(3.W)).asSInt
-        val ge3B = r8 >= b3Cmp
-        val geB = r8 >= bCmp
-        val gtNegB = r8 > -bCmp
-        val gtNeg3B = r8 > -b3Cmp
-        val digit = Mux(
-          ge3B, 2.S,
-          Mux(geB, 1.S,
-            Mux(gtNegB, 0.S,
-              Mux(gtNeg3B, -1.S, -2.S)))
-        )
-
-        val r4 = Cat(remIter(i).asUInt, 0.U(2.W)).asSInt
-        val r4Wide = r4.pad(cmpW)
-        remIter(i + 1) := Mux(
-          ge3B, r4Wide - b2Cmp,
-          Mux(geB, r4Wide - bCmp,
-            Mux(gtNegB, r4Wide,
-              Mux(gtNeg3B, r4Wide + bCmp, r4Wide + b2Cmp)))
-        )
-        qAcc(i + 1) :=
-          Cat(qAcc(i).asUInt, 0.U(2.W)).asSInt + digit
-      }
-
-      val rFinal = remIter(digits)
-      val rNegative = rFinal < 0.S
-      // floor((A - d0 * B) / B * 4^digits) = qAcc - (r < 0).
-      val q4 = qAcc(digits) - Mux(rNegative, 1.S, 0.S)
-      // Drop the optional extra radix-4 low bit so the quotient has exactly
-      // mBits + 2 fractional bits.
-      val qFrac =
-        if (extraBits == 0) {
-          q4
-        } else {
-          val q4U = q4.asUInt
-          Cat(
-            q4U(qAccW - 1),
-            q4U(qAccW - 1, 1)
-          ).asSInt
-        }
-
-      // The corrected remainder is in [0, B).  When an extra radix-4 bit is
-      // dropped, the remainder for the shorter prefix is
-      // (R4 + q4(0) * B) / 2; dividing by 2 is exact, so only the numerator
-      // needs to be checked for zero.
-      val r4Corrected = Mux(rNegative, rFinal + bSigned, rFinal)
-      val remForCheck =
-        if (extraBits == 0) {
-          r4Corrected
-        } else {
-          Mux(q4(0), r4Corrected + bSigned, r4Corrected)
-        }
-      val remainderNonZero = remForCheck =/= 0.S
-
-      // q0 * 2^(mBits + 2) is the integer bit position in the quotient
-      // prefix; adding the integer digit and the fractional part yields
-      // floor(A / B * 2^(mBits + 2)).
-      val d0Shifted = Wire(UInt((fracBits + 2).W))
-      d0Shifted := d0 << fracBits
-      val qTotal = Wire(SInt(qAccW.W))
-      qTotal := d0Shifted.pad(qAccW).asSInt + qFrac.pad(qAccW)
-
-      // Concatenate q0..q(mBits + 2), with q0 as the MSB.
-      val resMan = qTotal(fracBits, 0).asUInt
+  when(state === sInput) {
+    when(io.input.valid) {
+      remReg := initRem
+      posReg := Mux(d0IsTwo, 2.U(maskW.W), 1.U(maskW.W))
+      negReg := 0.U
+      manBReg := step1.manBActual
+      expDiffReg := expDiff
+      resSignReg := step1.resSign
+      roundingModeReg := in.roundingMode
+      tininessModeReg := in.tininessMode
+      isZeroAReg := step1.isZeroA
+      isZeroBReg := step1.isZeroB
+      isInfAReg := step1.isInfA
+      isInfBReg := step1.isInfB
+      isNaNAReg := step1.isNaNA
+      isNaNBReg := step1.isNaNB
+      isSNaNAReg := step1.isSNaNA
+      isSNaNBReg := step1.isSNaNB
+      iter := 0.U
+      state := sIterate
     }
   }
+
+  // Radix-4 and radix-2 SRT digit helpers.  Both operate on the true signed
+  // residual and append/select their digit in the signed-digit quotient masks.
+  val bCmp = manBReg.pad(cmpW).asSInt
+  val b2Cmp = bCmp + bCmp
+  val b3Cmp = b2Cmp + bCmp
+
+  /** One radix-4 SRT step (two binary quotient bits).
+    *
+    * Digit selection follows FDivV8: compare 8R with B and 3B and choose
+    * d in {-2, -1, 0, +1, +2}; update R' = 4R - d * B.
+    */
+  def srt4Step(
+      remIn: SInt,
+      posIn: UInt,
+      negIn: UInt
+  ): (SInt, UInt, UInt) = {
+    val r8 = Cat(remIn.asUInt, 0.U(3.W)).asSInt
+    val ge3B = r8 >= b3Cmp
+    val geB = r8 >= bCmp
+    val gtNegB = r8 > -bCmp
+    val gtNeg3B = r8 > -b3Cmp
+    val digit = Mux(
+      ge3B, 2.S,
+      Mux(geB, 1.S,
+        Mux(gtNegB, 0.S,
+          Mux(gtNeg3B, -1.S, -2.S)))
+    )
+    val r4 = Cat(remIn.asUInt, 0.U(2.W)).asSInt
+    val r4Wide = r4.pad(cmpW)
+    val nextRemWide = Mux(
+      ge3B, r4Wide - b2Cmp,
+      Mux(geB, r4Wide - bCmp,
+        Mux(gtNegB, r4Wide,
+          Mux(gtNeg3B, r4Wide + bCmp, r4Wide + b2Cmp)))
+    )
+    val nextRem = nextRemWide(remW - 1, 0).asSInt
+    // Map the radix-4 digit onto two adjacent signed-bit positions:
+    //   +2 -> +1 high; +1 -> +1 low; -1 -> -1 low; -2 -> -1 high.
+    val nextPos = Cat(
+      posIn(maskW - 3, 0),
+      (digit === 2.S).asUInt,
+      (digit === 1.S).asUInt
+    )
+    val nextNeg = Cat(
+      negIn(maskW - 3, 0),
+      (digit === -2.S).asUInt,
+      (digit === -1.S).asUInt
+    )
+    (nextRem, nextPos, nextNeg)
+  }
+
+  /** One radix-2 SRT step (one binary quotient bit).
+    *
+    * With |R| <= B/2, choose q = +1 if 4R >= B, q = -1 if 4R < -B, else 0,
+    * then update R' = 2R - q * B, preserving |R'| <= B/2.
+    */
+  def srt2Step(
+      remIn: SInt,
+      posIn: UInt,
+      negIn: UInt
+  ): (SInt, UInt, UInt) = {
+    val r4 = Cat(remIn.asUInt, 0.U(2.W)).asSInt
+    val r4Wide = r4.pad(cmpW)
+    val digitPositive = r4Wide >= bCmp
+    val digitNegative = r4Wide < -bCmp
+    val r2 = Cat(remIn.asUInt, 0.U(1.W)).asSInt
+    val r2Wide = r2.pad(cmpW)
+    val nextRemWide = Mux(
+      digitPositive, r2Wide - bCmp,
+      Mux(digitNegative, r2Wide + bCmp, r2Wide)
+    )
+    val nextRem = nextRemWide(remW - 1, 0).asSInt
+    val nextPos = Cat(posIn(maskW - 2, 0), digitPositive.asUInt)
+    val nextNeg = Cat(negIn(maskW - 2, 0), digitNegative.asUInt)
+    (nextRem, nextPos, nextNeg)
+  }
+
+  // One radix-4 step followed by one radix-2 step per iteration cycle.
+  // For a final cycle that needs one remaining binary digit (digitsMod3 == 1)
+  // only the SRT2 step runs; when two remain (digitsMod3 == 2) only the SRT4
+  // step runs.
+  val (rem4, pos4, neg4) = srt4Step(remReg, posReg, negReg)
+  val (rem42, pos42, neg42) = srt2Step(rem4, pos4, neg4)
+  val (rem2Only, pos2Only, neg2Only) = srt2Step(remReg, posReg, negReg)
+  val lastOneBit =
+    if (digitsMod3 == 1) iter === lastCycle else false.B
+  val lastTwoBits =
+    if (digitsMod3 == 2) iter === lastCycle else false.B
+  val nextRem = Mux(lastOneBit, rem2Only, Mux(lastTwoBits, rem4, rem42))
+  val nextPos = Mux(lastOneBit, pos2Only, Mux(lastTwoBits, pos4, pos42))
+  val nextNeg = Mux(lastOneBit, neg2Only, Mux(lastTwoBits, neg4, neg42))
+
+  when(state === sIterate) {
+    remReg := nextRem
+    posReg := nextPos
+    negReg := nextNeg
+    when(iter === lastCycle) {
+      state := sOutput
+    }.otherwise {
+      iter := iter + 1.U
+    }
+  }
+
+  // A Valid response occupies exactly the output state; the following cycle
+  // returns to input processing so a new division starts only after this one
+  // has completed.
+  when(state === sOutput) {
+    state := sInput
+  }
+
+  // Final signed residual and quotient masks.  The residual is already the
+  // true signed value R.  posReg - negReg is the signed-digit quotient; the
+  // final residual sign supplies the borrow:
+  //   floor(A / B * 2^(mBits + 2))
+  //     = posBits - negBits - (R < 0)
+  //     = posBits + ~negBits + (R >= 0)
+  val rNegative = remReg < 0.S
+  val resSum = posReg + (~negReg) + (!rNegative).asUInt
+  val rawResMan = resSum(fmt.mBits + 2, 0)
+  val remainderNonZero = remReg =/= 0.S
 
   val step3 = prefix("step3") {
     new {
@@ -215,38 +367,38 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
       // quotient lies in [1, 2). When A < B, q0 is 0, q1 is always 1,
       // and the quotient lies in (1/2, 1); drop q1 and decrement the
       // exponent by one.
-      val msb = step2.resMan(fmt.mBits + 2)
-      // step2.resMan contains q0..q(mBits + 2). The normalized mantissa
+      val msb = rawResMan(fmt.mBits + 2)
+      // rawResMan contains q0..q(mBits + 2). The normalized mantissa
       // consists of q1..q(mBits) when q0 == 1, or q2..q(mBits + 1)
       // otherwise.
       val resMan = Mux(
         msb,
-        step2.resMan(fmt.mBits + 1, 2),
-        step2.resMan(fmt.mBits, 1)
+        rawResMan(fmt.mBits + 1, 2),
+        rawResMan(fmt.mBits, 1)
       )
-
       // The quotient exponent before normalization is expA - expB.
-      // expDiff/expAdj: SInt(eBits + 2).
-      val expDiff = Wire(SInt((fmt.eBits + 2).W))
-      expDiff := step1.expAActual -& step1.expBActual
+      // expDiffReg/expAdj: SInt(eBits + 2).
       // expAdj is the adjusted unbiased exponent.
-      val expAdj = Mux(msb, expDiff, expDiff - 1.S)
+      val expAdj = Mux(msb, expDiffReg, expDiffReg - 1.S)
     }
   }
+
+  val outRes = Wire(UInt(fmt.width.W))
+  val outFlags = Wire(new FloatFlags)
 
   val step4 = prefix("step4") {
     new {
       // Compute the round and sticky bits for the normalized mantissa.
       // q(mBits + 1) is the round bit when q0 == 1, and q(mBits + 2) is
       // the round bit when q0 == 0.
-      val roundBit = Mux(step3.msb, step2.resMan(1), step2.resMan(0))
+      val roundBit = Mux(step3.msb, rawResMan(1), rawResMan(0))
       // For q0 == 1 the round bit is q(mBits + 1), so the sticky bit
       // includes q(mBits + 2) and the final remainder.  For q0 == 0 the
       // round bit is q(mBits + 2), so only the final remainder matters.
       val stickyBit = Mux(
         step3.msb,
-        step2.resMan(0) || step2.remainderNonZero,
-        step2.remainderNonZero
+        rawResMan(0) || remainderNonZero,
+        remainderNonZero
       )
 
       // If the exact quotient is below the normal range, shift the mantissa
@@ -313,8 +465,8 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
       // Decide whether to increment the truncated mantissa. The increment can
       // carry into the exponent.
       val increment = Common.roundingLogic(
-        io.roundingMode,
-        step1.resSign,
+        roundingModeReg,
+        resSignReg,
         step4.roundBitAfterShift,
         step4.stickyBitAfterShift,
         step4.resManAfterShift(0)
@@ -366,8 +518,8 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
           // Recompute the increment from step4 RS at normal precision.
           // This is the rounding that can cross into the smallest normal.
           val incrementForTiny = Common.roundingLogic(
-            io.roundingMode,
-            step1.resSign,
+            roundingModeReg,
+            resSignReg,
             step4.roundBit,
             step4.stickyBit,
             step3.resMan(0)
@@ -385,7 +537,7 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
       }
 
       // Start with all flags clear.
-      io.flags := FloatFlags.zero
+      outFlags := FloatFlags.zero
 
       // resManFinal: mBits; overflow uses all ones for maxFinite.
       val resManFinal = Wire(UInt(fmt.mBits.W))
@@ -406,9 +558,9 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
       val overflow = expDivAdjAfterPlus > fmt.eMax.S
       when(overflow) {
         // Overflow result depends on the rounding mode and sign.
-        when(io.roundingMode === RoundingMode.RDN) {
+        when(roundingModeReg === RoundingMode.RDN) {
           // Toward negative infinity.
-          when(step1.resSign === 0.U) {
+          when(resSignReg === 0.U) {
             // Positive result: maxFinite.
             resExp := fmt.expMaxFinite
             resManFinal := fmt.manMaxFinite
@@ -417,9 +569,9 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
             resExp := fmt.expInf
             resManFinal := fmt.manInf
           }
-        }.elsewhen(io.roundingMode === RoundingMode.RUP) {
+        }.elsewhen(roundingModeReg === RoundingMode.RUP) {
           // Toward positive infinity.
-          when(step1.resSign === 0.U) {
+          when(resSignReg === 0.U) {
             // Positive result: infinity.
             resExp := fmt.expInf
             resManFinal := fmt.manInf
@@ -428,7 +580,7 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
             resExp := fmt.expMaxFinite
             resManFinal := fmt.manMaxFinite
           }
-        }.elsewhen(io.roundingMode === RoundingMode.RTZ) {
+        }.elsewhen(roundingModeReg === RoundingMode.RTZ) {
           // Toward zero: maxFinite.
           resExp := fmt.expMaxFinite
           resManFinal := fmt.manMaxFinite
@@ -454,88 +606,91 @@ class FDivV8(val fmt: FloatFmt) extends RawModule {
       val finalSign = Wire(Bool())
       val finalExp = Wire(UInt(fmt.eBits.W))
       val finalMan = Wire(UInt(fmt.mBits.W))
-      when(step1.isZeroA) {
+      when(isZeroAReg) {
         // A is zero.
-        when(step1.isZeroB || step1.isNaNB) {
+        when(isZeroBReg || isNaNBReg) {
           // 0 / 0 or 0 / NaN: qNaN.
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
           // Invalid for 0 / 0, or when B is an sNaN.
-          io.flags.invalid := step1.isZeroB || step1.isSNaNB
+          outFlags.invalid := isZeroBReg || isSNaNBReg
         }.otherwise {
           // 0 / finite, or 0 / infinity: signed zero.
-          finalSign := step1.resSign
+          finalSign := resSignReg
           finalExp := fmt.expZero
           finalMan := fmt.manZero
         }
-      }.elsewhen(step1.isInfA) {
+      }.elsewhen(isInfAReg) {
         // A is infinity.
-        when(step1.isInfB || step1.isNaNB) {
+        when(isInfBReg || isNaNBReg) {
           // infinity / infinity, or infinity / NaN: qNaN.
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
           // Invalid for infinity / infinity, or when B is an sNaN.
-          io.flags.invalid := step1.isInfB || step1.isSNaNB
+          outFlags.invalid := isInfBReg || isSNaNBReg
         }.otherwise {
           // infinity / finite, or infinity / zero: signed infinity.
-          finalSign := step1.resSign
+          finalSign := resSignReg
           finalExp := fmt.expInf
           finalMan := fmt.manInf
         }
-      }.elsewhen(step1.isNaNA) {
+      }.elsewhen(isNaNAReg) {
         // A is NaN: canonical qNaN.
         finalSign := false.B
         finalExp := fmt.expQNaN
         finalMan := fmt.manQNaN
         // Invalid when A or B is an sNaN.
-        io.flags.invalid := step1.isSNaNA || step1.isSNaNB
+        outFlags.invalid := isSNaNAReg || isSNaNBReg
       }.otherwise {
         // A is finite non-zero.
-        when(step1.isZeroB) {
+        when(isZeroBReg) {
           // finite / zero: signed infinity.
-          finalSign := step1.resSign
+          finalSign := resSignReg
           finalExp := fmt.expInf
           finalMan := fmt.manInf
-          io.flags.divide_by_zero := true.B
-        }.elsewhen(step1.isInfB) {
+          outFlags.divide_by_zero := true.B
+        }.elsewhen(isInfBReg) {
           // finite / infinity: signed zero.
-          finalSign := step1.resSign
+          finalSign := resSignReg
           finalExp := fmt.expZero
           finalMan := fmt.manZero
-        }.elsewhen(step1.isNaNB) {
+        }.elsewhen(isNaNBReg) {
           // finite / NaN: canonical qNaN.
           finalSign := false.B
           finalExp := fmt.expQNaN
           finalMan := fmt.manQNaN
           // Invalid when B is an sNaN.
-          io.flags.invalid := step1.isSNaNB
+          outFlags.invalid := isSNaNBReg
         }.otherwise {
           // Both operands are finite non-zero.
-          finalSign := step1.resSign
+          finalSign := resSignReg
           finalExp := resExp
           finalMan := resManFinal
           // Overflow is always inexact; otherwise any discarded bit is.
-          io.flags.overflow := overflow
-          io.flags.inexact := step4.roundBitAfterShift ||
+          outFlags.overflow := overflow
+          outFlags.inexact := step4.roundBitAfterShift ||
             step4.stickyBitAfterShift || overflow
           // IEEE 754 raises underflow only for a tiny result that is also
           // inexact; an exact subnormal has no underflow.
-          when(io.tininessMode === TininessMode.Before) {
-            io.flags.underflow := step4.tinyAfterShift && io.flags.inexact
+          when(tininessModeReg === TininessMode.Before) {
+            outFlags.underflow := step4.tinyAfterShift && outFlags.inexact
           }.otherwise {
-            io.flags.underflow := tinyAfterRound && io.flags.inexact
+            outFlags.underflow := tinyAfterRound && outFlags.inexact
           }
         }
       }
-      io.res := fmt.compose(
+      outRes := fmt.compose(
         finalSign,
         finalExp,
         finalMan
       )
 
-      // io.flags is assigned by the branches above.
+      // outFlags is assigned by the branches above.
     }
   }
+  io.output.valid := state === sOutput
+  io.output.bits.res := outRes
+  io.output.bits.flags := outFlags
 }
