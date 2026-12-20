@@ -8,8 +8,8 @@ The script extends the existing FPU test flow with latency measurements:
   writes generated/sv/<format>/FDivMultiCycleV*.sv);
 * builds one Verilator model per (version, format);
 * generates deterministic division vectors, runs every vector, validates the
-  result against the exact RNE reference, and writes raw results plus
-  condition-to-latency summaries under the work directory.
+  result bits and exception flags against the exact RNE reference, and writes
+  raw results plus condition-to-latency summaries under the work directory.
 
 Only division is measured.  There is no square-root path in this script.
 
@@ -21,8 +21,8 @@ high in cycle i+N.  hardfloat, fdiv.multicycle.v1 and fudian all expose a
 result in a well-defined cycle; their harness records the corresponding
 result_latency and samples the result on that cycle.  fudian updates io_res
 one cycle after out_valid (its result_latency is therefore out_valid_latency
-+ 1); hardfloat and fdiv.multicycle.v1 have result_latency ==
-out_valid_latency.
++ 1); hardfloat, CVFPU and the local multi-cycle versions have
+result_latency == out_valid_latency.
 
 Examples
 --------
@@ -87,6 +87,18 @@ DEFAULT_RANDOM_DIV = 40
 def reference_div_bits(ra: int, rb: int, f: dict) -> int:
     """Exact RNE quotient bits for raw operands ra/rb in fp_ref format f."""
     return ref.ieee_div_modes(ra, rb, f, ["rne"])[0][1]
+
+
+def reference_div_flags(ra: int, rb: int, f: dict) -> int:
+    """Exception-flag vector {invalid, div0, overflow, underflow, inexact}."""
+    invalid, divzero, overflow, underflow, inexact = ref.div_flags(
+        ra, rb, f, "rne", tininess="after",
+    )
+    return ((int(invalid) << 4)
+            | (int(divzero) << 3)
+            | (int(overflow) << 2)
+            | (int(underflow) << 1)
+            | int(inexact))
 
 
 def reference_matches(expected: int, got: int, f: dict) -> bool:
@@ -398,6 +410,12 @@ _STATIC_MODELS = (
           "fudian", "fudian_fdiv_fp32", "fudian"),
     Model("fudian", "fp64", "FudianFDIV_fp64",
           "fudian", "fudian_fdiv_fp64", "fudian"),
+    Model("fdiv.cvfpu", "fp32", "CvfpuFDIV_fp32",
+          "cvfpu_fdiv", "cvfpu_fdiv_fp32", "fdiv_multi"),
+    Model("fdiv.cvfpu", "fp64", "CvfpuFDIV_fp64",
+          "cvfpu_fdiv", "cvfpu_fdiv_fp64", "fdiv_multi"),
+    Model("fdiv.cvfpu.th32", "fp32", "CvfpuFDIVTH32_fp32",
+          "cvfpu_fdiv", "cvfpu_fdiv_th32_fp32", "fdiv_multi"),
 )
 
 # The local multi-cycle divider is not hardcoded to a version list.  Source
@@ -427,6 +445,8 @@ MODELS = (*_STATIC_MODELS, *discover_multicycle_models())
 #   output   -- "work_rtl": emitter writes into <work>/rtl directly
 #               "generated": emitter writes generated/sv/<fmt>/<top>.sv and
 #                            the selected files are copied into <work>/rtl
+#               "filelist": static RTL sources listed in filelist (plus -I
+#                           dirs); nothing is generated or copied
 RTL_GROUPS = {
     "hardfloat": dict(
         cwd=ROOT / "third_party" / "hardfloat",
@@ -443,6 +463,12 @@ RTL_GROUPS = {
         cmd=["mill", "-i", "fpu.runMain", "fpu.FDivMultiCycle"],
         output="generated",
     ),
+    "cvfpu_fdiv": dict(
+        output="filelist",
+        filelist=ROOT / "third_party" / "cvfpu" / "filelist.f",
+        incdirs=(ROOT / "third_party" / "cvfpu" / "cvfpu" / "src"
+                 / "common_cells" / "include",),
+    ),
 }
 
 HARNESS_TEMPLATE = HERE / "latency_tb.cpp.in"
@@ -457,7 +483,8 @@ SUMMARY_FIELDS = [
     "out_valid_latency", "result_latency", "count",
 ]
 MISMATCH_FIELDS = [
-    "model", "version", "format", "category", "a", "b", "expected", "got",
+    "model", "version", "format", "category", "a", "b",
+    "expected", "got", "expected_flags", "got_flags",
 ]
 
 
@@ -479,6 +506,37 @@ def _run(cmd, cwd: Path, log_path: Path, what: str) -> subprocess.CompletedProce
 # ===========================================================================
 # RTL generation and Verilator builds
 # ===========================================================================
+def _filelist_sources(cfg: dict) -> list[Path]:
+    """Resolve a filelist relative to the repo root."""
+    flist = Path(cfg["filelist"])
+    if not flist.is_file():
+        raise SystemExit(f"RTL filelist not found: {flist}")
+    sources = []
+    for raw in flist.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        sources.append(ROOT / line)
+    if not sources:
+        raise SystemExit(f"empty RTL filelist: {flist}")
+    return sources
+
+
+def _check_filelist_models(models: list[Model]) -> None:
+    checked = set()
+    for model in models:
+        cfg = RTL_GROUPS[model.rtl_group]
+        if cfg["output"] != "filelist" or model.rtl_group in checked:
+            continue
+        checked.add(model.rtl_group)
+        missing_sources = [p for p in _filelist_sources(cfg) if not p.is_file()]
+        if missing_sources:
+            raise SystemExit(
+                f"{model.rtl_group}: missing RTL sources: "
+                + ", ".join(str(p) for p in missing_sources[:5])
+            )
+
+
 def _emit_group(group: str, group_models: list[Model], rtl_root: Path,
                 logs: Path) -> None:
     cfg = RTL_GROUPS[group]
@@ -507,13 +565,19 @@ def _emit_group(group: str, group_models: list[Model], rtl_root: Path,
 
 def ensure_rtl(models: list[Model], rtl_root: Path, logs: Path,
                no_build: bool, rebuild_rtl: bool) -> None:
+    _check_filelist_models(models)
+
+    def is_filelist(m: Model) -> bool:
+        return RTL_GROUPS[m.rtl_group]["output"] == "filelist"
+
     def missing(ms):
         return [m for m in ms
-                if not (rtl_root / m.rtl_subdir / f"{m.top}.sv").is_file()]
+                if not is_filelist(m) and
+                not (rtl_root / m.rtl_subdir / f"{m.top}.sv").is_file()]
 
     groups = set()
     if rebuild_rtl:
-        groups = {m.rtl_group for m in models}
+        groups = {m.rtl_group for m in models if not is_filelist(m)}
     else:
         groups = {m.rtl_group for m in missing(models)}
     if not groups:
@@ -543,10 +607,24 @@ def ensure_rtl(models: list[Model], rtl_root: Path, logs: Path,
 
 def build_sim(model: Model, rtl_root: Path, work: Path, logs: Path,
               jobs: int, no_build: bool, rebuild_sim: bool) -> Path:
-    sv_dir = rtl_root / model.rtl_subdir
-    svs = sorted(sv_dir.glob("*.sv"))
-    if not svs:
-        raise SystemExit(f"no generated SV sources found in {sv_dir}")
+    cfg = RTL_GROUPS[model.rtl_group]
+    incdirs: list[Path] = []
+    extra_deps: list[Path] = []
+    if cfg["output"] == "filelist":
+        svs = _filelist_sources(cfg)
+        missing_sources = [p for p in svs if not p.is_file()]
+        if missing_sources:
+            raise SystemExit(
+                f"missing CVFPU RTL sources: "
+                + ", ".join(str(p) for p in missing_sources[:5])
+            )
+        incdirs = [Path(d) for d in cfg.get("incdirs", ())]
+        extra_deps = [Path(cfg["filelist"])]
+    else:
+        sv_dir = rtl_root / model.rtl_subdir
+        svs = sorted(sv_dir.glob("*.sv"))
+        if not svs:
+            raise SystemExit(f"no generated SV sources found in {sv_dir}")
 
     fmt = Format(model.fmt)
     sim_dir = work / "sim" / model.id
@@ -567,7 +645,7 @@ def build_sim(model: Model, rtl_root: Path, work: Path, logs: Path,
     if not cpp.exists() or cpp.read_text() != cpp_text:
         cpp.write_text(cpp_text)
 
-    deps = [cpp, template, *svs]
+    deps = [cpp, template, *svs, *extra_deps]
     stale = not exe.exists() or rebuild_sim
     if not stale and not no_build:
         exe_mtime = exe.stat().st_mtime
@@ -588,6 +666,7 @@ def build_sim(model: Model, rtl_root: Path, work: Path, logs: Path,
         "-j", str(jobs), "-O2", "-Wno-fatal",
         "--top-module", model.top,
         "--Mdir", str(sim_dir), "-o", "sim",
+        *[f"-I{d}" for d in incdirs],
         *[str(p) for p in svs], str(cpp),
     ]
     _run(cmd, cwd=sim_dir, log_path=logs / f"verilator-{model.id}.log",
@@ -652,11 +731,14 @@ def run_model(model: Model, exe: Path, vectors: list[Vector],
         flags = int(row["flags"], 16)
         if validate:
             expected = reference_div_bits(vec.a, vec.b, fmt.d)
-            if not reference_matches(expected, result_bits, fmt.d):
+            expected_flags = reference_div_flags(vec.a, vec.b, fmt.d)
+            if (not reference_matches(expected, result_bits, fmt.d)
+                    or flags != expected_flags):
                 mismatches.append(dict(
                     model=model.id, version=model.version, format=model.fmt,
                     category=vec.category, a=f"{vec.a:x}", b=f"{vec.b:x}",
                     expected=f"{expected:x}", got=f"{result_bits:x}",
+                    expected_flags=f"{expected_flags:x}", got_flags=f"{flags:x}",
                 ))
         observations.append(dict(
             category=vec.category,
@@ -666,7 +748,8 @@ def run_model(model: Model, exe: Path, vectors: list[Vector],
     if validate:
         print(
             f"     validated {len(vectors) - len(mismatches)}/{len(vectors)} "
-            f"results" + ("" if not mismatches else f", {len(mismatches)} mismatches"),
+            f"result+flag vectors"
+            + ("" if not mismatches else f", {len(mismatches)} mismatches"),
             flush=True,
         )
     return observations, mismatches
@@ -840,7 +923,9 @@ def main(argv=None) -> int:
         print("VALIDATION: skipped (--no-validate)")
     else:
         total = sum(len(obs) for _, obs in runs)
-        print(f"VALIDATION: {total}/{total} results match the RNE reference")
+        print(
+            f"VALIDATION: {total}/{total} results and flags match the RNE reference"
+        )
     print(f"WORK: {work}")
     return 0
 
