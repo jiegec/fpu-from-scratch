@@ -146,6 +146,11 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
   val carryReg = RegInit(0.U((fmt.mBits + 2).W))
   val posReg = RegInit(0.U((fmt.mBits + 3).W))
   val negReg = RegInit(0.U((fmt.mBits + 3).W))
+  // Radix-4 digit-selection thresholds, precomputed once per division and
+  // held across all iteration cycles.
+  val thUp1Reg = RegInit(0.U(5.W))
+  val thUp3Reg = RegInit(0.U(5.W))
+  val thUp5Reg = RegInit(0.U(5.W))
 
   // Operand metadata retained across the iterative state.
   val manBReg = RegInit(0.U((fmt.mBits + 1).W))
@@ -256,16 +261,27 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
     csa(initA, initNegB, 1.U((fmt.mBits + 3).W))
   val expDiff = step1.expAActual -& step1.expBActual
 
+  // The radix-4 digit boundaries are at 8R = m*B for m = 1, 3, 5.
+  // With v = 2^(mBits - 4) and TS estimating R/v, the boundaries in
+  // integer-estimate units are t = ceil(m*B/(8v)) = ceil(m*bFix/32), where
+  // bFix = floor(4B/v) is the top 7 bits of the normalized significand B
+  // (64..127).  The estimate error is at most one unit, while the digit
+  // overlap margin is B/(8v) >= 2 units, so these thresholds are exact.
+  val bFixIn = step1.manBActual(fmt.mBits, fmt.mBits - 6)
+  val bFixWide = bFixIn.pad(11)
+  val b3In = (bFixWide << 1) + bFixWide
+  val b5In = (bFixWide << 2) + bFixWide
+  val t1In = bFixIn(6, 5).pad(3) + bFixIn(4, 0).orR.asUInt
+  val t3In = b3In(9, 5) + b3In(4, 0).orR.asUInt
+  val t5In = b5In(9, 5) + b5In(4, 0).orR.asUInt
+
   // Handshake completes in the input state: latch the decoded metadata and
   // initialize R(0), the signed-digit accumulators (q0 = +1) and the counter.
   io.input.ready := state === sInput
+  val loadInput = state === sInput && io.input.valid
 
   when(state === sInput) {
     when(io.input.valid) {
-      sumReg := initSum
-      carryReg := initCarry(fmt.mBits + 1, 0)
-      posReg := 1.U
-      negReg := 0.U
       manBReg := step1.manBActual
       expDiffReg := expDiff
       resSignReg := step1.resSign
@@ -280,6 +296,12 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
       isSNaNAReg := step1.isSNaNA
       isSNaNBReg := step1.isSNaNB
       iter := 0.U
+      // Store t-1 (1..19, fits 5 bits).  The same threshold serves the
+      // positive side (TS >= t-1) and, via the inverted low bits, the
+      // negative side (TS >= -t  <=>  ~low6(TS) <= t-1).
+      thUp1Reg := (t1In - 1.U).pad(5)
+      thUp3Reg := (t3In - 1.U).pad(5)
+      thUp5Reg := (t5In - 1.U).pad(5)
       state := sIterate
     }
   }
@@ -359,53 +381,78 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
     val w = fmt.mBits + 3
     val vBit = fmt.mBits - 4
 
-    // High-slice estimate of 8R.  TS is floor(R/v) or floor(R/v)-1, so the
-    // center 8*(TS+1) approximates 8R/v with error under 8*v.
+    // High-slice estimate: TS is floor(R/v) or floor(R/v)-1, so n = TS + 1
+    // approximates R/v with error at most one unit.  The thresholds
+    // thUp<th> = ceil(m*bFix/32)-1 and thDn<th> = -ceil(m*bFix/32) are the
+    // radix-4 digit boundaries in estimate units, precomputed once per
+    // division in the input state.
     val sumTop = sumIn(w - 1, vBit)
     val carryTop = carryIn(w - 2, vBit - 1)
     val estimate = (sumTop +& carryTop)(6, 0).asSInt
-    val r8Est = (((estimate << 3) + 8.S) << vBit).pad(fmt.mBits + 6)
-    val bW = manBReg.pad(fmt.mBits + 6).asSInt
-    val b2W = bW + bW
-    val b3W = b2W + bW
-    val b5W = b3W + b2W
 
-    // CSA update operands for R' = 4R - d*B:
-    //   4*sum, 8*carry, and -d*B (ones complement of dB plus 1 when d > 0).
+    // CSA update operands for R' = 4R - d*B: 4*sum, 8*carry, and -d*B.
     val sumShift = Cat(sumIn(w - 3, 0), 0.U(2.W))
-    val sumShiftPlusOne = Cat(sumIn(w - 3, 0), 1.U(2.W))
     val carryShift = Cat(carryIn(w - 4, 0), 0.U(3.W))
     val bU = manBReg.pad(w)
-    val b2U = bU + bU
+    val b2U = Cat(bU(w - 2, 0), 0.U(1.W))
     val b3U = b2U + bU
 
-    // Precompute all seven CSA candidates in parallel with digit selection.
-    val (sumP3, carryP3) = csa(sumShiftPlusOne, carryShift, ~b3U)
-    val (sumP2, carryP2) = csa(sumShiftPlusOne, carryShift, ~b2U)
-    val (sumP1, carryP1) = csa(sumShiftPlusOne, carryShift, ~bU)
-    val (sumZ, carryZ) = csa(sumShift, carryShift, 0.U(w.W))
-    val (sumN1, carryN1) = csa(sumShift, carryShift, bU)
-    val (sumN2, carryN2) = csa(sumShift, carryShift, b2U)
-    val (sumN3, carryN3) = csa(sumShift, carryShift, b3U)
+    // Share a^b and a&b across the seven CSA candidates:
+    // csa(a, b, c) has sum = (a^b)^c and carry = (a&b) | ((a^b)&c).
+    // Note sumShiftPlusOne differs from sumShift only in bit 0 (whose value
+    // is 0), and carryShift has its low 3 bits zero, so the positive and
+    // base candidates share both p and g.
+    val pBase = sumShift ^ carryShift
+    val gBase = sumShift & carryShift
+    val pPlus = pBase ^ 1.U(w.W)
+    val nP3 = ~b3U
+    val nP2 = ~b2U
+    val nP1 = ~bU
+    val sumP3 = pPlus ^ nP3
+    val carryP3 = gBase | (pPlus & nP3)
+    val sumP2 = pPlus ^ nP2
+    val carryP2 = gBase | (pPlus & nP2)
+    val sumP1 = pPlus ^ nP1
+    val carryP1 = gBase | (pPlus & nP1)
+    val sumZ = pBase
+    val carryZ = gBase
+    val sumN1 = pBase ^ bU
+    val carryN1 = gBase | (pBase & bU)
+    val sumN2 = pBase ^ b2U
+    val carryN2 = gBase | (pBase & b2U)
+    val sumN3 = pBase ^ b3U
+    val carryN3 = gBase | (pBase & b3U)
 
     // Digit thresholds: 8R against +/-B, +/-3B and +/-5B.
-    val geB = r8Est >= bW
-    val ge3B = r8Est >= b3W
-    val ge5B = r8Est >= b5W
-    val gtNegB = r8Est > -bW
-    val gtNeg3B = r8Est > -b3W
-    val gtNeg5B = r8Est > -b5W
-    val digitP3 = ge5B
-    val digitP2 = ge3B && !ge5B
-    val digitP1 = geB && !ge3B
-    val digitZ = gtNegB && !geB
-    val digitN1 = gtNeg3B && !gtNegB
-    val digitN2 = gtNeg5B && !gtNeg3B
-    val digitN3 = !gtNeg5B
+    // Signed 7-bit comparisons become 5-bit unsigned comparisons plus sign
+    // and high-bit guards: positive thresholds require sign = 0; negative
+    // thresholds hold automatically when sign = 0.
+    val estU = estimate.asUInt
+    val estNeg = estU(6)
+    val estMag = estU(5, 0)
+    val invMag = ~estMag
+    val geB =
+      !estNeg && (estMag(5) || estMag(4, 0) >= thUp1Reg)
+    val ge3B =
+      !estNeg && (estMag(5) || estMag(4, 0) >= thUp3Reg)
+    val ge5B =
+      !estNeg && (estMag(5) || estMag(4, 0) >= thUp5Reg)
+    val gtNegB =
+      !estNeg || (!invMag(5) && invMag(4, 0) <= thUp1Reg)
+    val gtNeg3B =
+      !estNeg || (!invMag(5) && invMag(4, 0) <= thUp3Reg)
+    val gtNeg5B =
+      !estNeg || (!invMag(5) && invMag(4, 0) <= thUp5Reg)
 
+    // One-hot digit selection with balanced AND-OR Mux1H.
     val digitSel = Seq(
-      digitP3, digitP2, digitP1, digitZ,
-      digitN1, digitN2, digitN3
+      ge5B,
+      ge3B && !ge5B,
+      geB && !ge3B,
+      gtNegB && !geB,
+      gtNeg3B && !gtNegB,
+      gtNeg5B && !gtNeg3B,
+      !gtNeg5B
     )
     val nextSum = Mux1H(
       digitSel,
@@ -422,9 +469,9 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
 
     // Append the two signed quotient bits of d to the masks.
     val posHigh = ge3B
-    val posLow = digitP3 || digitP1
+    val posLow = ge5B || (geB && !ge3B)
     val negHigh = !gtNeg3B
-    val negLow = digitN3 || digitN1
+    val negLow = !gtNeg5B || (gtNeg3B && !gtNegB)
     val nextPos = Cat(
       posIn(w - 3, 0),
       posHigh.asUInt,
@@ -464,11 +511,17 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
   val nextPos = Mux(lastPartial, firstPos, fullPos)
   val nextNeg = Mux(lastPartial, firstNeg, fullNeg)
 
+  // The residual registers only need to hold their value while an output
+  // response is valid or an input is being awaited; both are followed by an
+  // input handshake that reloads R(0).  Updating them every cycle selects
+  // between init and next with a single mux (no per-register clock-enable),
+  // keeping the iteration path out of an extra state-enable gate.
+  sumReg := Mux(loadInput, initSum, nextSum)
+  carryReg := Mux(loadInput, initCarry(fmt.mBits + 1, 0), nextCarry)
+  posReg := Mux(loadInput, 1.U, nextPos)
+  negReg := Mux(loadInput, 0.U, nextNeg)
+
   when(state === sIterate) {
-    sumReg := nextSum
-    carryReg := nextCarry
-    posReg := nextPos
-    negReg := nextNeg
     when(iter === lastCycle) {
       state := sOutput
     }.otherwise {
