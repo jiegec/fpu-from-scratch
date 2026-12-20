@@ -47,7 +47,8 @@ object FDivMultiCycle {
         fmt => new FDivMultiCycleV1(fmt),
         fmt => new FDivMultiCycleV2(fmt),
         fmt => new FDivMultiCycleV3(fmt),
-        fmt => new FDivMultiCycleV4(fmt)
+        fmt => new FDivMultiCycleV4(fmt),
+        fmt => new FDivMultiCycleV5(fmt)
       )
     )
   }
