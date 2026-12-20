@@ -7,8 +7,8 @@ import chisel3.experimental.prefix
 /** FDivMultiCycleV4: multi-cycle divider for normal, subnormal, zero,
   * infinity, and NaN operands, with five rounding modes.
   *
-  * V4 is based on V3 and executes one carry-save radix-4 SRT step followed by
-  * one carry-save radix-2 SRT step per iteration cycle, producing three binary
+  * V4 is based on V3 and executes one carry-save radix-4 SRT step and one
+  * carry-save radix-2 SRT step per iteration cycle, producing three binary
   * quotient bits per cycle.  SRT2 reuses V3's srtStep unchanged; SRT4 extends
   * its carry-save style to radix 4 with signed quotient digits {-3..3}.
   *
@@ -23,8 +23,10 @@ import chisel3.experimental.prefix
   *   -1 = -1 low             -2 = -1 high    -3 = -1 high, -1 low
   * There are mBits + 2 binary fractional digits in total, so iteration takes
   * ceil((mBits + 2) / 3) cycles.  When the digit count is not divisible by
-  * three, the final cycle performs only SRT4 (remainder 2) or only SRT2
-  * (remainder 1).
+  * three, the order is chosen so the final partial cycle uses the first step
+  * (and its result is already available without a parallel duplicate):
+  * remainder 1 uses SRT2 + SRT4 and a final SRT2 step; remainder 2 uses
+  * SRT4 + SRT2 and a final SRT4 step.  Remainder 0 uses SRT4 + SRT2.
   *
   * Flags:
   *
@@ -436,28 +438,31 @@ class FDivMultiCycleV4(val fmt: FloatFmt) extends Module {
     (nextSum, nextCarry, nextPos, nextNeg)
   }
 
-  // One radix-4 SRT step and one radix-2 SRT step per iteration cycle.  If
-  // the total number of binary digits is not divisible by three, the final
-  // cycle performs only SRT4 (remainder 2) or only SRT2 (remainder 1) so the
-  // quotient masks are shifted exactly mBits + 2 times.
-  val (sum4, carry4, pos4, neg4) =
-    srt4Step(sumReg, carryReg, posReg, negReg)
-  val (sum42, carry42, pos42, neg42) =
-    srtStep(sum4, carry4, pos4, neg4)
-  val (sum2Only, carry2Only, pos2Only, neg2Only) =
-    srtStep(sumReg, carryReg, posReg, negReg)
-  val lastOneBit =
-    if (digitsMod3 == 1) iter === lastCycle else false.B
-  val lastTwoBits =
-    if (digitsMod3 == 2) iter === lastCycle else false.B
-  val nextSum =
-    Mux(lastOneBit, sum2Only, Mux(lastTwoBits, sum4, sum42))
-  val nextCarry =
-    Mux(lastOneBit, carry2Only, Mux(lastTwoBits, carry4, carry42))
-  val nextPos =
-    Mux(lastOneBit, pos2Only, Mux(lastTwoBits, pos4, pos42))
-  val nextNeg =
-    Mux(lastOneBit, neg2Only, Mux(lastTwoBits, neg4, neg42))
+  // One radix-4 SRT step and one radix-2 SRT step per iteration cycle.
+  // Order is chosen from digitsMod3 so a partial final cycle takes the first
+  // step's result directly:
+  //   remainder 1 -> SRT2 then SRT4 (final cycle needs 1 bit: SRT2)
+  //   remainder 2 -> SRT4 then SRT2 (final cycle needs 2 bits: SRT4)
+  //   remainder 0 -> SRT4 then SRT2 (every cycle does both)
+  val srt4First = digitsMod3 != 1
+  val (firstSum, firstCarry, firstPos, firstNeg) =
+    if (srt4First) {
+      srt4Step(sumReg, carryReg, posReg, negReg)
+    } else {
+      srtStep(sumReg, carryReg, posReg, negReg)
+    }
+  val (fullSum, fullCarry, fullPos, fullNeg) =
+    if (srt4First) {
+      srtStep(firstSum, firstCarry, firstPos, firstNeg)
+    } else {
+      srt4Step(firstSum, firstCarry, firstPos, firstNeg)
+    }
+  val lastPartial =
+    if (digitsMod3 == 0) false.B else iter === lastCycle
+  val nextSum = Mux(lastPartial, firstSum, fullSum)
+  val nextCarry = Mux(lastPartial, firstCarry, fullCarry)
+  val nextPos = Mux(lastPartial, firstPos, fullPos)
+  val nextNeg = Mux(lastPartial, firstNeg, fullNeg)
 
   when(state === sIterate) {
     sumReg := nextSum
