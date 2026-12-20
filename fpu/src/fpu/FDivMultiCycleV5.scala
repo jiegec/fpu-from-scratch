@@ -147,6 +147,9 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
 
   // Operand metadata retained across the iterative state.
   val manBReg = RegInit(0.U((fmt.mBits + 1).W))
+  // 3*B is precomputed once per division so the iterative SRT4 candidate
+  // generation never has a wide B-adder on its critical path.
+  val b3Reg = RegInit(0.U((fmt.mBits + 3).W))
   val expDiffReg = RegInit(0.S((fmt.eBits + 2).W))
   val resSignReg = RegInit(false.B)
   val roundingModeReg = RegInit(RoundingMode.RNE)
@@ -252,6 +255,7 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   val initA = step1.manAActual.pad(fmt.mBits + 3)
   val (initSum, initCarry) =
     csa(initA, initNegB, 1.U((fmt.mBits + 3).W))
+  val initB3 = ((initB << 1) + initB)(fmt.mBits + 2, 0)
   val expDiff = step1.expAActual -& step1.expBActual
 
   // The radix-4 digit boundaries are at 8R = m*B for m = 1, 3, 5.
@@ -276,6 +280,7 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   when(state === sInput) {
     when(io.input.valid) {
       manBReg := step1.manBActual
+      b3Reg := initB3
       expDiffReg := expDiff
       resSignReg := step1.resSign
       roundingModeReg := in.roundingMode
@@ -356,21 +361,17 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
     (nextSum, nextCarry, nextPos, nextNeg)
   }
 
-  /** Advance the carry-save radix-4 SRT recurrence by one digit.
+  /** Compute the seven parallel carry-save radix-4 candidates and their
+    * one-hot digit selection for one SRT4 step.
     *
-    * Digit selection mirrors srtStep: an estimate TS = floor(sum/v) +
-    * floor(2*carry/v) is formed from high slices, with v = 2^(mBits-4) and
-    * R/v in [TS, TS + 2).  The estimate of 8R is compared against
-    * +/-B, +/-3B and +/-5B to pick d in {-3, -2, -1, 0, +1, +2, +3}, then all
-    * seven CSA update candidates R' = 4R - d*B are computed in parallel and
-    * selected by d.  The quotient masks append two signed bits for d.
+    * The returned candidate order is +3,+2,+1,0,-1,-2,-3.  The caller may
+    * either select immediately (srt4Step) or feed every candidate into a
+    * speculative next step.
     */
-  def srt4Step(
+  def srt4Candidates(
       sumIn: UInt,
-      carryIn: UInt,
-      posIn: UInt,
-      negIn: UInt
-  ): (UInt, UInt, UInt, UInt) = {
+      carryIn: UInt
+  ): (Seq[UInt], Seq[UInt], Seq[Bool]) = {
     val w = fmt.mBits + 3
     val vBit = fmt.mBits - 4
 
@@ -388,7 +389,7 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
     val carryShift = Cat(carryIn(w - 4, 0), 0.U(3.W))
     val bU = manBReg.pad(w)
     val b2U = Cat(bU(w - 2, 0), 0.U(1.W))
-    val b3U = b2U + bU
+    val b3U = b3Reg
 
     // Share a^b and a&b across the seven CSA candidates:
     // csa(a, b, c) has sum = (a^b)^c and carry = (a&b) | ((a^b)&c).
@@ -437,7 +438,6 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
     val gtNeg5B =
       !estNeg || (!invMag(5) && invMag(4, 0) <= thUp5Reg)
 
-    // One-hot digit selection with balanced AND-OR Mux1H.
     val digitSel = Seq(
       ge5B,
       ge3B && !ge5B,
@@ -447,24 +447,32 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
       gtNeg5B && !gtNeg3B,
       !gtNeg5B
     )
-    val nextSum = Mux1H(
-      digitSel,
-      Seq(sumP3, sumP2, sumP1, sumZ, sumN1, sumN2, sumN3)
+    val candidateSums = Seq(sumP3, sumP2, sumP1, sumZ, sumN1, sumN2, sumN3)
+    val candidateCarries = Seq(
+      carryP3, carryP2, carryP1, carryZ, carryN1, carryN2, carryN3
     )
-    val nextCarry = Mux1H(
-      digitSel,
-      Seq(
-        carryP3(w - 2, 0), carryP2(w - 2, 0), carryP1(w - 2, 0),
-        carryZ(w - 2, 0),
-        carryN1(w - 2, 0), carryN2(w - 2, 0), carryN3(w - 2, 0)
-      )
-    )
+    (candidateSums, candidateCarries, digitSel)
+  }
 
-    // Append the two signed quotient bits of d to the masks.
-    val posHigh = ge3B
-    val posLow = ge5B || (geB && !ge3B)
-    val negHigh = !gtNeg3B
-    val negLow = !gtNeg5B || (gtNeg3B && !gtNegB)
+  /** Advance the carry-save radix-4 SRT recurrence by one digit. */
+  def srt4Step(
+      sumIn: UInt,
+      carryIn: UInt,
+      posIn: UInt,
+      negIn: UInt
+  ): (UInt, UInt, UInt, UInt) = {
+    val w = fmt.mBits + 3
+    val (candidateSums, candidateCarries, digitSel) =
+      srt4Candidates(sumIn, carryIn)
+    val nextSum = Mux1H(digitSel, candidateSums)
+    val nextCarry =
+      Mux1H(digitSel, candidateCarries.map(_(w - 2, 0)))
+
+    // Digit +3,+2,+1,0,-1,-2,-3 occupies two adjacent signed quotient bits.
+    val posHigh = digitSel(0) || digitSel(1)
+    val posLow = digitSel(0) || digitSel(2)
+    val negHigh = digitSel(5) || digitSel(6)
+    val negLow = digitSel(4) || digitSel(6)
     val nextPos = Cat(
       posIn(maskW - 3, 0),
       posHigh.asUInt,
@@ -479,17 +487,41 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   }
 
   // Two radix-4 SRT steps per iteration cycle, producing four binary
-  // quotient bits.  Every cycle is full: when targetDigits is not a multiple
-  // of four, the extra quotient bits are retained in the masks and are used
-  // by the final round/sticky logic.
-  val (sum41, carry41, pos41, neg41) =
-    srt4Step(sumReg, carryReg, posReg, negReg)
-  val (sum42, carry42, pos42, neg42) =
-    srt4Step(sum41, carry41, pos41, neg41)
-  val nextSum = sum42
-  val nextCarry = carry42
-  val nextPos = pos42
-  val nextNeg = neg42
+  // quotient bits.  The second step is evaluated speculatively for all seven
+  // first-step candidates in parallel, then the final result is selected by
+  // the first digit.  This removes the second digit-selection chain from the
+  // critical path (at the cost of seven second-step SRT4 networks).
+  // Every cycle is full: when targetDigits is not a multiple of four, the
+  // extra quotient bits are retained in the masks and used by step4.
+  val (sumCands1, carryCands1, sel1) =
+    srt4Candidates(sumReg, carryReg)
+  val posShift1 = posReg(maskW - 3, 0)
+  val negShift1 = negReg(maskW - 3, 0)
+  val firstPos = Seq(
+    Cat(posShift1, 1.U(1.W), 1.U(1.W)), // +3
+    Cat(posShift1, 1.U(1.W), 0.U(1.W)), // +2
+    Cat(posShift1, 0.U(1.W), 1.U(1.W)), // +1
+    Cat(posShift1, 0.U(1.W), 0.U(1.W)), //  0
+    Cat(posShift1, 0.U(1.W), 0.U(1.W)), // -1
+    Cat(posShift1, 0.U(1.W), 0.U(1.W)), // -2
+    Cat(posShift1, 0.U(1.W), 0.U(1.W))  // -3
+  )
+  val firstNeg = Seq(
+    Cat(negShift1, 0.U(1.W), 0.U(1.W)), // +3
+    Cat(negShift1, 0.U(1.W), 0.U(1.W)), // +2
+    Cat(negShift1, 0.U(1.W), 0.U(1.W)), // +1
+    Cat(negShift1, 0.U(1.W), 0.U(1.W)), //  0
+    Cat(negShift1, 0.U(1.W), 1.U(1.W)), // -1
+    Cat(negShift1, 1.U(1.W), 0.U(1.W)), // -2
+    Cat(negShift1, 1.U(1.W), 1.U(1.W))  // -3
+  )
+  val branches = (0 until 7).map { i =>
+    srt4Step(sumCands1(i), carryCands1(i), firstPos(i), firstNeg(i))
+  }
+  val nextSum = Mux1H(sel1, branches.map(_._1))
+  val nextCarry = Mux1H(sel1, branches.map(_._2))
+  val nextPos = Mux1H(sel1, branches.map(_._3))
+  val nextNeg = Mux1H(sel1, branches.map(_._4))
 
   // The residual registers only need to hold their value while an output
   // response is valid or an input is being awaited; both are followed by an
