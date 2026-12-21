@@ -7,18 +7,23 @@ import chisel3.experimental.prefix
 /** FDivMultiCycleV3: multi-cycle divider for normal, subnormal, zero,
   * infinity, and NaN operands, with five rounding modes.
   *
-  * V3 is the radix-4 SRT implementation following the blog.  It keeps the
-  * residual R = sum + 2 * carry in [-B, B) and produces one signed radix-4
-  * digit d in {-3,-2,-1,0,+1,+2,+3} per cycle, i.e. two quotient bits per
-  * cycle.  Digit selection uses the P-D rule: a 6-bit estimate h of
-  * zhat/W gives an interval containing z = 4R, and thresholds selected from
-  * B's top two fractional bits choose the digit.  The seven CSA update
-  * candidates are computed in parallel and selected by the one-hot digit.
+  * V3 is the radix-4 SRT implementation described in the blog.  It runs as a
+  * three-state machine using [[FDivMultiCycleIO]], executing one radix-4 SRT
+  * digit step per iteration cycle:
   *
-  * There are mBits + 2 meaningful fractional quotient digits.  When that
-  * count is odd, one extra radix-4 step still runs; the extra quotient bit is
-  * retained in the extended quotient and used by the round/sticky logic
-  * rather than discarded.
+  *   - input processing captures one Decoupled request, classifies the
+  *     operands, normalizes subnormal significands, initializes the
+  *     carry-save residual, and precomputes the P-D thresholds for B;
+  *   - quotient iteration advances one radix-4 quotient digit (two bits) and
+  *     its partial remainder per cycle.  When the total digit count mBits + 2
+  *     is odd, one extra quotient bit is generated and kept for round/sticky
+  *     selection;
+  *   - output processing normalizes, rounds, resolves flags and drives one
+  *     Valid response.
+  *
+  * Only one division is in flight at a time: `input.ready` is asserted only
+  * in the input state, and the next request can be accepted after the output
+  * cycle has completed.  NaNs are canonicalized to a positive quiet NaN.
   *
   * Flags:
   *
@@ -36,7 +41,8 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
   // ------------------------------------------------------------------
   // Radix-4 SRT division with P-D digit selection
   // ------------------------------------------------------------------
-  // A and B are normalized significands in [2^mBits, 2^(mBits+1)).
+  // A and B are the (mBits + 1)-bit significands, with
+  //   A, B in [2^mBits, 2^(mBits + 1)).
   // The residual is kept in carry-save form:
   //   R = sum + 2 * carry,   -B <= R < B.
   // For R' = 4R - dB the maximal-redundancy digit set d in {-3..3}
@@ -56,7 +62,7 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
   //   h = floor(sum / 2^(mBits-3)) + floor(carry / 2^(mBits-4))
   // The two 6-bit slices are added modulo 64, giving 0 <= z - zhat < 2W.
   // B is in [2W, 4W); its bits (mBits-1, mBits-2) select one of the three
-  // blog P-D regions [2W,2.5W), [2.5W,3W), [3W,4W).  The h thresholds for
+  // P-D ranges [2W,2.5W), [2.5W,3W), [3W,4W).  The h thresholds for
   // the boundaries from digit -3 towards +3 are precomputed from those
   // bits at the input handshake and held in registers:
   //   region 00:  -6, -4, -2, 1, 3, 5
@@ -71,7 +77,7 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
   //   carry : mBits + 2 bits (stored subset; carry bit mBits + 2 has
   //           weight 2^(mBits+3) in 2*carry and is discarded modulo the
   //           stored residual width)
-  //   pos/neg quotient masks : totalDigits + 1 bits.
+  //   pos/neg quotient masks : 2*iterCycles + 1 bits.
   //
   // The final residual and corrected remainder are computed exactly as in
   // the other multi-cycle versions: R is the low mBits+2 bits of
@@ -80,14 +86,13 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
 
   // Three control states: input decode, radix-4 SRT iterations, output
   // normalization/rounding.  There are mBits + 2 meaningful fractional
-  // digits, two per cycle.  When that count is odd, one extra radix-4 step
-  // runs; the extra quotient bit stays in the extended masks and is consumed
-  // by the round/sticky logic.
+  // digits and each iteration cycle produces two of them; when this count is
+  // odd (e.g. fp32 has 25 digits), the last cycle produces one extra quotient
+  // bit that is retained for round/sticky selection.
   val sInput :: sIterate :: sOutput :: Nil = Enum(3)
   val state = RegInit(sInput)
-  val targetDigits = fmt.mBits + 2
-  val iterCycles = (targetDigits + 1) / 2
-  val totalDigits = iterCycles * 2
+  val totalDigits = fmt.mBits + 2
+  val iterCycles = (totalDigits + 1) / 2
   val lastCycle = (iterCycles - 1).U
   val iter = RegInit(0.U(log2Ceil(iterCycles).W))
 
@@ -95,8 +100,8 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
   // masks.  Each iteration shifts one new digit into the accumulating masks.
   val sumReg = RegInit(0.U((fmt.mBits + 3).W))
   val carryReg = RegInit(0.U((fmt.mBits + 2).W))
-  val posReg = RegInit(0.U((totalDigits + 1).W))
-  val negReg = RegInit(0.U((totalDigits + 1).W))
+  val posReg = RegInit(0.U(((iterCycles * 2) + 1).W))
+  val negReg = RegInit(0.U(((iterCycles * 2) + 1).W))
   // P-D digit-selection thresholds in h = zhat/W units, precomputed once
   // per division and held across all iteration cycles.
   val thNeg2Reg = RegInit(0.S(6.W))
@@ -294,15 +299,17 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
     }
   }
 
-  /** Advance the carry-save radix-4 SRT recurrence by one digit. */
+  /** Advance the carry-save radix-4 SRT recurrence by one digit.
+    *
+    * Returns the next carry-save residual and the quotient masks after
+    * shifting in two quotient bits.
+    */
   def srt4Step(
       sumIn: UInt,
       carryIn: UInt,
       posIn: UInt,
       negIn: UInt
   ): (UInt, UInt, UInt, UInt) = {
-    val w = fmt.mBits + 3
-
     // 6-bit estimate h of zhat/W, with z = 4R and W = 2^(mBits-1).
     // h = floor(sum/2^(mBits-3)) + floor(carry/2^(mBits-4)) modulo 64.
     val sumTop = sumIn(fmt.mBits + 2, fmt.mBits - 3)
@@ -310,18 +317,18 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
     val estimate = (sumTop +& carryTop)(5, 0).asSInt
 
     // CSA update operands for R' = 4R - d*B: 4*sum, 8*carry, and -d*B.
-    val sumShift = Cat(sumIn(w - 3, 0), 0.U(2.W))
-    val sumShiftPlusOne = Cat(sumIn(w - 3, 0), 1.U(2.W))
-    val carryShift = Cat(carryIn(w - 4, 0), 0.U(3.W))
-    val bU = manBReg.pad(w)
-    val b2U = Cat(bU(w - 2, 0), 0.U(1.W))
+    val sumShift = Cat(sumIn(fmt.mBits, 0), 0.U(2.W))
+    val sumShiftPlusOne = Cat(sumIn(fmt.mBits, 0), 1.U(2.W))
+    val carryShift = Cat(carryIn(fmt.mBits - 1, 0), 0.U(3.W))
+    val bU = manBReg.pad(fmt.mBits + 3)
+    val b2U = Cat(bU(fmt.mBits + 1, 0), 0.U(1.W))
     val b3U = b3Reg
 
     // Precompute all seven CSA candidates in parallel with digit selection.
     val (sumP3, carryP3) = csa(sumShiftPlusOne, carryShift, ~b3U)
     val (sumP2, carryP2) = csa(sumShiftPlusOne, carryShift, ~b2U)
     val (sumP1, carryP1) = csa(sumShiftPlusOne, carryShift, ~bU)
-    val (sumZ, carryZ) = csa(sumShift, carryShift, 0.U(w.W))
+    val (sumZ, carryZ) = csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
     val (sumN1, carryN1) = csa(sumShift, carryShift, bU)
     val (sumN2, carryN2) = csa(sumShift, carryShift, b2U)
     val (sumN3, carryN3) = csa(sumShift, carryShift, b3U)
@@ -351,7 +358,7 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
     )
     val nextSum = Mux1H(digitSel, candidateSums)
     val nextCarry =
-      Mux1H(digitSel, candidateCarries.map(_(w - 2, 0)))
+      Mux1H(digitSel, candidateCarries.map(_(fmt.mBits + 1, 0)))
 
     // Digit +3,+2,+1,0,-1,-2,-3 occupies two adjacent signed quotient bits.
     val posHigh = digitSel(0) || digitSel(1)
@@ -359,12 +366,12 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
     val negHigh = digitSel(5) || digitSel(6)
     val negLow = digitSel(4) || digitSel(6)
     val nextPos = Cat(
-      posIn(totalDigits - 2, 0),
+      posIn(iterCycles * 2 - 2, 0),
       posHigh.asUInt,
       posLow.asUInt
     )
     val nextNeg = Cat(
-      negIn(totalDigits - 2, 0),
+      negIn(iterCycles * 2 - 2, 0),
       negHigh.asUInt,
       negLow.asUInt
     )
@@ -373,7 +380,7 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
 
   // One radix-4 SRT digit per iteration cycle, producing two quotient bits.
   // The quotient masks are always shifted by two; the extra bit generated
-  // when targetDigits is odd stays in the extended quotient for step4.
+  // when totalDigits is odd stays in the extended quotient for step4.
   val (nextSum, nextCarry, nextPos, nextNeg) =
     srt4Step(sumReg, carryReg, posReg, negReg)
 
@@ -407,8 +414,8 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
   //   pos + ~neg + (rNegative ? 0 : 1)
   val resSum = posReg + (~negReg) + (!rNegative).asUInt
   // Extended quotient includes all generated quotient bits, including the
-  // extra bit when targetDigits is odd.
-  val rawResMan = resSum(totalDigits, 0)
+  // extra bit when totalDigits is odd.
+  val rawResMan = resSum(iterCycles * 2, 0)
   // Corrected residual is zero iff finalS is 0 or -B; precompute -B in
   // the same mBits + 2 residual width and compare, avoiding a second
   // full adder after the final CPA.
@@ -422,15 +429,15 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
       // quotient lies in [1, 2). When A < B, q0 is 0, q1 is always 1,
       // and the quotient lies in (1/2, 1); drop q1 and decrement the
       // exponent by one.
-      val msb = rawResMan(totalDigits)
-      // rawResMan contains q0..q(totalDigits). The normalized mantissa consists
+      val msb = rawResMan(iterCycles * 2)
+      // rawResMan contains q0..q(iterCycles * 2). The normalized mantissa consists
       // of q1..q(mBits) when q0 == 1, or q2..q(mBits + 1) otherwise. Any
       // extra generated digits lie below the mantissa/round position and
       // are included in sticky in step4.
       val resMan = Mux(
         msb,
-        rawResMan(totalDigits - 1, totalDigits - fmt.mBits),
-        rawResMan(totalDigits - 2, totalDigits - fmt.mBits - 1)
+        rawResMan(iterCycles * 2 - 1, iterCycles * 2 - fmt.mBits),
+        rawResMan(iterCycles * 2 - 2, iterCycles * 2 - fmt.mBits - 1)
       )
       // The quotient exponent before normalization is expA - expB.
       // expDiffReg/expAdj: SInt(eBits + 2).
@@ -448,8 +455,8 @@ class FDivMultiCycleV3(val fmt: FloatFmt) extends Module {
       // quotient.  When q0 == 1 the round bit is q(mBits + 1); when q0 == 0
       // it is q(mBits + 2).  All generated quotient bits below that round
       // bit, including extra bits beyond mBits + 2, fold into sticky.
-      val roundPosQ0One = totalDigits - fmt.mBits - 1
-      val roundPosQ0Zero = totalDigits - fmt.mBits - 2
+      val roundPosQ0One = iterCycles * 2 - fmt.mBits - 1
+      val roundPosQ0Zero = iterCycles * 2 - fmt.mBits - 2
       val roundBit = Mux(
         step3.msb,
         rawResMan(roundPosQ0One),
