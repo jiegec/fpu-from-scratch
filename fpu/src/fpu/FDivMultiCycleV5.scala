@@ -7,18 +7,15 @@ import chisel3.experimental.prefix
 /** FDivMultiCycleV5: multi-cycle divider for normal, subnormal, zero,
   * infinity, and NaN operands, with five rounding modes.
   *
-  * V5 is based on V4 and executes two carry-save radix-4 SRT steps per
-  * iteration cycle, producing four binary quotient bits per cycle.  The
-  * radix-4 step is V4's carry-save implementation with signed quotient
-  * digits {-3..3} and residual R = sum + 2 * carry kept in [-B, B).
+  * V5 cascades two radix-4 SRT digit steps from FDivMultiCycleV3 per
+  * iteration cycle, producing four quotient bits per cycle.  Only the
+  * second-step digit selection is speculated for the seven first-step
+  * candidates; the second residual update is shared after both digits are
+  * chosen.  This avoids duplicating seven complete SRT4 datapaths.
   *
-  * There are mBits + 2 meaningful fractional quotient digits.  V5 always
-  * completes ceil((mBits + 2) / 4) full cycles, so when that count is not
-  * divisible by four, up to three extra quotient bits are generated.  Those
-  * bits are not discarded by taking an early partial-cycle result; they stay
-  * in the extended quotient masks, and the rounding logic finds the round
-  * bit at the original precision while accumulating all lower quotient bits
-  * plus the final residual into sticky.
+  * It always runs full cycles; when mBits + 2 is not divisible by four, the
+  * extra quotient bits stay in the extended quotient masks and are used by
+  * the round/sticky logic in the same way as V3.
   *
   * Flags:
   *
@@ -34,102 +31,60 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   val io = IO(new FDivMultiCycleIO(fmt))
 
   // ------------------------------------------------------------------
-  // Radix-2 SRT division
+  // Radix-4 SRT division with P-D digit selection
   // ------------------------------------------------------------------
   // A and B are the (mBits + 1)-bit significands, with
   //   A, B in [2^mBits, 2^(mBits + 1)).
-  // Keep a redundant residual R with
-  //   -B <= R < B.
-  // For R' = 2R - qB, the three quotient digits have overlapping
-  // legal ranges:
-  //   q = -1: 2R in [-2B, 0)  gives R' = 2R + B in [-B, B)
-  //   q =  0: 2R in [-B,  B)  gives R' = 2R     in [-B, B)
-  //   q = +1: 2R in [ 0, 2B)  gives R' = 2R - B in [-B, B)
+  // The residual is kept in carry-save form:
+  //   R = sum + 2 * carry,   -B <= R < B.
+  // For R' = 4R - dB the maximal-redundancy digit set d in {-3..3}
+  // preserves [-B, B).  A digit occupies two adjacent signed quotient bits:
+  //   +3 = pos(1,1), +2 = pos(1,0), +1 = pos(0,1), 0 = none,
+  //   -1 = neg(0,1), -2 = neg(1,0), -3 = neg(1,1).
   //
-  // Since A / B lies in (1/2, 2), the first digit (weight 1) can be
-  // peeled as q0 = +1.  Its residual is
-  //   R(0) = A - B,  which lies in (-B, B).
-  // Each iteration cycle then produces one of the remaining mBits + 2
-  // fractional digits.
+  // Update candidates use 4*sum + 8*carry:
+  //   d = +m: (4*sum + 1) + 8*carry + ~(m*B)
+  //   d = -m: 4*sum + 8*carry + m*B
+  //   d = 0 : 4*sum + 8*carry
+  // so no carry-propagating subtraction is needed; the seven 3:2 CSA
+  // candidates are generated in parallel and selected by the digit.
   //
-  // Carry-save form (no shifted carry vector):
-  //   R = sum + 2 * carry
-  // An equal-width 3:2 CSA computes
-  //   sum   = a ^ b ^ c
-  //   carry = (a & b) | (a & c) | (b & c)
-  // so a + b + c = sum + 2 * carry.  The update is a CSA over:
-  //   q = -1: (2*sum, 4*carry,  B)
-  //   q =  0: (2*sum, 4*carry,  0)
-  //   q = +1: (2*sum + 1, 4*carry, ~B)  because ~B + 1 = -B
-  // Thus no carry propagation is needed inside the loop.
+  // P-D estimate:
+  //   W = 2^(mBits - 1), z = 4R, zhat/W = h
+  //   h = floor(sum / 2^(mBits-3)) + floor(carry / 2^(mBits-4))
+  // The two 6-bit slices are added modulo 64, giving 0 <= z - zhat < 2W.
+  // B is in [2W, 4W); its bits (mBits-1, mBits-2) select one of the three
+  // P-D ranges [2W,2.5W), [2.5W,3W), [3W,4W).  The h thresholds for
+  // the boundaries from digit -3 towards +3 are precomputed from those
+  // bits at the input handshake and held in registers:
+  //   region 00:  -6, -4, -2, 1, 3, 5
+  //   region 01:  -7, -5, -2, 1, 4, 6
+  //   region 1x:  -9, -6, -2, 1, 5, 8
+  // Comparing h against these six thresholds gives monotonic
+  // "digit >= boundary" flags, from which the 7-way one-hot digit and its
+  // two quotient-mask bits are formed.
   //
   // Widths:
-  //   true residual R : mBits + 2 bits (since -B <= R < B and
-  //                     B < 2^(mBits + 1)).
-  //   sum             : mBits + 3 bits.
-  //   carry           : mBits + 2 bits (stored subset).
-  // CSA returns sum and carry both at the operand width mBits + 3.
-  // The highest bit read from sum is mBits + 2 (its 4-bit estimate
-  // slice); the highest bit read from carry is mBits + 1 (its 4-bit
-  // estimate slice).  Carry bit mBits + 2 has weight 2^(mBits + 3)
-  // in 2*carry, so discarding it preserves R modulo 2^(mBits + 3).
-  // Updates are bitwise CSA and left shifts, so bits above mBits + 2
-  // cannot affect any bit used below.  The iteration registers store raw
-  // two's-complement bit patterns as UInt; signed interpretation is
-  // only applied to the 4-bit estimate and the final residual slice.
+  //   sum   : mBits + 3 bits
+  //   carry : mBits + 2 bits (stored subset; carry bit mBits + 2 has
+  //           weight 2^(mBits+3) in 2*carry and is discarded modulo the
+  //           stored residual width)
+  //   pos/neg quotient masks : 4*iterCycles + 1 bits.
   //
-  // High-bit digit selection:
-  //   u = 2^(mBits - 1)
-  //   sumTop   = sum[mBits + 2 : mBits - 1]
-  //            = low 4 bits of floor(sum / u)
-  //   carryTop = carry[mBits + 1 : mBits - 2]
-  //            = low 4 bits of floor(2 * carry / u)
-  // Let TS = floor(sum / u) + floor(2 * carry / u) be the untruncated
-  // estimate.  Each floor loses less than one unit, so
-  //   0 <= R / u - TS < 2.
-  // Because -B <= R < B and B < 2^(mBits + 1),
-  //   R / u in (-4, 4),  hence TS in (-6, 4),
-  // which fits in signed 4 bits.  Adding the two raw 4-bit slices
-  // modulo 16 therefore yields the exact signed TS (modulo-16
-  // wraparound of the components changes the floors by multiples of
-  // 16 for sum and 32 for carry, which vanish modulo 16).
-  //
-  // Digit choice from TS:
-  //   TS >= 0  -> q = +1, because R / u >= 0 so R >= 0;
-  //   TS < -1  -> q = -1, because TS <= -2 and R / u < TS + 2 <= 0;
-  //   TS = -1  -> q =  0, because R / u in [-1, 1), while q = 0 is
-  //               legal for |R| < B/2, i.e. |R / u| < B / 2^mBits,
-  //               and B >= 2^mBits makes that bound at least 1.
-  // These choices preserve -B <= R < B.
-  //
-  // Quotient digits:
-  //   q0 = +1 is index 0; indices 1..mBits+2 are the fractional
-  //   signed digits.  posReg - negReg is their signed-digit value,
-  //   with q0 at bit mBits + 2.  The final residual sign supplies
-  //   the borrow:
-  //     floor(Q * 2^(mBits + 2))
-  //       = posBits - negBits - (finalR < 0)
-  //       = posBits + ~negBits + (finalR >= 0)
-  //   which is one N-bit addition.
-  //
-  // Final residual and sticky:
-  //   R = sum + 2*carry fits in mBits + 2 signed bits, so the final
-  //   residual is the low mBits + 2 bits of
-  //     sum[mBits + 1 : 0] + (carry[mBits : 0] << 1).
-  //   The corrected remainder is zero iff finalR is 0 or -B, so
-  //   compare finalR against 0 and -B without another adder.
+  // The final residual and corrected remainder are computed exactly as in
+  // the other multi-cycle versions: R is the low mBits+2 bits of
+  // sum[mBits+1:0] + (carry[mBits:0] << 1), and the corrected remainder is
+  // zero iff that value is 0 or -B.
 
   // Three control states: input decode, two-step radix-4 SRT iterations,
   // output normalization/rounding.  There are mBits + 2 meaningful
-  // fractional digits.  V5 always runs ceil((mBits + 2) / 4) complete
-  // cycles; extra digits (0..3) remain in the extended quotient masks and are
-  // consumed by the round/sticky logic instead of being cut off early.
+  // fractional digits and each iteration cycle produces four of them; when
+  // this count is not divisible by four, the extra quotient bits are retained
+  // for round/sticky selection.
   val sInput :: sIterate :: sOutput :: Nil = Enum(3)
   val state = RegInit(sInput)
-  val targetDigits = fmt.mBits + 2
-  val iterCycles = (targetDigits + 3) / 4
-  val totalDigits = iterCycles * 4
-  val maskW = totalDigits + 1
+  val totalDigits = fmt.mBits + 2
+  val iterCycles = (totalDigits + 3) / 4
   val lastCycle = (iterCycles - 1).U
   val iter = RegInit(0.U(log2Ceil(iterCycles).W))
 
@@ -137,13 +92,16 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   // masks.  Each iteration shifts one new digit into the accumulating masks.
   val sumReg = RegInit(0.U((fmt.mBits + 3).W))
   val carryReg = RegInit(0.U((fmt.mBits + 2).W))
-  val posReg = RegInit(0.U(maskW.W))
-  val negReg = RegInit(0.U(maskW.W))
-  // Radix-4 digit-selection thresholds, precomputed once per division and
-  // held across all iteration cycles.
-  val thUp1Reg = RegInit(0.U(5.W))
-  val thUp3Reg = RegInit(0.U(5.W))
-  val thUp5Reg = RegInit(0.U(5.W))
+  val posReg = RegInit(0.U(((iterCycles * 4) + 1).W))
+  val negReg = RegInit(0.U(((iterCycles * 4) + 1).W))
+  // P-D digit-selection thresholds in h = zhat/W units, precomputed once
+  // per division and held across all iteration cycles.
+  val thNeg2Reg = RegInit(0.S(6.W))
+  val thNeg1Reg = RegInit(0.S(6.W))
+  val th0Reg = RegInit(0.S(6.W))
+  val th1Reg = RegInit(0.S(6.W))
+  val th2Reg = RegInit(0.S(6.W))
+  val th3Reg = RegInit(0.S(6.W))
 
   // Operand metadata retained across the iterative state.
   val manBReg = RegInit(0.U((fmt.mBits + 1).W))
@@ -258,27 +216,56 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   val initB3 = ((initB << 1) + initB)(fmt.mBits + 2, 0)
   val expDiff = step1.expAActual -& step1.expBActual
 
-  // The radix-4 digit boundaries are at 8R = m*B for m = 1, 3, 5.
-  // With v = 2^(mBits - 4) and TS estimating R/v, the boundaries in
-  // integer-estimate units are t = ceil(m*B/(8v)) = ceil(m*bFix/32), where
-  // bFix = floor(4B/v) is the top 7 bits of the normalized significand B
-  // (64..127).  The estimate error is at most one unit, while the digit
-  // overlap margin is B/(8v) >= 2 units, so these thresholds are exact.
-  val bFixIn = step1.manBActual(fmt.mBits, fmt.mBits - 6)
-  val bFixWide = bFixIn.pad(11)
-  val b3In = (bFixWide << 1) + bFixWide
-  val b5In = (bFixWide << 2) + bFixWide
-  val t1In = bFixIn(6, 5).pad(3) + bFixIn(4, 0).orR.asUInt
-  val t3In = b3In(9, 5) + b3In(4, 0).orR.asUInt
-  val t5In = b5In(9, 5) + b5In(4, 0).orR.asUInt
+  // Select the P-D threshold set from B's two fractional bits.  The six
+  // thresholds are the h boundaries for choosing a digit >= -2, -1, 0, 1, 2
+  // and 3 respectively.
+  val bTop1 = step1.manBActual(fmt.mBits - 1)
+  val bTop2 = step1.manBActual(fmt.mBits - 2)
+  val thNeg2In = Wire(SInt(6.W))
+  val thNeg1In = Wire(SInt(6.W))
+  val th0In = Wire(SInt(6.W))
+  val th1In = Wire(SInt(6.W))
+  val th2In = Wire(SInt(6.W))
+  val th3In = Wire(SInt(6.W))
+  when(!bTop1 && !bTop2) {
+    // Top fractional bits 00: B/W in [2, 2.5).
+    // Thresholds: -6, -4, -2, 1, 3, 5.
+    thNeg2In := (-6).S.pad(6)
+    thNeg1In := (-4).S.pad(6)
+    th0In := (-2).S.pad(6)
+    th1In := (1).S.pad(6)
+    th2In := (3).S.pad(6)
+    th3In := (5).S.pad(6)
+  }.elsewhen(!bTop1 && bTop2) {
+    // Top fractional bits 01: B/W in [2.5, 3).
+    // Thresholds: -7, -5, -2, 1, 4, 6.
+    thNeg2In := (-7).S.pad(6)
+    thNeg1In := (-5).S.pad(6)
+    th0In := (-2).S.pad(6)
+    th1In := (1).S.pad(6)
+    th2In := (4).S.pad(6)
+    th3In := (6).S.pad(6)
+  }.otherwise {
+    // Top fractional bits 1x: B/W in [3, 4).
+    // Thresholds: -9, -6, -2, 1, 5, 8.
+    thNeg2In := (-9).S.pad(6)
+    thNeg1In := (-6).S.pad(6)
+    th0In := (-2).S.pad(6)
+    th1In := (1).S.pad(6)
+    th2In := (5).S.pad(6)
+    th3In := (8).S.pad(6)
+  }
 
   // Handshake completes in the input state: latch the decoded metadata and
   // initialize R(0), the signed-digit accumulators (q0 = +1) and the counter.
   io.input.ready := state === sInput
-  val loadInput = state === sInput && io.input.valid
 
   when(state === sInput) {
     when(io.input.valid) {
+      sumReg := initSum
+      carryReg := initCarry(fmt.mBits + 1, 0)
+      posReg := 1.U
+      negReg := 0.U
       manBReg := step1.manBActual
       b3Reg := initB3
       expDiffReg := expDiff
@@ -294,246 +281,140 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
       isSNaNAReg := step1.isSNaNA
       isSNaNBReg := step1.isSNaNB
       iter := 0.U
-      // Store t-1 (1..19, fits 5 bits).  The same threshold serves the
-      // positive side (TS >= t-1) and, via the inverted low bits, the
-      // negative side (TS >= -t  <=>  ~low6(TS) <= t-1).
-      thUp1Reg := (t1In - 1.U).pad(5)
-      thUp3Reg := (t3In - 1.U).pad(5)
-      thUp5Reg := (t5In - 1.U).pad(5)
+      thNeg2Reg := thNeg2In
+      thNeg1Reg := thNeg1In
+      th0Reg := th0In
+      th1Reg := th1In
+      th2Reg := th2In
+      th3Reg := th3In
       state := sIterate
     }
   }
 
-  // The high-bit estimate chooses q in {-1, 0, +1}; the carry-save residual
-  // is updated in parallel for all three candidates and selected by the
-  // digit.
-  val bUInt = manBReg.pad(fmt.mBits + 3)
-  val negBUInt = ~bUInt
+  /** Return the one-hot radix-4 digit for a carry-save residual. */
+  def srt4DigitSelect(sumIn: UInt, carryIn: UInt): UInt = {
+    // 6-bit estimate h of zhat/W, with z = 4R and W = 2^(mBits-1).
+    val sumTop = sumIn(fmt.mBits + 2, fmt.mBits - 3)
+    val carryTop = carryIn(fmt.mBits + 1, fmt.mBits - 4)
+    val estimate = (sumTop +& carryTop)(5, 0).asSInt
 
-  /** Advance the radix-2 SRT recurrence by one digit.
-    *
-    * Returns the next carry-save residual and the quotient masks after
-    * shifting in one digit.
-    */
-  def srtStep(
-      sumIn: UInt,
-      carryIn: UInt,
-      posIn: UInt,
-      negIn: UInt
-  ): (UInt, UInt, UInt, UInt) = {
-    // Operands to the update CSA: 2*sum + 4*carry - qB.
-    val sumShift = Cat(sumIn(fmt.mBits + 1, 0), 0.U(1.W))
-    val carryShift = Cat(carryIn(fmt.mBits, 0), 0.U(2.W))
-    // Raw 4-bit slices for the high-bit estimate.
-    val sumTop = sumIn(fmt.mBits + 2, fmt.mBits - 1)
-    val carryTop = carryIn(fmt.mBits + 1, fmt.mBits - 2)
-    // Low 4 bits of the two floor values.  Their sum modulo 16 is
-    // the signed 4-bit TS described above.
-    val estimate = (sumTop +& carryTop)(3, 0).asSInt
-    // Precompute all three CSA candidates in parallel with digit
-    // selection.  For q = +1, add 1 to the shifted sum and use ~B,
-    // since (2 * sum + 1) + 4 * carry + ~B = 2R - B.
-    val sumShiftPlusOne = Cat(sumIn(fmt.mBits + 1, 0), 1.U(1.W))
-    val (sumPos, carryPos) = csa(sumShiftPlusOne, carryShift, negBUInt)
-    val (sumNeg, carryNeg) = csa(sumShift, carryShift, bUInt)
-    val (sumZero, carryZero) =
-      csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
-    val digitPositive = estimate >= 0.S
-    val digitNegative = estimate < -1.S
-    // q = +1 / -1 / 0
-    val nextSum = Mux(
-      digitPositive, sumPos,
-      Mux(digitNegative, sumNeg, sumZero)
+    val geNeg2 = estimate >= thNeg2Reg
+    val geNeg1 = estimate >= thNeg1Reg
+    val ge0 = estimate >= th0Reg
+    val ge1 = estimate >= th1Reg
+    val ge2 = estimate >= th2Reg
+    val ge3 = estimate >= th3Reg
+    Cat(
+      !geNeg2,
+      geNeg2 && !geNeg1,
+      geNeg1 && !ge0,
+      ge0 && !ge1,
+      ge1 && !ge2,
+      ge2 && !ge3,
+      ge3
     )
-    val nextCarry = Mux(
-      digitPositive, carryPos(fmt.mBits + 1, 0),
-      Mux(
-        digitNegative,
-        carryNeg(fmt.mBits + 1, 0),
-        carryZero(fmt.mBits + 1, 0)
-      )
-    )
-    // Append this digit to the signed-digit quotient masks.  Starting with
-    // q0 = +1 in posReg, shifting left places q0 at bit mBits + 2 after
-    // all mBits + 2 digits.
-    val nextPos = Cat(posIn(fmt.mBits + 1, 0), digitPositive.asUInt)
-    val nextNeg = Cat(negIn(fmt.mBits + 1, 0), digitNegative.asUInt)
-    (nextSum, nextCarry, nextPos, nextNeg)
   }
 
-  /** Compute the seven parallel carry-save radix-4 candidates and their
-    * one-hot digit selection for one SRT4 step.
-    *
-    * The returned candidate order is +3,+2,+1,0,-1,-2,-3.  The caller may
-    * either select immediately (srt4Step) or feed every candidate into a
-    * speculative next step.
-    */
+  /** Compute the seven parallel CSA candidate updates for one radix-4 step. */
   def srt4Candidates(
       sumIn: UInt,
       carryIn: UInt
-  ): (Seq[UInt], Seq[UInt], Seq[Bool]) = {
-    val w = fmt.mBits + 3
-    val vBit = fmt.mBits - 4
-
-    // High-slice estimate: TS is floor(R/v) or floor(R/v)-1, so n = TS + 1
-    // approximates R/v with error at most one unit.  The thresholds
-    // thUp<th> = ceil(m*bFix/32)-1 and thDn<th> = -ceil(m*bFix/32) are the
-    // radix-4 digit boundaries in estimate units, precomputed once per
-    // division in the input state.
-    val sumTop = sumIn(w - 1, vBit)
-    val carryTop = carryIn(w - 2, vBit - 1)
-    val estimate = (sumTop +& carryTop)(6, 0).asSInt
-
-    // CSA update operands for R' = 4R - d*B: 4*sum, 8*carry, and -d*B.
-    val sumShift = Cat(sumIn(w - 3, 0), 0.U(2.W))
-    val carryShift = Cat(carryIn(w - 4, 0), 0.U(3.W))
-    val bU = manBReg.pad(w)
-    val b2U = Cat(bU(w - 2, 0), 0.U(1.W))
+  ): (Seq[UInt], Seq[UInt]) = {
+    val sumShift = Cat(sumIn(fmt.mBits, 0), 0.U(2.W))
+    val sumShiftPlusOne = Cat(sumIn(fmt.mBits, 0), 1.U(2.W))
+    val carryShift = Cat(carryIn(fmt.mBits - 1, 0), 0.U(3.W))
+    val bU = manBReg.pad(fmt.mBits + 3)
+    val b2U = Cat(bU(fmt.mBits + 1, 0), 0.U(1.W))
     val b3U = b3Reg
 
-    // Share a^b and a&b across the seven CSA candidates:
-    // csa(a, b, c) has sum = (a^b)^c and carry = (a&b) | ((a^b)&c).
-    // Note sumShiftPlusOne differs from sumShift only in bit 0 (whose value
-    // is 0), and carryShift has its low 3 bits zero, so the positive and
-    // base candidates share both p and g.
-    val pBase = sumShift ^ carryShift
-    val gBase = sumShift & carryShift
-    val pPlus = pBase ^ 1.U(w.W)
-    val nP3 = ~b3U
-    val nP2 = ~b2U
-    val nP1 = ~bU
-    val sumP3 = pPlus ^ nP3
-    val carryP3 = gBase | (pPlus & nP3)
-    val sumP2 = pPlus ^ nP2
-    val carryP2 = gBase | (pPlus & nP2)
-    val sumP1 = pPlus ^ nP1
-    val carryP1 = gBase | (pPlus & nP1)
-    val sumZ = pBase
-    val carryZ = gBase
-    val sumN1 = pBase ^ bU
-    val carryN1 = gBase | (pBase & bU)
-    val sumN2 = pBase ^ b2U
-    val carryN2 = gBase | (pBase & b2U)
-    val sumN3 = pBase ^ b3U
-    val carryN3 = gBase | (pBase & b3U)
+    val (sumP3, carryP3) = csa(sumShiftPlusOne, carryShift, ~b3U)
+    val (sumP2, carryP2) = csa(sumShiftPlusOne, carryShift, ~b2U)
+    val (sumP1, carryP1) = csa(sumShiftPlusOne, carryShift, ~bU)
+    val (sumZ, carryZ) = csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
+    val (sumN1, carryN1) = csa(sumShift, carryShift, bU)
+    val (sumN2, carryN2) = csa(sumShift, carryShift, b2U)
+    val (sumN3, carryN3) = csa(sumShift, carryShift, b3U)
 
-    // Digit thresholds: 8R against +/-B, +/-3B and +/-5B.
-    // Signed 7-bit comparisons become 5-bit unsigned comparisons plus sign
-    // and high-bit guards: positive thresholds require sign = 0; negative
-    // thresholds hold automatically when sign = 0.
-    val estU = estimate.asUInt
-    val estNeg = estU(6)
-    val estMag = estU(5, 0)
-    val invMag = ~estMag
-    val geB =
-      !estNeg && (estMag(5) || estMag(4, 0) >= thUp1Reg)
-    val ge3B =
-      !estNeg && (estMag(5) || estMag(4, 0) >= thUp3Reg)
-    val ge5B =
-      !estNeg && (estMag(5) || estMag(4, 0) >= thUp5Reg)
-    val gtNegB =
-      !estNeg || (!invMag(5) && invMag(4, 0) <= thUp1Reg)
-    val gtNeg3B =
-      !estNeg || (!invMag(5) && invMag(4, 0) <= thUp3Reg)
-    val gtNeg5B =
-      !estNeg || (!invMag(5) && invMag(4, 0) <= thUp5Reg)
-
-    val digitSel = Seq(
-      ge5B,
-      ge3B && !ge5B,
-      geB && !ge3B,
-      gtNegB && !geB,
-      gtNeg3B && !gtNegB,
-      gtNeg5B && !gtNeg3B,
-      !gtNeg5B
-    )
     val candidateSums = Seq(sumP3, sumP2, sumP1, sumZ, sumN1, sumN2, sumN3)
     val candidateCarries = Seq(
       carryP3, carryP2, carryP1, carryZ, carryN1, carryN2, carryN3
     )
-    (candidateSums, candidateCarries, digitSel)
+    (candidateSums, candidateCarries)
   }
 
-  /** Advance the carry-save radix-4 SRT recurrence by one digit. */
-  def srt4Step(
+  /** Apply one selected radix-4 digit to the carry-save residual. */
+  def srt4Update(
       sumIn: UInt,
       carryIn: UInt,
-      posIn: UInt,
-      negIn: UInt
-  ): (UInt, UInt, UInt, UInt) = {
-    val w = fmt.mBits + 3
-    val (candidateSums, candidateCarries, digitSel) =
-      srt4Candidates(sumIn, carryIn)
-    val nextSum = Mux1H(digitSel, candidateSums)
-    val nextCarry =
-      Mux1H(digitSel, candidateCarries.map(_(w - 2, 0)))
+      digitSel: UInt
+  ): (UInt, UInt) = {
+    val sumShift = Cat(sumIn(fmt.mBits, 0), 0.U(2.W))
+    val sumShiftPlusOne = Cat(sumIn(fmt.mBits, 0), 1.U(2.W))
+    val carryShift = Cat(carryIn(fmt.mBits - 1, 0), 0.U(3.W))
+    val bU = manBReg.pad(fmt.mBits + 3)
+    val b2U = Cat(bU(fmt.mBits + 1, 0), 0.U(1.W))
+    val b3U = b3Reg
 
-    // Digit +3,+2,+1,0,-1,-2,-3 occupies two adjacent signed quotient bits.
-    val posHigh = digitSel(0) || digitSel(1)
-    val posLow = digitSel(0) || digitSel(2)
-    val negHigh = digitSel(5) || digitSel(6)
-    val negLow = digitSel(4) || digitSel(6)
-    val nextPos = Cat(
-      posIn(maskW - 3, 0),
-      posHigh.asUInt,
-      posLow.asUInt
+    // Positive digits add 1 to 4*sum and use the complement of m*B;
+    // non-positive digits use 4*sum and the selected multiple directly.
+    val sumOperand = Mux(
+      digitSel(0) || digitSel(1) || digitSel(2),
+      sumShiftPlusOne,
+      sumShift
     )
-    val nextNeg = Cat(
-      negIn(maskW - 3, 0),
-      negHigh.asUInt,
-      negLow.asUInt
+    val cOperand = Mux1H(
+      (0 until 7).map(i => digitSel(i)),
+      Seq(~b3U, ~b2U, ~bU, 0.U((fmt.mBits + 3).W), bU, b2U, b3U)
     )
-    (nextSum, nextCarry, nextPos, nextNeg)
+    val (nextSum, nextCarry) = csa(sumOperand, carryShift, cOperand)
+    (nextSum, nextCarry(fmt.mBits + 1, 0))
   }
 
-  // Two radix-4 SRT steps per iteration cycle, producing four binary
-  // quotient bits.  The second step is evaluated speculatively for all seven
-  // first-step candidates in parallel, then the final result is selected by
-  // the first digit.  This removes the second digit-selection chain from the
-  // critical path (at the cost of seven second-step SRT4 networks).
-  // Every cycle is full: when targetDigits is not a multiple of four, the
-  // extra quotient bits are retained in the masks and used by step4.
-  val (sumCands1, carryCands1, sel1) =
-    srt4Candidates(sumReg, carryReg)
-  val posShift1 = posReg(maskW - 3, 0)
-  val negShift1 = negReg(maskW - 3, 0)
-  val firstPos = Seq(
-    Cat(posShift1, 1.U(1.W), 1.U(1.W)), // +3
-    Cat(posShift1, 1.U(1.W), 0.U(1.W)), // +2
-    Cat(posShift1, 0.U(1.W), 1.U(1.W)), // +1
-    Cat(posShift1, 0.U(1.W), 0.U(1.W)), //  0
-    Cat(posShift1, 0.U(1.W), 0.U(1.W)), // -1
-    Cat(posShift1, 0.U(1.W), 0.U(1.W)), // -2
-    Cat(posShift1, 0.U(1.W), 0.U(1.W))  // -3
-  )
-  val firstNeg = Seq(
-    Cat(negShift1, 0.U(1.W), 0.U(1.W)), // +3
-    Cat(negShift1, 0.U(1.W), 0.U(1.W)), // +2
-    Cat(negShift1, 0.U(1.W), 0.U(1.W)), // +1
-    Cat(negShift1, 0.U(1.W), 0.U(1.W)), //  0
-    Cat(negShift1, 0.U(1.W), 1.U(1.W)), // -1
-    Cat(negShift1, 1.U(1.W), 0.U(1.W)), // -2
-    Cat(negShift1, 1.U(1.W), 1.U(1.W))  // -3
-  )
-  val branches = (0 until 7).map { i =>
-    srt4Step(sumCands1(i), carryCands1(i), firstPos(i), firstNeg(i))
+  // Two radix-4 SRT steps per cycle, producing four quotient bits.  The
+  // second-stage digit selection is evaluated for all seven first-stage
+  // candidates; the final second digit and first residual are selected with
+  // the first one-hot digit, then one shared CSA performs the second update.
+  val sel1 = srt4DigitSelect(sumReg, carryReg)
+  val (sumCands1, carryCands1) = srt4Candidates(sumReg, carryReg)
+  val sel2Candidates = (0 until 7).map { i =>
+    srt4DigitSelect(sumCands1(i), carryCands1(i))
   }
-  val nextSum = Mux1H(sel1, branches.map(_._1))
-  val nextCarry = Mux1H(sel1, branches.map(_._2))
-  val nextPos = Mux1H(sel1, branches.map(_._3))
-  val nextNeg = Mux1H(sel1, branches.map(_._4))
+  val sel1Bits = (0 until 7).map(i => sel1(i))
+  val sel2 = Mux1H(sel1Bits, sel2Candidates)
+  val selectedSum1 = Mux1H(sel1Bits, sumCands1)
+  val selectedCarry1 = Mux1H(sel1Bits, carryCands1)
+  val (nextSum, nextCarry) =
+    srt4Update(selectedSum1, selectedCarry1, sel2)
 
-  // The residual registers only need to hold their value while an output
-  // response is valid or an input is being awaited; both are followed by an
-  // input handshake that reloads R(0).  Updating them every cycle selects
-  // between init and next with a single mux (no per-register clock-enable),
-  // keeping the iteration path out of an extra state-enable gate.
-  sumReg := Mux(loadInput, initSum, nextSum)
-  carryReg := Mux(loadInput, initCarry(fmt.mBits + 1, 0), nextCarry)
-  posReg := Mux(loadInput, 1.U, nextPos)
-  negReg := Mux(loadInput, 0.U, nextNeg)
+  // Append both radix-4 digits (four quotient bits) to the signed masks.
+  val posHigh1 = sel1(0) || sel1(1)
+  val posLow1 = sel1(0) || sel1(2)
+  val negHigh1 = sel1(5) || sel1(6)
+  val negLow1 = sel1(4) || sel1(6)
+  val posHigh2 = sel2(0) || sel2(1)
+  val posLow2 = sel2(0) || sel2(2)
+  val negHigh2 = sel2(5) || sel2(6)
+  val negLow2 = sel2(4) || sel2(6)
+  val nextPos = Cat(
+    posReg(iterCycles * 4 - 4, 0),
+    posHigh1.asUInt,
+    posLow1.asUInt,
+    posHigh2.asUInt,
+    posLow2.asUInt
+  )
+  val nextNeg = Cat(
+    negReg(iterCycles * 4 - 4, 0),
+    negHigh1.asUInt,
+    negLow1.asUInt,
+    negHigh2.asUInt,
+    negLow2.asUInt
+  )
 
   when(state === sIterate) {
+    sumReg := nextSum
+    carryReg := nextCarry
+    posReg := nextPos
+    negReg := nextNeg
     when(iter === lastCycle) {
       state := sOutput
     }.otherwise {
@@ -559,8 +440,8 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   //   pos + ~neg + (rNegative ? 0 : 1)
   val resSum = posReg + (~negReg) + (!rNegative).asUInt
   // Extended quotient includes all generated quotient bits, including the
-  // extra bits when targetDigits is not divisible by four.
-  val rawQ = resSum(totalDigits, 0)
+  // extra bits when totalDigits is not divisible by four.
+  val rawResMan = resSum(iterCycles * 4, 0)
   // Corrected residual is zero iff finalS is 0 or -B; precompute -B in
   // the same mBits + 2 residual width and compare, avoiding a second
   // full adder after the final CPA.
@@ -574,15 +455,15 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
       // quotient lies in [1, 2). When A < B, q0 is 0, q1 is always 1,
       // and the quotient lies in (1/2, 1); drop q1 and decrement the
       // exponent by one.
-      val msb = rawQ(totalDigits)
-      // rawQ contains q0..q(totalDigits). The normalized mantissa consists
+      val msb = rawResMan(iterCycles * 4)
+      // rawResMan contains q0..q(iterCycles * 4). The normalized mantissa consists
       // of q1..q(mBits) when q0 == 1, or q2..q(mBits + 1) otherwise. Any
       // extra generated digits lie below the mantissa/round position and
       // are included in sticky in step4.
       val resMan = Mux(
         msb,
-        rawQ(totalDigits - 1, totalDigits - fmt.mBits),
-        rawQ(totalDigits - 2, totalDigits - fmt.mBits - 1)
+        rawResMan(iterCycles * 4 - 1, iterCycles * 4 - fmt.mBits),
+        rawResMan(iterCycles * 4 - 2, iterCycles * 4 - fmt.mBits - 1)
       )
       // The quotient exponent before normalization is expA - expB.
       // expDiffReg/expAdj: SInt(eBits + 2).
@@ -600,20 +481,19 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
       // quotient.  When q0 == 1 the round bit is q(mBits + 1); when q0 == 0
       // it is q(mBits + 2).  All generated quotient bits below that round
       // bit, including extra bits beyond mBits + 2, fold into sticky.
-      val roundPosQ0One = totalDigits - fmt.mBits - 1
-      val roundPosQ0Zero = totalDigits - fmt.mBits - 2
+      val roundPosQ0One = iterCycles * 4 - fmt.mBits - 1
+      val roundPosQ0Zero = iterCycles * 4 - fmt.mBits - 2
       val roundBit = Mux(
         step3.msb,
-        rawQ(roundPosQ0One),
-        rawQ(roundPosQ0Zero)
+        rawResMan(roundPosQ0One),
+        rawResMan(roundPosQ0Zero)
       )
-      val stickyBelowRound = Mux(
+      val stickyBit = Mux(
         step3.msb,
-        rawQ(roundPosQ0One - 1, 0).orR,
-        if (roundPosQ0Zero == 0) false.B
-        else rawQ(roundPosQ0Zero - 1, 0).orR
+        rawResMan(roundPosQ0One - 1, 0).orR || remainderNonZero,
+        (if (roundPosQ0Zero == 0) false.B
+         else rawResMan(roundPosQ0Zero - 1, 0).orR) || remainderNonZero
       )
-      val stickyBit = stickyBelowRound || remainderNonZero
 
       // If the exact quotient is below the normal range, shift the mantissa
       // right to align it to the subnormal quantum and derive new
