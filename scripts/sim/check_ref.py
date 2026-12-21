@@ -906,6 +906,12 @@ def main():
     all_versions = sorted(VERSIONS, key=version_key)
     ap.add_argument("--version", default="all",
                     help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
+    ap.add_argument(
+        "--family",
+        choices=sorted({root_family(split_version(v)[0]) for v in VERSIONS}),
+        default=None,
+        help="only test versions in this family (default: all)",
+    )
     ap.add_argument("--format", choices=["all"] + list(ref.FMTS), default="all")
     ap.add_argument(
         "--random",
@@ -952,6 +958,13 @@ def main():
     print("reference model self-test: OK")
 
     versions = list(VERSIONS) if args.version == "all" else [args.version]
+    if args.family:
+        versions = [
+            v for v in versions
+            if root_family(split_version(v)[0]) == args.family
+        ]
+        if not versions:
+            ap.error(f"no versions in family {args.family}")
     formats = list(ref.FMTS) if args.format == "all" else [args.format]
 
     jobs = []

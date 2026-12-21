@@ -166,7 +166,7 @@ def run_dc_one(version, fmt, args, cells):
     if multi_cycle:
         sim_args = [
             str(exe), "0", "5", str(work / "vec.bin"),
-            str(work / "res.bin"), "0", "1",
+            str(work / "res.bin"), "1", "1",
         ]
     else:
         sim_args = [
