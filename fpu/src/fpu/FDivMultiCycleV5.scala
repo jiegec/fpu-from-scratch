@@ -48,8 +48,9 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
   //   d = +m: (4*sum + 1) + 8*carry + ~(m*B)
   //   d = -m: 4*sum + 8*carry + m*B
   //   d = 0 : 4*sum + 8*carry
-  // so no carry-propagating subtraction is needed; the seven 3:2 CSA
-  // candidates are generated in parallel and selected by the digit.
+  // so no carry-propagating subtraction is needed.  The speculative control
+  // path forms seven narrow candidate windows only to feed the second-stage
+  // digit selectors; the datapath applies the selected digit once per step.
   //
   // P-D estimate:
   //   W = 2^(mBits - 1), z = 4R, zhat/W = h
