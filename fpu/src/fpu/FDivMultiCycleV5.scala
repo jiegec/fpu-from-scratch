@@ -7,11 +7,13 @@ import chisel3.experimental.prefix
 /** FDivMultiCycleV5: multi-cycle divider for normal, subnormal, zero,
   * infinity, and NaN operands, with five rounding modes.
   *
-  * V5 cascades two radix-4 SRT digit steps from FDivMultiCycleV3 per
-  * iteration cycle, producing four quotient bits per cycle.  Only the
-  * second-step digit selection is speculated for the seven first-step
-  * candidates; the second residual update is shared after both digits are
-  * chosen.  This avoids duplicating seven complete SRT4 datapaths.
+  * V5 implements the Figure-3 style overlapped quotient selection using the
+  * radix-4 SRT digit step from FDivMultiCycleV3.  Two radix-4 SRT digit
+  * steps are executed per cycle, producing four quotient bits.  The
+  * speculative first-stage candidate CSAs are narrowed to the bits needed by
+  * the second-stage digit selectors; the datapath performs the actual
+  * first-step update once with the selected first digit, then the second-step
+  * update once with the selected second digit.
   *
   * It always runs full cycles; when mBits + 2 is not divisible by four, the
   * extra quotient bits stay in the extended quotient masks and are used by
@@ -291,11 +293,9 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
     }
   }
 
-  /** Return the one-hot radix-4 digit for a carry-save residual. */
-  def srt4DigitSelect(sumIn: UInt, carryIn: UInt): UInt = {
+  /** Return the one-hot radix-4 digit from six-bit sum/carry top slices. */
+  def srt4DigitSelectFromTops(sumTop: UInt, carryTop: UInt): UInt = {
     // 6-bit estimate h of zhat/W, with z = 4R and W = 2^(mBits-1).
-    val sumTop = sumIn(fmt.mBits + 2, fmt.mBits - 3)
-    val carryTop = carryIn(fmt.mBits + 1, fmt.mBits - 4)
     val estimate = (sumTop +& carryTop)(5, 0).asSInt
 
     val geNeg2 = estimate >= thNeg2Reg
@@ -315,31 +315,57 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
     )
   }
 
-  /** Compute the seven parallel CSA candidate updates for one radix-4 step. */
-  def srt4Candidates(
+  /** Return the six-bit top slices used by the next radix-4 digit selector. */
+  def srt4DigitSelect(sumIn: UInt, carryIn: UInt): UInt = {
+    srt4DigitSelectFromTops(
+      sumIn(fmt.mBits + 2, fmt.mBits - 3),
+      carryIn(fmt.mBits + 1, fmt.mBits - 4)
+    )
+  }
+
+  /** Compute the narrow top windows of the seven speculative CSA candidates.
+    *
+    * Only the bits needed by the second-stage digit selectors are generated:
+    * the selector itself takes six sum bits and six carry bits, but those
+    * slices are offset by one bit position because R = sum + 2*carry.  The
+    * selector uses sum[W-1:W-6] and carry[W-2:W-7], so their union is a
+    * seven-bit window; the second selector consumes sum[6:1] and carry[5:0]
+    * of that window.  The low datapath bits are not duplicated.
+    */
+  def srt4CandidateTops(
       sumIn: UInt,
       carryIn: UInt
-  ): (Seq[UInt], Seq[UInt]) = {
-    val sumShift = Cat(sumIn(fmt.mBits, 0), 0.U(2.W))
-    val sumShiftPlusOne = Cat(sumIn(fmt.mBits, 0), 1.U(2.W))
-    val carryShift = Cat(carryIn(fmt.mBits - 1, 0), 0.U(3.W))
+  ): Seq[(UInt, UInt)] = {
+    // Seven-bit window at the same bit positions as the full update.  The
+    // two six-bit selector slices overlap in six positions but are offset by
+    // one bit, so their union spans seven positions.
+    val sumShiftTop = sumIn(fmt.mBits, fmt.mBits - 6)
+    val carryShiftTop = carryIn(fmt.mBits - 1, fmt.mBits - 7)
     val bU = manBReg.pad(fmt.mBits + 3)
     val b2U = Cat(bU(fmt.mBits + 1, 0), 0.U(1.W))
     val b3U = b3Reg
+    val b1Top = bU(fmt.mBits + 2, fmt.mBits - 4)
+    val b2Top = b2U(fmt.mBits + 2, fmt.mBits - 4)
+    val b3Top = b3U(fmt.mBits + 2, fmt.mBits - 4)
 
-    val (sumP3, carryP3) = csa(sumShiftPlusOne, carryShift, ~b3U)
-    val (sumP2, carryP2) = csa(sumShiftPlusOne, carryShift, ~b2U)
-    val (sumP1, carryP1) = csa(sumShiftPlusOne, carryShift, ~bU)
-    val (sumZ, carryZ) = csa(sumShift, carryShift, 0.U((fmt.mBits + 3).W))
-    val (sumN1, carryN1) = csa(sumShift, carryShift, bU)
-    val (sumN2, carryN2) = csa(sumShift, carryShift, b2U)
-    val (sumN3, carryN3) = csa(sumShift, carryShift, b3U)
+    // The +1 of the positive update only changes bit 0, outside this window.
+    val (sumP3, carryP3) = csa(sumShiftTop, carryShiftTop, ~b3Top)
+    val (sumP2, carryP2) = csa(sumShiftTop, carryShiftTop, ~b2Top)
+    val (sumP1, carryP1) = csa(sumShiftTop, carryShiftTop, ~b1Top)
+    val (sumZ, carryZ) = csa(sumShiftTop, carryShiftTop, 0.U(7.W))
+    val (sumN1, carryN1) = csa(sumShiftTop, carryShiftTop, b1Top)
+    val (sumN2, carryN2) = csa(sumShiftTop, carryShiftTop, b2Top)
+    val (sumN3, carryN3) = csa(sumShiftTop, carryShiftTop, b3Top)
 
-    val candidateSums = Seq(sumP3, sumP2, sumP1, sumZ, sumN1, sumN2, sumN3)
-    val candidateCarries = Seq(
-      carryP3, carryP2, carryP1, carryZ, carryN1, carryN2, carryN3
+    Seq(
+      (sumP3(6, 1), carryP3(5, 0)),
+      (sumP2(6, 1), carryP2(5, 0)),
+      (sumP1(6, 1), carryP1(5, 0)),
+      (sumZ(6, 1), carryZ(5, 0)),
+      (sumN1(6, 1), carryN1(5, 0)),
+      (sumN2(6, 1), carryN2(5, 0)),
+      (sumN3(6, 1), carryN3(5, 0))
     )
-    (candidateSums, candidateCarries)
   }
 
   /** Apply one selected radix-4 digit to the carry-save residual. */
@@ -370,21 +396,21 @@ class FDivMultiCycleV5(val fmt: FloatFmt) extends Module {
     (nextSum, nextCarry(fmt.mBits + 1, 0))
   }
 
-  // Two radix-4 SRT steps per cycle, producing four quotient bits.  The
-  // second-stage digit selection is evaluated for all seven first-stage
-  // candidates; the final second digit and first residual are selected with
-  // the first one-hot digit, then one shared CSA performs the second update.
-  val sel1 = srt4DigitSelect(sumReg, carryReg)
-  val (sumCands1, carryCands1) = srt4Candidates(sumReg, carryReg)
-  val sel2Candidates = (0 until 7).map { i =>
-    srt4DigitSelect(sumCands1(i), carryCands1(i))
+  // Figure-3 style overlapped quotient selection:
+  //   - first selector chooses sel1;
+  //   - seven narrow speculative first-remainder windows feed seven second
+  //     selectors, whose results are selected by sel1;
+  //   - the datapath still runs the actual first update and second update
+  //     once each, in sequence, using sel1 and sel2.
+  val candidateTops = srt4CandidateTops(sumReg, carryReg)
+  val sel2Candidates = candidateTops.map { case (s, c) =>
+    srt4DigitSelectFromTops(s, c)
   }
+  val sel1 = srt4DigitSelect(sumReg, carryReg)
   val sel1Bits = (0 until 7).map(i => sel1(i))
   val sel2 = Mux1H(sel1Bits, sel2Candidates)
-  val selectedSum1 = Mux1H(sel1Bits, sumCands1)
-  val selectedCarry1 = Mux1H(sel1Bits, carryCands1)
-  val (nextSum, nextCarry) =
-    srt4Update(selectedSum1, selectedCarry1, sel2)
+  val (sum1, carry1) = srt4Update(sumReg, carryReg, sel1)
+  val (nextSum, nextCarry) = srt4Update(sum1, carry1, sel2)
 
   // Append both radix-4 digits (four quotient bits) to the signed masks.
   val posHigh1 = sel1(0) || sel1(1)
