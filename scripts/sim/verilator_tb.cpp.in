@@ -5,7 +5,6 @@
 #include <fstream>
 #include <string>
 
-#define OPERANDS @OPERANDS@
 using data_t = @TYPE@;
 
 int main(int argc, char** argv) {
@@ -24,19 +23,10 @@ int main(int argc, char** argv) {
   std::ifstream fin(vec_path, std::ios::binary);
   std::ofstream fout(res_path, std::ios::binary);
   data_t a, b;
-#if OPERANDS == 3
-  data_t c;
-#endif
   while (fin.read(reinterpret_cast<char*>(&a), sizeof(a))) {
     if (!fin.read(reinterpret_cast<char*>(&b), sizeof(b))) break;
-#if OPERANDS == 3
-    if (!fin.read(reinterpret_cast<char*>(&c), sizeof(c))) break;
-#endif
     dut->io_a = a;
     dut->io_b = b;
-#if OPERANDS == 3
-    dut->io_c = c;
-#endif
     for (int i = 0; i < rm_count; ++i) {
       dut->io_roundingMode = rm_start + i;
       dut->eval();

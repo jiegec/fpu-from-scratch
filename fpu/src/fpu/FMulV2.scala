@@ -1,7 +1,6 @@
 package fpu
 
 import chisel3._
-import chisel3.util._
 import chisel3.experimental.prefix
 
 /** FMul V2: normal operands and normal results only, with five rounding modes.

@@ -204,7 +204,7 @@ def example(f, operands, mode, dut, expect, flags):
     w = f["width"] // 4
     prefix = " ".join(
         f"{name}=0x{x:0{w}x}"
-        for name, x in zip(("a", "b", "c"), operands)
+        for name, x in zip(("a", "b"), operands)
     )
     return (
         f"{prefix} {mode}: "
@@ -255,7 +255,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
                     examples.append(
                         "flags " + " ".join(
                             f"{name}=0x{x:0{f['width']//4}x}"
-                            for name, x in zip(("a", "b", "c"), operands)
+                            for name, x in zip(("a", "b"), operands)
                         ) + f" {mode}: "
                         f"dut=0x{got_flags:02x} ref=0x{expected_flags:02x}"
                     )

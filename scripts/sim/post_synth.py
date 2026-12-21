@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Post-synthesis regression for FMul/FAdd.
+"""Post-synthesis regression for FMul/FAdd/FDiv.
 
 Two netlist sources are supported:
 
   dc      Simulate the Design Compiler netlists written by
           scripts/syn/synth_fp.py.  Standard-cell behaviour comes from the
           Liberty files; the clocked register wrapper is driven directly.
-          This is the default and covers local and external implementations.
+          This is the default and covers local and external implementations,
+          including the native sequential fdiv.multicycle handshake designs.
 
   yosys   Flatten the generated RTL to generic gates with Yosys, then reuse
           check_ref.py for the comparison.  This needs no DC netlist and is
@@ -24,7 +25,7 @@ Examples:
   python3 scripts/sim/post_synth.py --backend yosys --format bf16
 
 DC netlists are discovered under:
-  synth/<fmul|fadd>/dc/<tech>/<format>/<version>/*.syn.v
+  synth/<family>/dc/<tech>/<format>/<version>/*.syn.v
 """
 
 import argparse
@@ -138,7 +139,12 @@ def run_dc_one(version, fmt, args, cells):
     vecs = check_ref.gen_vectors(version, f, random.Random(args.seed), args.random)
     write_vectors(work / "vec.bin", vecs, f["width"])
 
-    tmpl = TB_TEMPLATE.read_text()
+    profile = copy.deepcopy(check_ref.VERSIONS[version])
+    profile["check_flags"] = False
+    multi_cycle = bool(profile.get("multi_cycle", False))
+    tmpl_path = (HERE / "verilator_multicycle_tb.cpp.in"
+                 if multi_cycle else TB_TEMPLATE)
+    tmpl = tmpl_path.read_text()
     cpp_type = "uint32_t" if f["width"] <= 32 else "uint64_t"
     (work / "tb.cpp").write_text(
         tmpl.replace("@MODULE@", top).replace("@TYPE@", cpp_type)
@@ -157,8 +163,17 @@ def run_dc_one(version, fmt, args, cells):
                     bad=None, tested=0, vectors=len(vecs),
                     note="verilator build failed", path=str(work))
 
-    sp = subprocess.run([str(exe), str(work / "vec.bin"),
-                         str(work / "res.bin"), "0", "5"],
+    if multi_cycle:
+        sim_args = [
+            str(exe), "0", "5", str(work / "vec.bin"),
+            str(work / "res.bin"), "0", "1",
+        ]
+    else:
+        sim_args = [
+            str(exe), str(work / "vec.bin"),
+            str(work / "res.bin"), "0", "5",
+        ]
+    sp = subprocess.run(sim_args,
                         cwd=work, text=True, capture_output=True)
     (work / "sim.log").write_text(sp.stdout + sp.stderr)
     if sp.returncode != 0:
@@ -170,8 +185,6 @@ def run_dc_one(version, fmt, args, cells):
         list(x)
         for x in read_results(work / "res.bin", len(vecs), f["width"])
     ]
-    profile = copy.deepcopy(check_ref.VERSIONS[version])
-    profile["check_flags"] = False
     res = check_ref.evaluate(profile, f, vecs, hw, args.max_examples)
     bad = res["bad"]
     status = "PASS" if bad == 0 else "FAIL"

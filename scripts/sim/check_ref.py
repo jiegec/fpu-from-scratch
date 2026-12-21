@@ -547,7 +547,6 @@ def run_dut_verilator(
     work.mkdir(parents=True, exist_ok=True)
     data = work if data is None else data
     data.mkdir(parents=True, exist_ok=True)
-    operands = len(vecs[0])
     typecode = "I" if width <= 32 else "Q"
     cpp_type = "uint32_t" if width <= 32 else "uint64_t"
     vals = array(typecode)
@@ -565,7 +564,6 @@ def run_dut_verilator(
     tmpl = tmpl_path.read_text()
     cpp_text = (
         tmpl.replace("@MODULE@", module)
-        .replace("@OPERANDS@", str(operands))
         .replace("@TYPE@", cpp_type)
     )
     obj = work / "obj_dir"
@@ -593,7 +591,7 @@ def run_dut_verilator(
     sp = subprocess.run(
         [str(exe), str(rm_start), str(rm_count),
          str(data / "vec.bin"), str(data / "res.bin"),
-         "1" if show_flags else "0", str(tininess), str(operands)],
+         "1" if show_flags else "0", str(tininess)],
         cwd=data, text=True, capture_output=True
     )
     if sp.returncode != 0:
@@ -700,8 +698,6 @@ def run_dut(version, fmt_name, vecs, rm_start=0, rm_count=5, data_tag=None,
         f"-DDUT_MODULE={module}",
         f"-DWIDTH={f['width']}",
     ]
-    if len(vecs[0]) == 3:
-        cmd.append("-DOPERANDS3")
     cmd += [
         "-o", str(exe), str(TB_MULTI if multi_cycle else TB),
         *[f"-I{d}" for d in incdirs],
@@ -803,7 +799,7 @@ def evaluate(profile, f, vecs, hw, max_examples):
                     w = f["width"] // 4
                     prefix = " ".join(
                         f"{name}=0x{x:0{w}x}"
-                        for name, x in zip(("a", "b", "c"), vec)
+                        for name, x in zip(("a", "b"), vec)
                     )
                     res["examples"].append(
                         f"{prefix} {mode}: "
@@ -835,7 +831,7 @@ def evaluate(profile, f, vecs, hw, max_examples):
                         w = f["width"] // 4
                         prefix = " ".join(
                             f"{name}=0x{x:0{w}x}"
-                            for name, x in zip(("a", "b", "c"), vec)
+                            for name, x in zip(("a", "b"), vec)
                         )
                         res["examples"].append(
                             f"flags {prefix} {mode}: "
