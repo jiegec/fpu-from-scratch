@@ -12,6 +12,9 @@ Bitwuzla uses FP equality instead of Z3's non-standard fp.to_ieee_bv.  It is
 useful for fp16 (Float16 is a standard format); this Bitwuzla build does not
 enable the experimental bf16 format.
 
+The native sequential fdiv.multicycle family is not included here; this flow
+queries combinational top-level interfaces.
+
 Examples:
   python3 scripts/sim/formal_fp.py
   python3 scripts/sim/formal_fp.py --format bf16 --version fmul.v4
@@ -34,7 +37,8 @@ ROOT = HERE.parent.parent
 OUT = ROOT / "out" / "formal"
 
 sys.path.insert(0, str(HERE.parent))
-from versions import chisel_top, discover_versions, family_info, split_version, version_key
+from versions import (chisel_top, discover_versions, family_info, root_family,
+                      split_version, version_key)
 
 FORMATS = {
     "bf16": dict(width=16, eBits=8, sBits=8, expHi=14, expLo=7),
@@ -756,6 +760,12 @@ def main():
     ap.add_argument("--version", default="all",
                     help="version name, e.g. fmul.v1, fadd.v1, or fdiv.v1 "
                          "(default: all)")
+    ap.add_argument(
+        "--family",
+        choices=sorted({root_family(split_version(v)[0]) for v in all_versions}),
+        default=None,
+        help="only check versions in this family (default: all)",
+    )
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument(
         "--timeout",
@@ -805,13 +815,20 @@ def main():
         raise SystemExit("this Bitwuzla build does not enable the experimental bf16 format")
     fp_eq = args.solver == "bitwuzla"
     if args.version == "all":
-        versions = all_versions
+        versions = list(all_versions)
     else:
         if "." not in args.version:
             ap.error("--version must be canonical, e.g. fmul.v1 or fadd.v1")
         if args.version not in all_versions:
             ap.error(f"unknown version: {args.version}")
         versions = [args.version]
+    if args.family:
+        versions = [
+            v for v in versions
+            if root_family(split_version(v)[0]) == args.family
+        ]
+        if not versions:
+            ap.error(f"no versions in family {args.family}")
     if args.cases is True:
         if args.domain != "auto":
             ap.error("--cases cannot be combined with --domain")
