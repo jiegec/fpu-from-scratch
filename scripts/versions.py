@@ -14,7 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FMUL_SRC = ROOT / "fpu" / "src" / "fpu"
 FADD_SRC = ROOT / "fpu" / "src" / "fpu"
-FMULADD_SRC = ROOT / "fpu" / "src" / "fpu"
 FDIV_SRC = ROOT / "fpu" / "src" / "fpu"
 FUDIAN_SV = ROOT / "third_party" / "fudian" / "generated" / "sv"
 HARDFLOAT_SV = ROOT / "third_party" / "hardfloat" / "generated" / "sv"
@@ -44,15 +43,6 @@ FAMILIES = {
         "testfloat_op": "add",
         "operands": 2,
         "externals": EXTERNAL_NAMES,
-    },
-    "fmuladd": {
-        "rank": 2,
-        "chisel_module": "FMulAdd",
-        "module_prefix": "FMULADD",
-        "sv_subdir": "fmuladd",
-        "build_main": "fpu.FMulAdd",
-        "testfloat_op": "mulAdd",
-        "operands": 3,
     },
     "fdiv": {
         "rank": 3,

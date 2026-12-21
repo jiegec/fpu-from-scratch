@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Formal checks for discovered FMul/FAdd/FMulAdd/FDiv versions.
+"""Formal checks for discovered FMul/FAdd/FDiv versions.
 
 For every selected version/format:
   1. Yosys lowers the generated SystemVerilog to SMT-LIB bit-vectors.
   2. A query is appended that compares io_res with `fp.mul` (FMul),
-     `fp.add` (FAdd), `fp.fma` (FMulAdd), or `fp.div` (FDiv) from SMT-LIB's
+     `fp.add` (FAdd), or `fp.div` (FDiv) from SMT-LIB's
      FloatingPoint theory.
   3. Z3 or Bitwuzla checks the negation; `unsat` means the property holds.
 
@@ -16,10 +16,7 @@ Examples:
   python3 scripts/sim/formal_fp.py
   python3 scripts/sim/formal_fp.py --format bf16 --version fmul.v4
   python3 scripts/sim/formal_fp.py --version fmul.v1 --format fp16 --timeout 300
-  python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format bf16
   python3 scripts/sim/formal_fp.py --version fmul.v9 --format fp16 \
-      --solver bitwuzla --jobs 24 --timeout 30
-  python3 scripts/sim/formal_fp.py --version fmuladd.v1 --format fp16 \
       --solver bitwuzla --jobs 24 --timeout 30
   python3 scripts/sim/formal_fp.py --version fdiv.v1 --format bf16
 """
@@ -310,120 +307,6 @@ def make_add_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
     return q
 
 
-def make_fma_query(version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq,
-                   domain):
-    body = smt2.read_text()
-    w, eb, sb = fmt["width"], fmt["eBits"], fmt["sBits"]
-    hi, lo = fmt["expHi"], fmt["expLo"]
-    if "refHi" in fmt:
-        a_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) a)"
-        b_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) b)"
-        c_ref = f"((_ extract {fmt['refHi']} {fmt['refLo']}) c)"
-        res_bits = f"((_ extract {fmt['refHi']} {fmt['refLo']}) res)"
-        res_fp = f"((_ to_fp {eb} {sb}) {res_bits})"
-    else:
-        a_ref, b_ref, c_ref = "a", "b", "c"
-        res_bits = "res"
-        res_fp = f"((_ to_fp {eb} {sb}) res)"
-
-    # FMA uses the local rounding encoding:
-    #   RNE=0, RTZ=1, RUP=2, RDN=3, RNA=4.
-    # SMT-LIB names are RNE, RTZ, RTP, RTN, RNA.
-    q = f"""(set-logic ALL)
-(set-option :timeout {timeout_ms})
-{body}
-(declare-const st |{module}_s|)
-(define-fun a () (_ BitVec {w}) (|{module}_n io_a| st))
-(define-fun b () (_ BitVec {w}) (|{module}_n io_b| st))
-(define-fun c () (_ BitVec {w}) (|{module}_n io_c| st))
-(define-fun rm () (_ BitVec 3) (|{module}_n io_roundingMode| st))
-(define-fun res () (_ BitVec {w}) (|{module}_n io_res| st))
-(assert (bvule rm #b100))
-(define-fun ea () (_ BitVec {eb}) ((_ extract {hi} {lo}) a))
-(define-fun ebv () (_ BitVec {eb}) ((_ extract {hi} {lo}) b))
-(define-fun ec () (_ BitVec {eb}) ((_ extract {hi} {lo}) c))
-(define-fun fa () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {a_ref}))
-(define-fun fb () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {b_ref}))
-(define-fun fc () (_ FloatingPoint {eb} {sb}) ((_ to_fp {eb} {sb}) {c_ref}))
-(define-fun rne () (_ FloatingPoint {eb} {sb}) (fp.fma RNE fa fb fc))
-(define-fun rtz () (_ FloatingPoint {eb} {sb}) (fp.fma RTZ fa fb fc))
-(define-fun rup () (_ FloatingPoint {eb} {sb}) (fp.fma RTP fa fb fc))
-(define-fun rdn () (_ FloatingPoint {eb} {sb}) (fp.fma RTN fa fb fc))
-(define-fun rna () (_ FloatingPoint {eb} {sb}) (fp.fma RNA fa fb fc))
-(define-fun ref () (_ FloatingPoint {eb} {sb})
-  (ite (= rm #b000) rne
-    (ite (= rm #b001) rtz
-      (ite (= rm #b010) rup
-        (ite (= rm #b011) rdn rna)))))
-(define-fun rf () (_ FloatingPoint {eb} {sb}) {res_fp})
-"""
-    if "refHi" in fmt:
-        pad = fmt["refLo"]
-        q += f"(define-fun pad_ok () Bool (= ((_ extract {pad - 1} 0) res) (_ bv0 {pad})))\n"
-    else:
-        q += "(define-fun pad_ok () Bool true)\n"
-
-    if domain == "normal-band":
-        bias = (1 << (eb - 1)) - 1
-        band_lo, band_hi = bias - 4, bias + 4
-        q += f"""(assert (fp.isNormal fa))
-(assert (fp.isNormal fb))
-(assert (fp.isNormal fc))
-(assert (and (bvuge ea (_ bv{band_lo} {eb})) (bvule ea (_ bv{band_hi} {eb}))))
-(assert (and (bvuge ebv (_ bv{band_lo} {eb})) (bvule ebv (_ bv{band_hi} {eb}))))
-(assert (and (bvuge ec (_ bv{band_lo} {eb})) (bvule ec (_ bv{band_hi} {eb}))))
-(assert (fp.isNormal ref))
-"""
-        if fp_eq:
-            q += "(assert (not (and pad_ok (= rf ref))))\n"
-        else:
-            q += f"(assert (not (and pad_ok (= {res_bits} (fp.to_ieee_bv ref)))))\n"
-    elif domain == "normal-operands":
-        q += """(assert (fp.isNormal fa))
-(assert (fp.isNormal fb))
-(assert (fp.isNormal fc))
-"""
-        if fp_eq:
-            q += """(assert
-  (not
-    (and pad_ok
-      (or
-        (and (fp.isNaN ref) (fp.isNaN rf))
-        (and (not (fp.isNaN ref)) (= rf ref))))))
-"""
-        else:
-            q += f"""(assert
-  (not
-    (and pad_ok
-      (or
-        (and (fp.isNaN ref) (fp.isNaN rf))
-        (and (not (fp.isNaN ref)) (= {res_bits} (fp.to_ieee_bv ref)))))))
-"""
-    else:
-        # Full domain.  FMulAddV1 canonicalizes NaN, so ignore payload/sign
-        # for NaN results.
-        if fp_eq:
-            q += """(assert
-  (not
-    (and pad_ok
-      (or
-        (and (fp.isNaN ref) (fp.isNaN rf))
-        (and (not (fp.isNaN ref)) (= rf ref))))))
-"""
-        else:
-            q += f"""(assert
-  (not
-    (and pad_ok
-      (or
-        (and (fp.isNaN ref) (fp.isNaN rf))
-        (and (not (fp.isNaN ref)) (= {res_bits} (fp.to_ieee_bv ref)))))))
-"""
-    q += "(check-sat)\n"
-    if not fp_eq:
-        q += "(get-info :reason-unknown)\n"
-    return q
-
-
 CASE_CLASS_PRED = {
     "N": "fp.isNormal",
     "S": "fp.isSubnormal",
@@ -433,13 +316,11 @@ CASE_FP_NAMES = {
     "fmul": ("fa", "fb"),
     "fadd": ("fa", "fb"),
     "fdiv": ("fa", "fb"),
-    "fmuladd": ("fa", "fb", "fc"),
 }
 CASE_RAW_NAMES = {
     "fmul": ("a", "b"),
     "fadd": ("a", "b"),
     "fdiv": ("a", "b"),
-    "fmuladd": ("a", "b", "c"),
 }
 
 
@@ -534,10 +415,6 @@ def _case_base_query(family, version, fmt_name, smt2, module, fmt,
         return make_add_query(
             version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
         )
-    if family == "fmuladd":
-        return make_fma_query(
-            version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
-        )
     return make_div_query(
         version, fmt_name, smt2, module, fmt, timeout_ms, fp_eq, "auto"
     )
@@ -545,8 +422,6 @@ def _case_base_query(family, version, fmt_name, smt2, module, fmt,
 
 def cases_eligible(version):
     family, local = split_version(version)
-    if family == "fmuladd":
-        return True
     return family in ("fmul", "fadd", "fdiv") and int(local[1:]) >= 4
 
 
@@ -879,8 +754,8 @@ def main():
         key=version_key,
     )
     ap.add_argument("--version", default="all",
-                    help="version name, e.g. fmul.v1, fadd.v1, fmuladd.v1, "
-                         "or fdiv.v1 (default: all)")
+                    help="version name, e.g. fmul.v1, fadd.v1, or fdiv.v1 "
+                         "(default: all)")
     ap.add_argument("--format", choices=list(FORMATS), default="bf16")
     ap.add_argument(
         "--timeout",
@@ -943,7 +818,7 @@ def main():
         for v in versions:
             if not cases_eligible(v):
                 ap.error(
-                    "--cases supports fmuladd and fmul/fadd/fdiv v4+ "
+                    "--cases supports fmul/fadd/fdiv v4+ "
                     f"(unsupported: {v})"
                 )
     fmt_name = args.format
@@ -984,9 +859,6 @@ def main():
         if family == "fadd":
             q = make_add_query(version, fmt_name, smt2, module, fmt,
                                args.timeout * 1000, fp_eq, query_domain)
-        elif family == "fmuladd":
-            q = make_fma_query(version, fmt_name, smt2, module, fmt,
-                               args.timeout * 1000, fp_eq, query_domain)
         elif family == "fdiv":
             q = make_div_query(version, fmt_name, smt2, module, fmt,
                                args.timeout * 1000, fp_eq, query_domain)
@@ -1010,8 +882,6 @@ def main():
                 scope = "supported-domain"
             else:
                 scope = "positive-normal-band"
-        elif family == "fmuladd":
-            scope = "full"
         elif family == "fdiv":
             scope = (
                 "full" if int(local[1:]) >= 4 else "supported-domain"

@@ -13,9 +13,7 @@ Examples:
     python3 scripts/sim/check_ref.py --version fmul.v3 --format fp16
     python3 scripts/sim/check_ref.py --build
     python3 scripts/sim/check_ref.py --version fadd.v1 --format fp32
-    python3 scripts/sim/check_ref.py --version fmuladd.v1 --format fp16
     python3 scripts/sim/check_ref.py --version fdiv.v1 --format fp32
-    python3 scripts/sim/check_ref.py --version fmuladd.v1 --format fp64
 """
 
 import argparse
@@ -158,28 +156,6 @@ def _external_add_profile(version):
     )
 
 
-def _fmuladd_profile(version):
-    _, local = split_version(version)
-    n = int(local[1:])
-    return dict(
-        module=f"FMulAdd{local.upper()}",
-        tb_modes=[(mode, bit) for bit, mode in ref.MODES],
-        input_kinds={"normal", "subnormal", "zero", "inf", "nan"},
-        output_cats={"normal", "subnormal", "zero", "inf", "nan", "overflow"},
-        normal_only=False,
-        mode_invariant=False,
-        rtz_only=False,
-        subnormal_vectors=True,
-        special_vectors=True,
-        full_domain=True,
-        canonical_nan=True,
-        check_flags=n >= 1,
-        op="fmuladd",
-        positive_normal=False,
-        operands=3,
-    )
-
-
 def _fdiv_profile(version):
     family, local = split_version(version)
     multi_cycle = family == "fdiv.multicycle"
@@ -221,20 +197,16 @@ FADD_VERSIONS = {
         else _external_add_profile(v))
     for v in _DISCOVERED if split_version(v)[0] == "fadd"
 }
-FMULADD_VERSIONS = {
-    v: _fmuladd_profile(v) for v in _DISCOVERED
-    if split_version(v)[0] == "fmuladd"
-}
 FDIV_VERSIONS = {
     v: _fdiv_profile(v) for v in _DISCOVERED
     if root_family(split_version(v)[0]) == "fdiv"
 }
 VERSIONS = {
-    **MUL_VERSIONS, **FADD_VERSIONS, **FMULADD_VERSIONS, **FDIV_VERSIONS
+    **MUL_VERSIONS, **FADD_VERSIONS, **FDIV_VERSIONS
 }
 
 # Operations whose exception flags are compared by the reference runner.
-FLAG_CHECK_OPS = {"fadd", "fmuladd", "fdiv"}
+FLAG_CHECK_OPS = {"fadd", "fdiv"}
 
 
 # ---------------------------------------------------------------------------
@@ -533,94 +505,9 @@ def gen_fdiv(profile, f, rng, n_random):
     return vecs
 
 
-def gen_fma(f, rng, n_random):
-    """Full-domain FMA vectors, including cancellation and single rounding."""
-    m, bias = f["mBits"], f["bias"]
-    maxe = (1 << f["eBits"]) - 1
-    maxn = maxe - 1
-    signmask = 1 << (f["width"] - 1)
-
-    def enc(sign, exp, man):
-        return ref.encode(sign, exp, man, f)
-
-    def flip(raw):
-        return raw ^ signmask
-
-    qnan = ref.nan_bits(f)
-    # A low mantissa bit is non-zero and below the quiet bit for all formats.
-    snan = enc(0, maxe, 1)
-
-    finite_core = [
-        enc(0, 0, 0),
-        enc(0, 1, 0),
-        enc(0, maxn, (1 << m) - 1),
-        enc(0, 0, 1),
-        enc(0, 0, (1 << m) - 1),
-        enc(0, bias, 0),
-        enc(0, bias, 1),
-        enc(0, bias - 1, (1 << m) - 1),
-    ]
-    specials = []
-    for raw in finite_core:
-        specials.extend((raw, flip(raw)))
-    specials.extend((
-        enc(0, maxe, 0),
-        enc(1, maxe, 0),
-        qnan,
-        flip(qnan),
-        snan,
-    ))
-    c_specials = [
-        enc(0, 0, 0),
-        enc(1, 0, 0),
-        enc(0, maxe, 0),
-        qnan,
-        enc(0, bias, 0),
-        enc(1, bias, 0),
-        enc(0, 0, 1),
-        enc(0, 0, (1 << m) - 1),
-    ]
-    vecs = []
-    for a in specials:
-        for b in specials:
-            for c in c_specials:
-                vecs.append((a, b, c))
-
-    # Cancellation cases: use c = -(a * b rounded to nearest) so the FMA
-    # exposes the residual that a separate multiply and add would discard.
-    pats = mantissa_patterns(m)
-    near = []
-    for e in sorted({1, bias - 1, bias, maxn}):
-        for man in pats:
-            near.append(enc(0, e, man))
-    for a in near:
-        va = ref.finite_me(a, f)
-        for b in near:
-            vb = ref.finite_me(b, f)
-            M = va[0] * vb[0]
-            E = va[1] + vb[1]
-            _, mag = ref.round_mag(M, E, f, "rne", 0)
-            product = mag << f["pad"]
-            c = flip(product)
-            vecs.append((a, b, c))
-            vecs.append((flip(a), flip(b), flip(c)))
-
-    # Random full-width triples exercise every input class and the single
-    # rounding path without relying on the corner sweeps.
-    for _ in range(n_random):
-        vecs.append((
-            rng.getrandbits(f["width"]),
-            rng.getrandbits(f["width"]),
-            rng.getrandbits(f["width"]),
-        ))
-    return vecs
-
-
 def gen_vectors(version, f, rng, n_random):
     profile = VERSIONS[version]
-    if profile.get("op") == "fmuladd":
-        vecs = gen_fma(f, rng, n_random)
-    elif profile.get("op") == "fdiv":
+    if profile.get("op") == "fdiv":
         vecs = gen_fdiv(profile, f, rng, n_random)
     else:
         vecs = gen_common(f, rng, n_random)
@@ -882,8 +769,6 @@ def evaluate(profile, f, vecs, hw, max_examples):
 
         if op == "fadd":
             refs = ref.ieee_add_modes(vec[0], vec[1], f, modes)
-        elif op == "fmuladd":
-            refs = ref.ieee_fma_modes(vec[0], vec[1], vec[2], f, modes)
         elif op == "fdiv":
             if profile["normal_only"]:
                 k = ref.quotient_exponent(vec[0], vec[1], f)
@@ -930,14 +815,6 @@ def evaluate(profile, f, vecs, hw, max_examples):
                 if op == "fadd":
                     inv, ov, un, ix = ref.add_flags(
                         vec[0], vec[1], f, mode
-                    )
-                    exp_flags = (
-                        (int(inv) << 4) | (int(ov) << 2)
-                        | (int(un) << 1) | int(ix)
-                    )
-                elif op == "fmuladd":
-                    inv, ov, un, ix = ref.fma_flags(
-                        vec[0], vec[1], vec[2], f, mode
                     )
                     exp_flags = (
                         (int(inv) << 4) | (int(ov) << 2)
