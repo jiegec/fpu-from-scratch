@@ -1214,6 +1214,158 @@ theorem FAddV3.far_sum_mod (f : Format)
   rw [hx, hy]
   simp
 
+
+/-- Bounds for the signed quotient `±Y / 2^d` in the far path. -/
+theorem FAddV3.far_q_bounds (f : Format)
+    (manY : BitVec (f.mBits + 1)) (subtract : Bool) {d : Nat} (hd : 2 ≤ d) :
+    -(((2 ^ (f.mBits - 1) : Nat) : Int)) ≤
+        (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+          ((2 ^ d : Nat) : Int)
+      ∧ (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+          ((2 ^ d : Nat) : Int) < ((2 ^ (f.mBits - 1) : Nat) : Int) := by
+  let M : Int := ((2 ^ d : Nat) : Int)
+  let B : Int := ((2 ^ (f.mBits - 1) : Nat) : Int)
+  change -B ≤
+      (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) / M
+    ∧ (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) / M < B
+  have hMpos : 0 < M := by
+    dsimp [M]
+    have := Nat.two_pow_pos d
+    exact_mod_cast this
+  have hBpos : 0 < B := by
+    dsimp [B]
+    have := Nat.two_pow_pos (f.mBits - 1)
+    exact_mod_cast this
+  have hBM : B * M = ((2 ^ (f.mBits - 1 + d) : Nat) : Int) := by
+    dsimp [B, M]
+    exact_mod_cast (by rw [← Nat.pow_add] : 2 ^ (f.mBits - 1) * 2 ^ d =
+      2 ^ (f.mBits - 1 + d))
+  have hBMpos : 0 < B * M := Int.mul_pos hBpos hMpos
+  have hlePow : ((2 ^ (f.mBits + 1) : Nat) : Int) ≤ B * M := by
+    rw [hBM]
+    exact_mod_cast Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
+      (by omega : f.mBits + 1 ≤ f.mBits - 1 + d)
+  have hYlt : (manY.toNat : Int) < ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+    exact_mod_cast manY.isLt
+  have hYleBM : (manY.toNat : Int) < B * M := by omega
+  constructor
+  · rw [Int.le_ediv_iff_mul_le hMpos]
+    by_cases h : subtract <;> simp [h]
+    · rw [show (-B) * M = -(B * M) by rw [Int.neg_mul]]
+      have hYnonneg : (0 : Int) ≤ (manY.toNat : Int) := Int.natCast_nonneg _
+      omega
+    · rw [show (-B) * M = -(B * M) by rw [Int.neg_mul]]
+      omega
+  · rw [Int.ediv_lt_iff_lt_mul hMpos]
+    by_cases h : subtract <;> simp [h]
+    · omega
+    · have hYnonneg : (0 : Int) ≤ (manY.toNat : Int) := Int.natCast_nonneg _
+      omega
+
+
+/-- In the far path, the width-`mBits+2` sum has the exact integer value
+`X + (±Y) / 2^d`. -/
+theorem FAddV3.far_sum_toInt (f : Format)
+    (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) {d : Nat}
+    (hd : 2 ≤ d) (hX : 2 ^ f.mBits ≤ manX.toNat) :
+    let w := f.mBits + 2
+    let x := BitVec.zeroExtend w manX
+    let y := BitVec.sshiftRight
+      (if subtract then -BitVec.zeroExtend w manY else BitVec.zeroExtend w manY) d
+    ((x + y).toNat : Int) =
+      (manX.toNat : Int) +
+        (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+          ((2 ^ d : Nat) : Int) := by
+  intro w x y
+  let X := manX.toNat
+  let Y := manY.toNat
+  let Yint : Int := if subtract then -(Y : Int) else (Y : Int)
+  let MD : Int := ((2 ^ d : Nat) : Int)
+  let q : Int := Yint / MD
+  let MW : Nat := 2 ^ (f.mBits + 2)
+  let MWint : Int := ((MW : Nat) : Int)
+  let r : Int := q % MWint
+  have hq_bounds := FAddV3.far_q_bounds f manY subtract hd
+  dsimp at hq_bounds
+  have hq_lo : -((2 ^ (f.mBits - 1) : Nat) : Int) ≤ q := by
+    dsimp [q, Yint, MD]
+    exact hq_bounds.1
+  have hq_hi : q < ((2 ^ (f.mBits - 1) : Nat) : Int) := by
+    dsimp [q, Yint, MD]
+    exact hq_bounds.2
+  have hMDpos : 0 < MD := by
+    dsimp [MD]
+    have := Nat.two_pow_pos d
+    exact_mod_cast this
+  have hMWpos : (0 : Int) < MWint := by
+    dsimp [MWint, MW]
+    exact_mod_cast Nat.two_pow_pos (f.mBits + 2)
+  have hr_nonneg : 0 ≤ r := by
+    dsimp [r]
+    exact Int.emod_nonneg q (by omega)
+  have hr_lt : r < MWint := by
+    dsimp [r]
+    exact Int.emod_lt_of_pos q hMWpos
+  have hr_cast : (r.toNat : Int) = r := Int.toNat_of_nonneg hr_nonneg
+  have hX_lo : ((2 ^ f.mBits : Nat) : Int) ≤ (X : Int) := by
+    dsimp [X]
+    exact_mod_cast hX
+  have hX_hi : (X : Int) < ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+    dsimp [X]
+    exact_mod_cast manX.isLt
+  let B : Int := ((2 ^ (f.mBits - 1) : Nat) : Int)
+  have hBle2m : B ≤ ((2 ^ f.mBits : Nat) : Int) := by
+    dsimp [B]
+    by_cases hm0 : f.mBits = 0
+    · rw [hm0]; simp
+    · have hle : 2 ^ (f.mBits - 1) ≤ 2 ^ f.mBits :=
+        Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : f.mBits - 1 ≤ f.mBits)
+      exact_mod_cast hle
+  have hBlt2p1 : B < ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+    dsimp [B]
+    by_cases hm0 : f.mBits = 0
+    · rw [hm0]; simp
+    · have hlt : 2 ^ (f.mBits - 1) < 2 ^ (f.mBits + 1) :=
+        Nat.pow_lt_pow_right (by omega : 1 < 2) (by omega : f.mBits - 1 < f.mBits + 1)
+      exact_mod_cast hlt
+  have hMW_pow : MWint = 2 * ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+    dsimp [MWint, MW]
+    have hnat : 2 ^ (f.mBits + 2) = 2 * 2 ^ (f.mBits + 1) := by
+      calc
+        2 ^ (f.mBits + 2) = 2 ^ ((f.mBits + 1) + 1) := by
+          rw [show (f.mBits + 1) + 1 = f.mBits + 2 by omega]
+        _ = 2 ^ (f.mBits + 1) * 2 := by rw [Nat.pow_succ]
+        _ = 2 * 2 ^ (f.mBits + 1) := by rw [Nat.mul_comm]
+    exact_mod_cast hnat
+  have hXq_nonneg : 0 ≤ (X : Int) + q := by
+    have hqlo := hq_lo
+    omega
+  have hXq_lt : (X : Int) + q < MWint := by
+    rw [hMW_pow]
+    omega
+  have hq_decomp : q = (q / MWint) * MWint + r := by
+    dsimp [r]
+    exact (Int.ediv_mul_add_emod q MWint).symm
+  have hsumq : (X : Int) + q = ((X : Int) + r) + (q / MWint) * MWint := by omega
+  have hmod_eq : ((X : Int) + r) % MWint = (X : Int) + q := by
+    have h1 : (((X : Int) + r) + (q / MWint) * MWint) % MWint =
+        ((X : Int) + r) % MWint :=
+      Int.add_mul_emod_self_right ((X : Int) + r) (q / MWint) MWint
+    rw [← hsumq] at h1
+    rw [Int.emod_eq_of_lt hXq_nonneg hXq_lt] at h1
+    exact h1.symm
+  let N : Nat := X + r.toNat
+  have hNint : (N : Int) = (X : Int) + r := by
+    dsimp [N]
+    rw [hr_cast]
+  have hNmod : ((N % MW : Nat) : Int) = (X : Int) + q := by
+    rw [Int.natCast_emod, hNint]
+    exact hmod_eq
+  have hsum := FAddV3.far_sum_mod f manX manY subtract d
+  rw [hsum]
+  dsimp [N, X, r, q, Yint, MD, MWint, MW]
+  exact hNmod
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
