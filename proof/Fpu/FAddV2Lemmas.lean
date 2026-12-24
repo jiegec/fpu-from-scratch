@@ -1,0 +1,232 @@
+import Fpu.FAddV2
+import Lean.Elab.Tactic.Omega
+
+namespace Fpu
+
+/-- `roundBitOf` is the bit at position `d-1` of Y, equivalently the high bit
+of `Y % 2^d`. -/
+theorem FAddV2.roundBitOf_eq (f : Format) (my : BitVec f.mBits)
+    (d : BitVec f.eBits) :
+    FAddV2.roundBitOf f my d =
+      decide (2 ^ (d.toNat - 1) ≤ (f.manWithOne my).toNat % 2 ^ d.toNat) := by
+  let Y := (f.manWithOne my).toNat
+  let dn := d.toNat
+  unfold FAddV2.roundBitOf
+  change (if dn = 0 then false else (Y / 2 ^ (dn - 1)) % 2 = 1) =
+    decide (2 ^ (dn - 1) ≤ Y % 2 ^ dn)
+  by_cases h0 : dn = 0
+  · simp [h0, Y, Nat.mod_one]
+  · have hdn : 1 ≤ dn := Nat.pos_of_ne_zero h0
+    have hRlt : Y % 2 ^ dn < 2 ^ dn := Nat.mod_lt _ (Nat.two_pow_pos _)
+    have h2 : (Y % 2 ^ dn).testBit (dn - 1) = Y.testBit (dn - 1) := by
+      rw [Nat.testBit_mod_two_pow]
+      simp [show dn - 1 < dn by omega]
+    have h3 : (Y % 2 ^ dn).testBit (dn - 1) =
+        decide (2 ^ (dn - 1) ≤ Y % 2 ^ dn) := by
+      by_cases hle : 2 ^ (dn - 1) ≤ Y % 2 ^ dn
+      · have hlt : Y % 2 ^ dn < 2 ^ ((dn - 1) + 1) := by
+          have : (dn - 1) + 1 = dn := by omega
+          rw [this]
+          exact hRlt
+        have ht := Nat.testBit_of_two_pow_le_and_two_pow_add_one_gt hle hlt
+        simp [hle, ht]
+      · have hlt : Y % 2 ^ dn < 2 ^ (dn - 1) := by omega
+        have ht := Nat.testBit_lt_two_pow hlt
+        simp [hle, ht]
+    have hbit : decide ((Y / 2 ^ (dn - 1)) % 2 = 1) =
+        decide (2 ^ (dn - 1) ≤ Y % 2 ^ dn) := by
+      rw [← Nat.testBit_eq_decide_div_mod_eq]
+      rw [← h2]
+      exact h3
+    simp only [h0, ite_false]
+    exact hbit
+
+end Fpu
+
+namespace Fpu
+
+private theorem mod_pow_min (Y m dn : Nat) (hY : Y < 2 ^ (m + 1)) :
+    Y % 2 ^ Nat.min (m + 1) (dn - 1) = Y % 2 ^ (dn - 1) := by
+  by_cases h : dn - 1 ≤ m + 1
+  · have hk : Nat.min (m + 1) (dn - 1) = dn - 1 := Nat.min_eq_right h
+    rw [hk]
+  · have hgt : m + 1 < dn - 1 := by omega
+    have hk : Nat.min (m + 1) (dn - 1) = m + 1 := Nat.min_eq_left (by omega)
+    rw [hk]
+    have h1 : Y % 2 ^ (m + 1) = Y := Nat.mod_eq_of_lt hY
+    have h2 : Y % 2 ^ (dn - 1) = Y := by
+      apply Nat.mod_eq_of_lt
+      have hle : 2 ^ (m + 1) ≤ 2 ^ (dn - 1) :=
+        Nat.pow_le_pow_right (by omega) (by omega)
+      omega
+    rw [h1, h2]
+
+/-- `stickyBitOf` is the OR of all bits strictly below the round bit,
+equivalently whether the remainder modulo `2^(d-1)` is nonzero. -/
+theorem FAddV2.stickyBitOf_eq (f : Format) (my : BitVec f.mBits)
+    (d : BitVec f.eBits) :
+    FAddV2.stickyBitOf f my d =
+      decide (((f.manWithOne my).toNat % 2 ^ d.toNat)
+        % 2 ^ (d.toNat - 1) ≠ 0) := by
+  let Y := (f.manWithOne my).toNat
+  let dn := d.toNat
+  unfold FAddV2.stickyBitOf
+  change decide (Y % 2 ^ Nat.min (f.mBits + 1) (dn - 1) ≠ 0) =
+    decide ((Y % 2 ^ dn) % 2 ^ (dn - 1) ≠ 0)
+  by_cases h0 : dn = 0
+  · simp [h0, Y, Nat.mod_one]
+  · have hdn : 1 ≤ dn := Nat.pos_of_ne_zero h0
+    have hYlt : Y < 2 ^ (f.mBits + 1) := by
+      dsimp [Y]
+      exact (f.manWithOne my).isLt
+    have hmodk : Y % 2 ^ Nat.min (f.mBits + 1) (dn - 1) = Y % 2 ^ (dn - 1) :=
+      mod_pow_min Y f.mBits dn hYlt
+    have hmod : (Y % 2 ^ dn) % 2 ^ (dn - 1) = Y % 2 ^ (dn - 1) := by
+      rw [Nat.mod_mod_of_dvd Y (Nat.pow_dvd_pow 2 (show dn - 1 ≤ dn by omega))]
+    rw [hmodk, hmod]
+
+end Fpu
+
+namespace Fpu
+
+/-- Boolean simplification of the hardware rounding logic. -/
+theorem FAddV2.roundingLogic_eq (rm : RoundingMode) (sign roundBit stickyBit lsb : Bool) :
+    FAddV2.roundingLogic rm sign roundBit stickyBit lsb =
+      match rm with
+      | .RNE => roundBit && (stickyBit || lsb)
+      | .RTZ => false
+      | .RUP => (!sign) && (roundBit || stickyBit)
+      | .RDN => sign && (roundBit || stickyBit)
+      | .RNA => roundBit := by
+  cases rm <;> cases sign <;> cases roundBit <;> cases stickyBit <;> cases lsb <;>
+    simp [FAddV2.roundingLogic]
+
+/-- The positive-sign specialization of the rounding logic. -/
+theorem FAddV2.roundingLogic_positive (rm : RoundingMode)
+    (roundBit stickyBit lsb : Bool) :
+    FAddV2.roundingLogic rm false roundBit stickyBit lsb =
+      match rm with
+      | .RNE => roundBit && (stickyBit || lsb)
+      | .RTZ => false
+      | .RUP => roundBit || stickyBit
+      | .RDN => false
+      | .RNA => roundBit := by
+  rw [FAddV2.roundingLogic_eq]
+  cases rm <;> simp
+
+end Fpu
+
+namespace Fpu
+
+/-- For a remainder `r < 2h`, being at or above half and having a nonzero
+lower part is the same as being strictly above half. -/
+theorem half_le_and_mod_ne_iff_lt (h r : Nat) (_hpos : 0 < h) (hr : r < 2 * h) :
+    (h ≤ r ∧ r % h ≠ 0) ↔ h < r := by
+  by_cases hle : h ≤ r
+  · have hdiv : r / h = 1 := by
+      apply Nat.div_eq_of_lt_le
+      · omega
+      · omega
+    have hmod : r % h = r - h := by
+      rw [Nat.mod_eq_sub, hdiv, Nat.mul_one]
+    constructor
+    · rintro ⟨_, hne⟩
+      rw [hmod] at hne
+      omega
+    · intro hlt
+      exact ⟨hle, by rw [hmod]; omega⟩
+  · have hlt : r < h := by omega
+    constructor
+    · rintro ⟨hle', _⟩; exact absurd hle' hle
+    · intro hlt'
+      exact absurd (by omega : h ≤ r) hle
+
+/-- For a remainder `r < 2h`, being at or above half or having a nonzero lower
+part is the same as being nonzero. -/
+theorem half_le_or_mod_ne_iff_pos (h r : Nat) (_hpos : 0 < h) (hr : r < 2 * h) :
+    (h ≤ r ∨ r % h ≠ 0) ↔ 0 < r := by
+  by_cases hle : h ≤ r
+  · constructor
+    · intro _; omega
+    · intro _; left; exact hle
+  · have hlt : r < h := by omega
+    have hmod : r % h = r := Nat.mod_eq_of_lt hlt
+    constructor
+    · intro hor
+      rcases hor with hle' | hne
+      · exact absurd hle' hle
+      · rw [hmod] at hne; omega
+    · intro hrpos
+      right
+      rw [hmod]
+      omega
+
+/-- For a remainder `r < 2h`, being at or above half with a nonzero lower
+part or an odd kept significand is the same as being above half or exactly at
+half with an odd kept significand. -/
+theorem half_le_and_mod_ne_or_odd_iff (h r q : Nat) (_hpos : 0 < h)
+    (hr : r < 2 * h) :
+    (h ≤ r ∧ (r % h ≠ 0 ∨ q % 2 = 1))
+      ↔ (h < r ∨ (r = h ∧ q % 2 = 1)) := by
+  by_cases hle : h ≤ r
+  · have hdiv : r / h = 1 := by
+      apply Nat.div_eq_of_lt_le
+      · omega
+      · omega
+    have hmod : r % h = r - h := by
+      rw [Nat.mod_eq_sub, hdiv, Nat.mul_one]
+    constructor
+    · rintro ⟨_, hmodne | hq⟩
+      · left
+        rw [hmod] at hmodne
+        omega
+      · by_cases hlt : h < r
+        · exact Or.inl hlt
+        · exact Or.inr ⟨by omega, hq⟩
+    · intro hor
+      rcases hor with hlt | ⟨heq, hq⟩
+      · exact ⟨hle, Or.inl (by rw [hmod]; omega)⟩
+      · exact ⟨hle, Or.inr hq⟩
+  · have hlt : r < h := by omega
+    constructor
+    · rintro ⟨hle', _⟩
+      exact absurd hle' hle
+    · intro hor
+      rcases hor with hlt' | ⟨heq, _⟩
+      · omega
+      · omega
+
+/-- The guard/sticky rounding logic agrees with exact-remainder rounding for
+positive operands. -/
+theorem FAddV2.roundingLogic_grs (rm : RoundingMode) (q r u : Nat)
+    (hu : 1 ≤ u) (hr : r < 2 ^ u) :
+    FAddV2.roundingLogic rm false
+        (decide (2 ^ (u - 1) ≤ r))
+        (decide (r % 2 ^ (u - 1) ≠ 0))
+        (decide (q % 2 = 1))
+      = FAddV2.roundIncrementBool rm q r u := by
+  let h := 2 ^ (u - 1)
+  have hpos : 0 < h := Nat.two_pow_pos _
+  have hpow : 2 ^ u = 2 * h := by
+    dsimp [h]
+    have h2 : 2 ^ ((u - 1) + 1) = 2 ^ u := by
+      rw [show (u - 1) + 1 = u by omega]
+    rw [← h2, Nat.pow_succ, Nat.mul_comm]
+  have hr' : r < 2 * h := by simpa [hpow] using hr
+  rw [FAddV2.roundingLogic_positive]
+  cases rm with
+  | RNE =>
+    dsimp [FAddV2.roundIncrementBool]
+    rw [Bool.eq_iff_iff]
+    simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+    exact half_le_and_mod_ne_or_odd_iff h r q hpos hr'
+  | RNA => rfl
+  | RUP =>
+    dsimp [FAddV2.roundIncrementBool]
+    rw [Bool.eq_iff_iff]
+    simp only [Bool.or_eq_true, decide_eq_true_eq]
+    exact half_le_or_mod_ne_iff_pos h r hpos hr'
+  | RTZ => rfl
+  | RDN => rfl
+
+end Fpu

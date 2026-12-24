@@ -107,16 +107,20 @@ def FAddV2.specRXY (f : Format) (ex ey : BitVec f.eBits)
     (mx my : BitVec f.mBits) : Nat :=
   FAddV1.exactSumXY f ex ey mx my % 2 ^ FAddV2.specUXY f ex ey mx my
 
-/-- The rounding increment for positive operands, written directly in terms
+/-- The rounding decision for positive operands, written directly in terms
 of the exact remainder instead of the hardware's guard/sticky representation. -/
-def FAddV2.roundIncrement (rm : RoundingMode) (q r u : Nat) : Nat :=
+def FAddV2.roundIncrementBool (rm : RoundingMode) (q r u : Nat) : Bool :=
   let half := 2 ^ (u - 1)
   match rm with
-  | .RNE => if half < r ∨ (r = half ∧ q % 2 = 1) then 1 else 0
-  | .RNA => if half ≤ r then 1 else 0
-  | .RUP => if 0 < r then 1 else 0
-  | .RTZ => 0
-  | .RDN => 0
+  | .RNE => decide (half < r ∨ (r = half ∧ q % 2 = 1))
+  | .RNA => decide (half ≤ r)
+  | .RUP => decide (0 < r)
+  | .RTZ => false
+  | .RDN => false
+
+/-- The rounding increment as an integer 0 or 1. -/
+def FAddV2.roundIncrement (rm : RoundingMode) (q r u : Nat) : Nat :=
+  if FAddV2.roundIncrementBool rm q r u then 1 else 0
 
 /-- The rounded significand, normalized back to `mBits + 1` bits. -/
 def FAddV2.specMantXY (f : Format) (ex ey : BitVec f.eBits)
