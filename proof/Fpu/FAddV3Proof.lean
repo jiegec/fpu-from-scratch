@@ -1829,6 +1829,112 @@ theorem FAddV3.sortOperands_far_X_normal (f : Format) (hf : f.Valid)
     rw [hman, FAddV3.manActualOf_toNat, hfalse]
     simp
 
+
+/-- Explicit-field form of `exactSum_eq_sorted`. -/
+theorem FAddV3.exactSum_eq_sorted_explicit (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    FAddV3.exactSum f a b =
+      (if (FAddV3.sortOperands f a b).signX then (-1 : Int) else 1) *
+        ((((FAddV3.sortOperands f a b).manX.toNat : Int) *
+            ((2 ^ FAddV3.scaleActual f (FAddV3.sortOperands f a b).expX : Nat) : Int)) +
+          (if (FAddV3.sortOperands f a b).subtract then
+            -(((FAddV3.sortOperands f a b).manY.toNat : Int) *
+                ((2 ^ FAddV3.scaleActual f (FAddV3.sortOperands f a b).expY : Nat) : Int))
+           else
+            (((FAddV3.sortOperands f a b).manY.toNat : Int) *
+                ((2 ^ FAddV3.scaleActual f (FAddV3.sortOperands f a b).expY : Nat) : Int)))) := by
+  simpa using FAddV3.exactSum_eq_sorted f hf a b ha hb
+
+
+/-- In the far path the rounded magnitude equals `A * 2^scaleX + rem *
+2^scaleY`, where `A` is the width-`mBits+2` sum and `rem` is the discarded
+tail of the shifted signed `Y`. -/
+theorem FAddV3.far_magnitude_eq (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) :
+    let s := FAddV3.sortOperands f a b
+    let A := FAddV3.farSum f s.manX s.manY s.subtract s.d
+    let rem := FAddV3.remOf (FAddV3.manYSigned f s.manY s.subtract) s.d
+    FAddV3.resultMagnitude f a b =
+      A.toNat * 2 ^ FAddV3.scaleActual f s.expX +
+        rem * 2 ^ FAddV3.scaleActual f s.expY := by
+  intro s A rem
+  let X := s.manX.toNat
+  let Y := s.manY.toNat
+  let Yint : Int := if s.subtract then -(Y : Int) else (Y : Int)
+  let D : Int := ((2 ^ s.d : Nat) : Int)
+  let q : Int := Yint / D
+  let scaleX := FAddV3.scaleActual f s.expX
+  let scaleY := FAddV3.scaleActual f s.expY
+  let PX : Int := ((2 ^ scaleX : Nat) : Int)
+  let PY : Int := ((2 ^ scaleY : Nat) : Int)
+  let Pd : Int := ((2 ^ s.d : Nat) : Int)
+  have hXnormal : 2 ^ f.mBits ≤ X :=
+    FAddV3.sortOperands_far_X_normal f hf a b ha hb hfar
+  have hsumInt : (A.toNat : Int) = (X : Int) + q := by
+    have h := FAddV3.far_sum_toInt f s.manX s.manY s.subtract hfar hXnormal
+    simpa [A, X, Yint, D, q, FAddV3.farSum, FAddV3.manYAfterShift,
+      FAddV3.manYSigned] using h
+  have hremDecomp : Yint = q * D + (rem : Int) := by
+    have h := FAddV3.far_rem_decomp f s.manY s.subtract s.d
+    dsimp at h
+    simpa [Yint, D, q, Y, rem, FAddV3.manYSigned] using h.1
+  have hscale : scaleX = scaleY + s.d := by
+    dsimp [scaleX, scaleY]
+    exact FAddV3.sortOperands_scale_diff f hf a b ha hb
+  have hP : PX = PY * Pd := by
+    dsimp [PX, PY, Pd]
+    have hnat : 2 ^ scaleX = 2 ^ scaleY * 2 ^ s.d := by
+      rw [hscale, Nat.pow_add]
+    exact_mod_cast hnat
+  let Vint : Int := (A.toNat : Int) * PX + (rem : Int) * PY
+  let Vnat : Nat := A.toNat * 2 ^ scaleX + rem * 2 ^ scaleY
+  have hVcast : Vint = (Vnat : Int) := by
+    simp [Vint, Vnat, PX, PY]
+  have hYterm : (if s.subtract then
+        -((s.manY.toNat : Int) * ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int))
+      else
+        ((s.manY.toNat : Int) * ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int)))
+      = Yint * PY := by
+    dsimp [Yint, PY, scaleY, Y]
+    cases s.subtract <;> simp [Int.neg_mul]
+  have hs_eq : FAddV3.sortOperands f a b = s := rfl
+  have hExact : FAddV3.exactSum f a b =
+      (if s.signX then (-1 : Int) else 1) *
+        ((X : Int) * PX + Yint * PY) := by
+    have h := FAddV3.exactSum_eq_sorted_explicit f hf a b ha hb
+    rw [hs_eq] at h
+    rw [hYterm] at h
+    simpa [X, PX, PY, scaleX, scaleY] using h
+  have hExpr : (X : Int) * PX + Yint * PY = Vint := by
+    dsimp [Vint]
+    rw [hsumInt, hremDecomp]
+    calc
+      (X : Int) * PX + (q * D + (rem : Int)) * PY
+          = (X : Int) * PX + (q * D * PY + (rem : Int) * PY) := by
+            rw [Int.add_mul]
+      _ = (X : Int) * PX + (q * (D * PY) + (rem : Int) * PY) := by
+            rw [Int.mul_assoc]
+      _ = (X : Int) * PX + (q * (PY * D) + (rem : Int) * PY) := by
+            rw [Int.mul_comm D PY]
+      _ = (X : Int) * PX + (q * PX + (rem : Int) * PY) := by
+            rw [← hP]
+      _ = ((X : Int) * PX + q * PX) + (rem : Int) * PY := by
+            rw [Int.add_assoc]
+      _ = ((X : Int) + q) * PX + (rem : Int) * PY := by
+            rw [← Int.add_mul]
+  have hMag : FAddV3.resultMagnitude f a b = Vnat := by
+    unfold FAddV3.resultMagnitude
+    rw [hExact, hExpr]
+    by_cases hs : s.signX = true
+    · rw [ite_eq_left hs]
+      simp only [Int.neg_one_mul]
+      rw [hVcast, Int.natAbs_neg, Int.natAbs_natCast]
+    · rw [ite_eq_right hs]
+      simp only [Int.one_mul]
+      rw [hVcast, Int.natAbs_natCast]
+  exact hMag
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
