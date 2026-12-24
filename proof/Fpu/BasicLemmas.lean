@@ -118,4 +118,325 @@ theorem manWithOne_toNat (f : Format) (hf : f.Valid) (m : BitVec f.mBits) :
   apply Nat.mod_eq_of_lt
   omega
 
+/-- Right shift by a bit-vector amount is division by the corresponding power
+of two. -/
+theorem toNat_shiftRight_bv {w v : Nat} (x : BitVec w) (s : BitVec v) :
+    (x >>> s).toNat = x.toNat / 2 ^ s.toNat := by
+  rw [show x >>> s = x >>> s.toNat from rfl, BitVec.toNat_ushiftRight,
+    Nat.shiftRight_eq_div_pow]
+
+/-- The actual-exponent difference of two normal exponent fields is computed
+correctly by the bit-level subtract/sign-extend sequence. -/
+theorem expActual_sub_toNat (f : Format) (hf : f.Valid) (ex ey : BitVec f.eBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    (f.expActual ex - f.expActual ey).toNat = ex.toNat - ey.toNat := by
+  apply toNat_eq_of_toInt_bmod (x := f.expActual ex - f.expActual ey)
+    (d := ex.toNat - ey.toNat)
+  · omega
+  · have hx := expActual_toInt f hf ex hx1 hx2
+    have hy := expActual_toInt f hf ey hy1 hy2
+    have hcast : ((ex.toNat - ey.toNat : Nat) : Int) =
+        (ex.toNat : Int) - (ey.toNat : Int) := Int.ofNat_sub hge
+    rw [BitVec.toInt_sub, hx, hy, hcast]
+    have hsub : ((ex.toNat : Int) - (f.bias : Int)) -
+        ((ey.toNat : Int) - (f.bias : Int)) =
+        (ex.toNat : Int) - (ey.toNat : Int) := by omega
+    rw [hsub]
+
+/-- Right-shifting the restored Y significand by `s` is floor division by
+`2^(s.toNat)`. -/
+theorem manWithOne_shift_toNat (f : Format) (hf : f.Valid) (m : BitVec f.mBits)
+    (s : BitVec f.eBits) :
+    ((f.manWithOne m) >>> s).toNat =
+      (2 ^ f.mBits + m.toNat) / 2 ^ s.toNat := by
+  rw [toNat_shiftRight_bv, manWithOne_toNat f hf]
+
+/-- The bit-width-`mBits+2` sum of the two aligned significands has the
+expected natural-number value. -/
+theorem sum_toNat (f : Format) (hf : f.Valid) (mx my : BitVec f.mBits)
+    (s : BitVec f.eBits) :
+    (BitVec.zeroExtend (f.mBits + 2) (f.manWithOne mx)
+      + BitVec.zeroExtend (f.mBits + 2) ((f.manWithOne my) >>> s)).toNat
+      = (2 ^ f.mBits + mx.toNat)
+        + (2 ^ f.mBits + my.toNat) / 2 ^ s.toNat := by
+  have hm : 1 ≤ f.mBits := hf.2
+  have hxlt : (f.manWithOne mx).toNat < 2 ^ (f.mBits + 1) := by
+    rw [manWithOne_toNat f hf]
+    have := mx.isLt
+    have hpow : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hylt : (f.manWithOne my).toNat < 2 ^ (f.mBits + 1) := by
+    rw [manWithOne_toNat f hf]
+    have := my.isLt
+    have hpow : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hshiftlt : ((f.manWithOne my) >>> s).toNat < 2 ^ (f.mBits + 1) := by
+    rw [manWithOne_shift_toNat f hf]
+    have hdiv : (2 ^ f.mBits + my.toNat) / 2 ^ s.toNat ≤
+        2 ^ f.mBits + my.toNat := Nat.div_le_self _ _
+    omega
+  have hxext : (BitVec.zeroExtend (f.mBits + 2) (f.manWithOne mx)).toNat =
+      (f.manWithOne mx).toNat := by
+    rw [BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    have hle : 2 ^ (f.mBits + 1) ≤ 2 ^ (f.mBits + 2) :=
+      Nat.pow_le_pow_right (by omega) (by omega)
+    omega
+  have hyext : (BitVec.zeroExtend (f.mBits + 2)
+      ((f.manWithOne my) >>> s)).toNat =
+      ((f.manWithOne my) >>> s).toNat := by
+    rw [BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    have hle : 2 ^ (f.mBits + 1) ≤ 2 ^ (f.mBits + 2) :=
+      Nat.pow_le_pow_right (by omega) (by omega)
+    omega
+  have hsumlt :
+      (BitVec.zeroExtend (f.mBits + 2) (f.manWithOne mx)).toNat +
+      (BitVec.zeroExtend (f.mBits + 2) ((f.manWithOne my) >>> s)).toNat
+        < 2 ^ (f.mBits + 2) := by
+    rw [hxext, hyext]
+    have hpow : 2 ^ (f.mBits + 2) = 2 ^ (f.mBits + 1) * 2 := by
+      rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Nat.pow_succ]
+    omega
+  rw [BitVec.toNat_add_of_lt hsumlt, hxext, hyext]
+  rw [manWithOne_toNat f hf, manWithOne_shift_toNat f hf]
+
+/-- The integer cast of `2^w`, for `w ≥ 1`, as twice a smaller power of two. -/
+theorem two_pow_intCast_eq_mul (w : Nat) (hw : 1 ≤ w) :
+    ((2^w : Nat) : Int) = 2 * (2 : Int) ^ (w-1) := by
+  rw [Int.natCast_pow]
+  exact_mod_cast two_pow_eq_mul w hw
+
+/-- The biased exponent as an integer. -/
+theorem bias_intCast (f : Format) :
+    (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := by
+  unfold Format.bias
+  rw [Int.ofNat_sub (Nat.one_le_two_pow (n := f.eBits - 1))]
+  simp [Int.natCast_pow]
+
+theorem one_le_two_pow_int (w : Nat) : (1 : Int) ≤ (2 : Int) ^ w := by
+  have h := Nat.one_le_two_pow (n := w)
+  have : (1 : Int) ≤ ((2^w : Nat) : Int) := by exact_mod_cast h
+  simpa [Int.natCast_pow] using this
+
+/-- A bit at position `i` is set exactly when the number is at least `2^i`. -/
+theorem getLsbD_eq_true_iff_two_pow_le {w : Nat} (x : BitVec w) (i : Nat)
+    (h : x.toNat < 2 ^ (i + 1)) : x.getLsbD i = true ↔ 2 ^ i ≤ x.toNat := by
+  constructor
+  · intro hb
+    by_cases hlt : x.toNat < 2 ^ i
+    · exfalso
+      have ht : x.toNat.testBit i = false := Nat.testBit_lt_two_pow hlt
+      change x.toNat.testBit i = true at hb
+      rw [ht] at hb
+      cases hb
+    · omega
+  · intro hle
+    exact Nat.testBit_of_two_pow_le_and_two_pow_add_one_gt hle h
+
+/-- Normalization of the midpath carry: the extracted mantissa is `S` below
+the carry threshold and `S / 2` above it, with the implicit bit removed. -/
+theorem resMan_extract_toNat (f : Format) (hf : f.Valid)
+    (sum : BitVec (f.mBits + 2)) (S : Nat) (hS : sum.toNat = S)
+    (hlo : 2 ^ f.mBits ≤ S) (hhi : S < 2 ^ (f.mBits + 2)) :
+    (if sum.getLsbD (f.mBits + 1)
+       then sum.extractLsb' 1 f.mBits
+       else sum.extractLsb' 0 f.mBits).toNat
+      = if sum.getLsbD (f.mBits + 1)
+          then S / 2 - 2 ^ f.mBits
+          else S - 2 ^ f.mBits := by
+  have hm : 1 ≤ f.mBits := hf.2
+  have hiff : sum.getLsbD (f.mBits + 1) = true ↔
+      2 ^ (f.mBits + 1) ≤ S := by
+    have hh : sum.toNat < 2 ^ ((f.mBits + 1) + 1) := by
+      rw [hS]
+      have h : (f.mBits + 1) + 1 = f.mBits + 2 := by omega
+      rw [h]
+      exact hhi
+    simpa [hS] using getLsbD_eq_true_iff_two_pow_le sum (f.mBits + 1) hh
+  have hqdiv : ∀ q : Nat, 2 ^ f.mBits ≤ q → q < 2 ^ (f.mBits + 1) →
+      q % 2 ^ f.mBits = q - 2 ^ f.mBits := by
+    intro q hqlo hqhi
+    have hdiv : q / 2 ^ f.mBits = 1 := by
+      apply Nat.div_eq_of_lt_le
+      · simpa using hqlo
+      · have h2 : (1 + 1) * 2 ^ f.mBits = 2 ^ (f.mBits + 1) := by
+          rw [show f.mBits + 1 = f.mBits + 1 from rfl, Nat.pow_succ, Nat.mul_comm]
+        omega
+    rw [Nat.mod_eq_sub, hdiv]
+    omega
+  by_cases hc : sum.getLsbD (f.mBits + 1) = true
+  · have hle : 2 ^ (f.mBits + 1) ≤ S := (hiff.mp hc)
+    simp only [hc, ite_true]
+    rw [BitVec.extractLsb'_toNat, hS, Nat.shiftRight_eq_div_pow]
+    change (S / 2) % 2 ^ f.mBits = S / 2 - 2 ^ f.mBits
+    apply hqdiv
+    · omega
+    · have hpow : 2 ^ (f.mBits + 2) = 2 ^ (f.mBits + 1) * 2 := by
+        rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Nat.pow_succ]
+      omega
+  · have hcf : sum.getLsbD (f.mBits + 1) = false := by
+      cases h : sum.getLsbD (f.mBits + 1) with
+      | false => rfl
+      | true => exfalso; exact hc h
+    have hcf' : ¬ (sum.getLsbD (f.mBits + 1) = true) := by rw [hcf]; simp
+    have hlt : S < 2 ^ (f.mBits + 1) := by
+      have hnot : ¬ 2 ^ (f.mBits + 1) ≤ S := fun hle => hcf' (hiff.mpr hle)
+      omega
+    simp only [hcf, Bool.false_eq_true, ite_false]
+    rw [BitVec.extractLsb'_toNat, hS]
+    simp only [Nat.shiftRight_zero]
+    apply hqdiv
+    · exact hlo
+    · exact hlt
+
+/-- Converting the bias literal to `Int`.  The bias is less than `2^(w-1)`, so
+it maps to the same nonnegative integer. -/
+theorem ofNat_bias_toInt (f : Format) (hf : f.Valid) :
+    (BitVec.ofNat f.eBits f.bias).toInt = (f.bias : Int) := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hw1 : 1 ≤ f.eBits := by omega
+  have hbI : (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := bias_intCast f
+  have hpowI : ((2^f.eBits : Nat) : Int) = 2 * (2 : Int) ^ (f.eBits - 1) :=
+    two_pow_intCast_eq_mul f.eBits hw1
+  have hK := one_le_two_pow_int (f.eBits - 1)
+  rw [BitVec.toInt_ofNat']
+  apply Int.bmod_eq_of_le_mul_two
+  · rw [hbI, hpowI]; omega
+  · rw [hbI, hpowI]; omega
+
+/-- The one literal is represented correctly at any width at least two. -/
+theorem ofNat_one_toInt (f : Format) (hf : f.Valid) :
+    (BitVec.ofNat f.eBits 1).toInt = 1 := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hw1 : 1 ≤ f.eBits := by omega
+  have hpowI : ((2^f.eBits : Nat) : Int) = 2 * (2 : Int) ^ (f.eBits - 1) :=
+    two_pow_intCast_eq_mul f.eBits hw1
+  have hK := one_le_two_pow_int (f.eBits - 1)
+  rw [BitVec.toInt_ofNat']
+  apply Int.bmod_eq_of_le_mul_two
+  · rw [hpowI]; omega
+  · rw [hpowI]
+    have hK2 : (2 : Int) ≤ (2 : Int) ^ (f.eBits - 1) := by
+      have hNat : 2 ≤ 2 ^ (f.eBits - 1) := by
+        have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
+          (show 1 ≤ f.eBits - 1 by omega)
+        simpa using h
+      exact_mod_cast hNat
+    have h := Int.mul_lt_mul_of_pos_left
+      (show (1 : Int) < (2 : Int) ^ (f.eBits - 1) by omega) (by omega : (0 : Int) < 2)
+    simpa using h
+
+/-- Adding one to an actual exponent, under the no-overflow bound, corresponds
+to adding one to its integer value. -/
+theorem expActual_add_one_toInt (f : Format) (hf : f.Valid) (ex : BitVec f.eBits)
+    (hx1 : 1 ≤ ex.toNat) (hno : ex.toNat + 1 ≤ 2 ^ f.eBits - 2) :
+    (f.expActual ex + BitVec.ofNat f.eBits 1).toInt
+      = (ex.toNat : Int) - (f.bias : Int) + 1 := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hw1 : 1 ≤ f.eBits := by omega
+  have hx2 : ex.toNat ≤ 2 ^ f.eBits - 2 := by omega
+  have hx := expActual_toInt f hf ex hx1 hx2
+  have h1 := ofNat_one_toInt f hf
+  rw [BitVec.toInt_add, hx, h1]
+  apply Int.bmod_eq_of_le_mul_two
+  · have hbI := bias_intCast f
+    have hpowI := two_pow_intCast_eq_mul f.eBits hw1
+    have hK := one_le_two_pow_int (f.eBits - 1)
+    have hx1I : (1 : Int) ≤ ex.toNat := by exact_mod_cast hx1
+    rw [hbI, hpowI]
+    omega
+  · have hbI := bias_intCast f
+    have hpowI := two_pow_intCast_eq_mul f.eBits hw1
+    have hK := one_le_two_pow_int (f.eBits - 1)
+    have hnoI : (ex.toNat : Int) + 1 ≤ 2 * (2 : Int) ^ (f.eBits - 1) - 2 := by
+      have h : ((ex.toNat + 1 : Nat) : Int) ≤ ((2^f.eBits - 2 : Nat) : Int) := by
+        exact_mod_cast hno
+      have h2 : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hw
+      rw [Int.ofNat_sub h2] at h
+      have hcast : ((ex.toNat + 1 : Nat) : Int) = (ex.toNat : Int) + 1 := by simp
+      rw [hcast, hpowI] at h
+      exact h
+    rw [hbI, hpowI]
+    omega
+
+/-- The final exponent-field adjustment: adding the bias back after one optional
+normalization increment.  Under the no-overflow bound, this produces exactly
+`ex.toNat + c` in the exponent field. -/
+theorem resExp_toNat (f : Format) (hf : f.Valid) (ex : BitVec f.eBits) (c : Bool)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hno : ex.toNat + (if c then 1 else 0) ≤ 2 ^ f.eBits - 2) :
+    ((if c then f.expActual ex + BitVec.ofNat f.eBits 1 else f.expActual ex)
+        + BitVec.ofNat f.eBits f.bias).toNat
+      = ex.toNat + (if c then 1 else 0) := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hM : ex.toNat < 2 ^ f.eBits := by omega
+  have hbInt := ofNat_bias_toInt f hf
+  cases c
+  · -- no normalization increment
+    have hno' : ex.toNat ≤ 2 ^ f.eBits - 2 := by simpa using hno
+    apply toNat_eq_of_toInt_bmod (x := f.expActual ex + BitVec.ofNat f.eBits f.bias) (d := ex.toNat)
+    · simpa using hM
+    · rw [BitVec.toInt_add, expActual_toInt f hf ex hx1 hx2, hbInt]
+      have hsum : (ex.toNat : Int) - (f.bias : Int) + (f.bias : Int) = (ex.toNat : Int) := by omega
+      rw [hsum]
+  · -- normalization increment
+    have hno' : ex.toNat + 1 ≤ 2 ^ f.eBits - 2 := by simpa using hno
+    apply toNat_eq_of_toInt_bmod
+      (x := (f.expActual ex + BitVec.ofNat f.eBits 1) + BitVec.ofNat f.eBits f.bias)
+      (d := ex.toNat + 1)
+    · have : ex.toNat + 1 < 2 ^ f.eBits := by omega
+      simpa using this
+    · have hadd := expActual_add_one_toInt f hf ex hx1 hno'
+      rw [BitVec.toInt_add, hadd, hbInt]
+      have hsum : (ex.toNat : Int) - (f.bias : Int) + 1 + (f.bias : Int) =
+          (ex.toNat : Int) + 1 := by omega
+      rw [hsum]
+      have hcast : ((ex.toNat + 1 : Nat) : Int) = (ex.toNat : Int) + 1 := by simp
+      rw [hcast]
+
+/-- Dividing `S*2^i + R` by `2^i` recovers `S` when `R < 2^i`. -/
+theorem div_scaled (S R i : Nat) (hR : R < 2^i) :
+    (S * 2^i + R) / 2^i = S := by
+  apply Nat.div_eq_of_lt_le
+  · omega
+  · have hdist : (S + 1) * 2^i = S * 2^i + 2^i := by
+      rw [Nat.add_mul, Nat.one_mul]
+    rw [hdist]
+    omega
+
+/-- The leading-bit position of `S*2^i + R` when `S` has leading-bit
+position `k` and `R < 2^i`. -/
+theorem log2_scaled (S R i k : Nat) (hSlo : 2^k ≤ S) (hShi : S < 2^(k+1))
+    (hR : R < 2^i) : Nat.log2 (S * 2^i + R) = k + i := by
+  have hpow : (2 : Nat)^(k+i) = 2^k * 2^i := Nat.pow_add 2 k i
+  have hpow' : 2^(k+i+1) = 2^(k+1) * 2^i := by
+    rw [show k+i+1 = (k+1)+i by omega, Nat.pow_add]
+  have hlower : 2^(k+i) ≤ S * 2^i + R := by
+    rw [hpow]
+    exact Nat.le_trans (Nat.mul_le_mul_right (2^i) hSlo) (Nat.le_add_right _ _)
+  have hS1 : S + 1 ≤ 2^(k+1) := by omega
+  have hupper : S * 2^i + R < 2^(k+i+1) := by
+    rw [hpow']
+    have hmul : (S + 1) * 2^i ≤ 2^(k+1) * 2^i := Nat.mul_le_mul_right _ hS1
+    have hdist : (S + 1) * 2^i = S * 2^i + 2^i := by
+      rw [Nat.add_mul, Nat.one_mul]
+    have hlt : S * 2^i + R < (S + 1) * 2^i := by
+      rw [hdist]; omega
+    exact Nat.lt_of_lt_of_le hlt hmul
+  have hne : S * 2^i + R ≠ 0 := by
+    intro h
+    have hpos : 0 < 2^(k+i) := Nat.two_pow_pos _
+    omega
+  exact (Nat.log2_eq_iff hne).2 ⟨hlower, hupper⟩
+
+/-- The same scaling shifted one more bit: `(S*2^i+R)/2^(i+1) = S/2`. -/
+theorem div_scaled_two (S R i : Nat) (hR : R < 2^i) :
+    (S * 2^i + R) / 2^(i+1) = S / 2 := by
+  have h := div_scaled S R i hR
+  rw [show 2^(i+1) = 2^i * 2 by rw [Nat.pow_succ]]
+  rw [← Nat.div_div_eq_div_mul, h]
+
 end Fpu
