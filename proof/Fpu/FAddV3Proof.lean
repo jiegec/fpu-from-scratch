@@ -127,6 +127,15 @@ def FAddV3.actualScale (f : Format) (e : BitVec f.eBits)
     (m : BitVec f.mBits) : Nat :=
   ((FAddV3.expActualOf f e m).toInt - f.eMin).toNat
 
+/-- Exponent scaling applied to an already-computed actual exponent. -/
+def FAddV3.scaleActual (f : Format) (exp : BitVec f.eBits) : Nat :=
+  (exp.toInt - f.eMin).toNat
+
+theorem FAddV3.scaleActual_expActualOf (f : Format) (e : BitVec f.eBits)
+    (m : BitVec f.mBits) :
+    FAddV3.scaleActual f (FAddV3.expActualOf f e m) =
+      FAddV3.actualScale f e m := rfl
+
 /-- The specification's magnitude equals the restored significand scaled by
 the actual exponent. -/
 theorem FAddV3.magnitudeUnits_eq (f : Format) (hf : f.Valid)
@@ -1414,6 +1423,305 @@ theorem FAddV3.actualFieldExp_bounds (f : Format) (hf : f.Valid)
         have hApos : 1 ≤ 2 ^ (f.eBits - 1) := Nat.one_le_two_pow
         omega
       omega
+
+
+/-- Projection lemmas for the sorted operand bundle. -/
+theorem FAddV3.sortOperands_signX (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).signX =
+      (if f.expField a < f.expField b then (f.signField b).getLsbD 0
+       else (f.signField a).getLsbD 0) := rfl
+
+theorem FAddV3.sortOperands_subtract (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).subtract =
+      ((f.signField a).getLsbD 0 != (f.signField b).getLsbD 0) := rfl
+
+theorem FAddV3.sortOperands_expX (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).expX =
+      (if f.expField a < f.expField b then
+        FAddV3.expActualOf f (f.expField b) (f.manField b)
+       else FAddV3.expActualOf f (f.expField a) (f.manField a)) := rfl
+
+theorem FAddV3.sortOperands_expY (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).expY =
+      (if f.expField a < f.expField b then
+        FAddV3.expActualOf f (f.expField a) (f.manField a)
+       else FAddV3.expActualOf f (f.expField b) (f.manField b)) := rfl
+
+theorem FAddV3.sortOperands_manX (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).manX =
+      (if f.expField a < f.expField b then
+        FAddV3.manActualOf f (f.expField b) (f.manField b)
+       else FAddV3.manActualOf f (f.expField a) (f.manField a)) := rfl
+
+theorem FAddV3.sortOperands_manY (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).manY =
+      (if f.expField a < f.expField b then
+        FAddV3.manActualOf f (f.expField a) (f.manField a)
+       else FAddV3.manActualOf f (f.expField b) (f.manField b)) := rfl
+
+theorem FAddV3.sortOperands_d (f : Format) (a b : BitVec f.width) :
+    (FAddV3.sortOperands f a b).d =
+      ((FAddV3.sortOperands f a b).expX -
+        (FAddV3.sortOperands f a b).expY).toNat := rfl
+
+
+/-- The sorted operands have `expY ≤ expX` as signed actual exponents. -/
+theorem FAddV3.sortOperands_exp_order (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    (FAddV3.sortOperands f a b).expY.toInt ≤
+      (FAddV3.sortOperands f a b).expX.toInt := by
+  by_cases hlt : f.expField a < f.expField b
+  · have hle : (f.expField a).toNat ≤ (f.expField b).toNat :=
+      Nat.le_of_lt (BitVec.lt_def.mp hlt)
+    have hm := FAddV3.actualFieldExp_mono f (f.expField a) (f.expField b) hle
+    rw [FAddV3.sortOperands_expX, FAddV3.sortOperands_expY]
+    simp [hlt]
+    rw [FAddV3.expActualOf_toInt_field f hf a ha,
+      FAddV3.expActualOf_toInt_field f hf b hb]
+    exact hm
+  · have hnot : ¬ (f.expField a).toNat < (f.expField b).toNat := by
+      intro h
+      exact hlt (BitVec.lt_def.mpr h)
+    have hle : (f.expField b).toNat ≤ (f.expField a).toNat := by omega
+    have hm := FAddV3.actualFieldExp_mono f (f.expField b) (f.expField a) hle
+    rw [FAddV3.sortOperands_expX, FAddV3.sortOperands_expY]
+    simp [hlt]
+    rw [FAddV3.expActualOf_toInt_field f hf b hb,
+      FAddV3.expActualOf_toInt_field f hf a ha]
+    exact hm
+
+/-- The total span of finite nonzero actual exponents is below `2^eBits`. -/
+theorem FAddV3.eMax_sub_eMin_lt (f : Format) (hf : f.Valid) :
+    f.eMax - f.eMin < ((2 ^ f.eBits : Nat) : Int) := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hpow : 2 ^ f.eBits = 2 * 2 ^ (f.eBits - 1) := by
+    calc
+      2 ^ f.eBits = 2 ^ ((f.eBits - 1) + 1) := by
+        rw [show (f.eBits - 1) + 1 = f.eBits by omega]
+      _ = 2 ^ (f.eBits - 1) * 2 := by rw [Nat.pow_succ]
+      _ = 2 * 2 ^ (f.eBits - 1) := by rw [Nat.mul_comm]
+  have hb : f.bias = 2 ^ (f.eBits - 1) - 1 := rfl
+  unfold Format.eMax Format.eMin
+  omega
+
+
+/-- The sorted exponent difference is the ordinary integer difference. -/
+theorem FAddV3.sortOperands_d_eq (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    (FAddV3.sortOperands f a b).d =
+      ((FAddV3.sortOperands f a b).expX.toInt -
+        (FAddV3.sortOperands f a b).expY.toInt).toNat := by
+  let s := FAddV3.sortOperands f a b
+  have hord : s.expY.toInt ≤ s.expX.toInt :=
+    FAddV3.sortOperands_exp_order f hf a b ha hb
+  have hspan := FAddV3.eMax_sub_eMin_lt f hf
+  have hdiff_lt : s.expX.toInt - s.expY.toInt < ((2 ^ f.eBits : Nat) : Int) := by
+    by_cases hlt : f.expField a < f.expField b
+    · have hx : s.expX = FAddV3.expActualOf f (f.expField b) (f.manField b) := by
+        dsimp [s]
+        rw [FAddV3.sortOperands_expX]
+        simp [hlt]
+      have hy : s.expY = FAddV3.expActualOf f (f.expField a) (f.manField a) := by
+        dsimp [s]
+        rw [FAddV3.sortOperands_expY]
+        simp [hlt]
+      rw [hx, hy, FAddV3.expActualOf_toInt_field f hf b hb,
+        FAddV3.expActualOf_toInt_field f hf a ha]
+      have hbndb := FAddV3.actualFieldExp_bounds f hf b hb
+      have hbnda := FAddV3.actualFieldExp_bounds f hf a ha
+      omega
+    · have hx : s.expX = FAddV3.expActualOf f (f.expField a) (f.manField a) := by
+        dsimp [s]
+        rw [FAddV3.sortOperands_expX]
+        simp [hlt]
+      have hy : s.expY = FAddV3.expActualOf f (f.expField b) (f.manField b) := by
+        dsimp [s]
+        rw [FAddV3.sortOperands_expY]
+        simp [hlt]
+      rw [hx, hy, FAddV3.expActualOf_toInt_field f hf a ha,
+        FAddV3.expActualOf_toInt_field f hf b hb]
+      have hbndb := FAddV3.actualFieldExp_bounds f hf b hb
+      have hbnda := FAddV3.actualFieldExp_bounds f hf a ha
+      omega
+  have hsub := FAddV3.bitvec_sub_toNat_of_nonneg f.eBits s.expX s.expY
+    s.expX.toInt s.expY.toInt rfl rfl hord hdiff_lt
+  change s.d = (s.expX.toInt - s.expY.toInt).toNat
+  rw [show s.d = (s.expX - s.expY).toNat by
+    dsimp [s]
+    exact FAddV3.sortOperands_d f a b]
+  exact hsub
+
+/-- The X scale is the Y scale plus the sorted exponent difference. -/
+theorem FAddV3.sortOperands_scale_diff (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    FAddV3.scaleActual f (FAddV3.sortOperands f a b).expX =
+      FAddV3.scaleActual f (FAddV3.sortOperands f a b).expY +
+        (FAddV3.sortOperands f a b).d := by
+  let s := FAddV3.sortOperands f a b
+  have hord : s.expY.toInt ≤ s.expX.toInt :=
+    FAddV3.sortOperands_exp_order f hf a b ha hb
+  have hd_eq : s.d = (s.expX.toInt - s.expY.toInt).toNat :=
+    FAddV3.sortOperands_d_eq f hf a b ha hb
+  have hYgeE : f.eMin ≤ s.expY.toInt := by
+    by_cases hlt : f.expField a < f.expField b
+    · have hy : s.expY = FAddV3.expActualOf f (f.expField a) (f.manField a) := by
+        dsimp [s]
+        rw [FAddV3.sortOperands_expY]
+        simp [hlt]
+      rw [hy, FAddV3.expActualOf_toInt_field f hf a ha]
+      exact (FAddV3.actualFieldExp_bounds f hf a ha).1
+    · have hy : s.expY = FAddV3.expActualOf f (f.expField b) (f.manField b) := by
+        dsimp [s]
+        rw [FAddV3.sortOperands_expY]
+        simp [hlt]
+      rw [hy, FAddV3.expActualOf_toInt_field f hf b hb]
+      exact (FAddV3.actualFieldExp_bounds f hf b hb).1
+  have h1 : 0 ≤ s.expY.toInt - f.eMin := by omega
+  have h2 : 0 ≤ s.expX.toInt - s.expY.toInt := by omega
+  have hXeq : s.expX.toInt - f.eMin =
+      (s.expY.toInt - f.eMin) + (s.expX.toInt - s.expY.toInt) := by omega
+  dsimp [FAddV3.scaleActual]
+  rw [hd_eq, hXeq, Int.toNat_add h1 h2]
+
+
+/-- Combining two signed magnitudes into the sorted-mixture form used by the
+far and close paths. -/
+theorem FAddV3.signed_sum_eq (sa sb : Bool) (Ua Ub : Int) :
+    (if sa then -Ua else Ua) + (if sb then -Ub else Ub)
+      = (if sa then (-1 : Int) else 1) *
+          (Ua + (if sa != sb then -Ub else Ub)) := by
+  cases sa <;> cases sb <;> simp <;> omega
+
+
+/-- The exact signed sum, expressed in terms of the raw operand fields and the
+field comparison used by step 1. -/
+theorem FAddV3.exactSum_eq_if (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    let expA := f.expField a
+    let expB := f.expField b
+    let manA := f.manField a
+    let manB := f.manField b
+    let signA := (f.signField a).getLsbD 0
+    let signB := (f.signField b).getLsbD 0
+    let Ua : Int :=
+      ((FAddV3.manActualOf f expA manA).toNat : Int) *
+        ((2 ^ FAddV3.actualScale f expA manA : Nat) : Int)
+    let Ub : Int :=
+      ((FAddV3.manActualOf f expB manB).toNat : Int) *
+        ((2 ^ FAddV3.actualScale f expB manB : Nat) : Int)
+    FAddV3.exactSum f a b =
+      if expA < expB then
+        (if signB then (-1 : Int) else 1) *
+          (Ub + if signA = signB then Ua else -Ua)
+      else
+        (if signA then (-1 : Int) else 1) *
+          (Ua + if signA = signB then Ub else -Ub) := by
+  intro expA expB manA manB signA signB Ua Ub
+  have hexact : FAddV3.exactSum f a b =
+      (if signA then -Ua else Ua) + (if signB then -Ub else Ub) := by
+    dsimp [signA, signB, Ua, Ub, expA, manA, expB, manB]
+    unfold FAddV3.exactSum FAddV3.signedUnits
+    rw [FAddV3.magnitudeUnits_eq f hf a ha, FAddV3.magnitudeUnits_eq f hf b hb]
+    simp [Int.natCast_mul]
+  rw [hexact]
+  by_cases hlt : expA < expB
+  · simp only [hlt, ite_true]
+    rw [Int.add_comm (if signA then (-Ua) else Ua) (if signB then (-Ub) else Ub)]
+    rw [FAddV3.signed_sum_eq signB signA Ub Ua]
+    have hcond : (if signB != signA then -Ua else Ua) =
+        (if signA = signB then Ua else -Ua) := by
+      cases signA <;> cases signB <;> simp
+    rw [hcond]
+  · simp only [hlt, ite_false]
+    rw [FAddV3.signed_sum_eq signA signB Ua Ub]
+    have hcond : (if signA != signB then -Ub else Ub) =
+        (if signA = signB then Ub else -Ub) := by
+      cases signA <;> cases signB <;> simp
+    rw [hcond]
+
+
+/-- The exact signed sum in terms of the sorted operand bundle. -/
+theorem FAddV3.exactSum_eq_sorted (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    let s := FAddV3.sortOperands f a b
+    FAddV3.exactSum f a b =
+      (if s.signX then (-1 : Int) else 1) *
+        (((s.manX.toNat : Int) *
+            ((2 ^ FAddV3.scaleActual f s.expX : Nat) : Int)) +
+          (if s.subtract then
+            -((s.manY.toNat : Int) *
+                ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int))
+           else
+            ((s.manY.toNat : Int) *
+                ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int)))) := by
+  intro s
+  rw [FAddV3.exactSum_eq_if f hf a b ha hb]
+  dsimp [s, FAddV3.sortOperands]
+  by_cases hlt : f.expField a < f.expField b
+  · simp [hlt, FAddV3.scaleActual_expActualOf]
+  · simp [hlt, FAddV3.scaleActual_expActualOf]
+
+
+/-- The far-path sum lies in `[2^(mBits-1), 2^(mBits+2))`. -/
+theorem FAddV3.far_sum_bounds (f : Format) (hf : f.Valid)
+    (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) {d : Nat}
+    (hd : 2 ≤ d) (hX : 2 ^ f.mBits ≤ manX.toNat) :
+    let w := f.mBits + 2
+    let x := BitVec.zeroExtend w manX
+    let y := BitVec.sshiftRight
+      (if subtract then -BitVec.zeroExtend w manY else BitVec.zeroExtend w manY) d
+    2 ^ (f.mBits - 1) ≤ (x + y).toNat ∧ (x + y).toNat < 2 ^ (f.mBits + 2) := by
+  intro w x y
+  have hm1 : 1 ≤ f.mBits := hf.2
+  have hsumInt := FAddV3.far_sum_toInt f manX manY subtract hd hX
+  dsimp at hsumInt
+  have hq := FAddV3.far_q_bounds f manY subtract hd
+  dsimp at hq
+  have hqlo : -((2 ^ (f.mBits - 1) : Nat) : Int) ≤
+      (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+        ((2 ^ d : Nat) : Int) := hq.1
+  have hqhi : (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+        ((2 ^ d : Nat) : Int) < ((2 ^ (f.mBits - 1) : Nat) : Int) := hq.2
+  have hXlo : ((2 ^ f.mBits : Nat) : Int) ≤ (manX.toNat : Int) := by
+    exact_mod_cast hX
+  have hXhi : (manX.toNat : Int) < ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+    exact_mod_cast manX.isLt
+  have hAcast : (((x + y).toNat) : Int) =
+      (manX.toNat : Int) +
+        (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+          ((2 ^ d : Nat) : Int) := hsumInt
+  have hAloInt : ((2 ^ (f.mBits - 1) : Nat) : Int) ≤ ((x + y).toNat : Int) := by
+    rw [hAcast]
+    have hX2B : ((2 ^ f.mBits : Nat) : Int) =
+        2 * ((2 ^ (f.mBits - 1) : Nat) : Int) := by
+      have hpow : 2 ^ f.mBits = 2 * 2 ^ (f.mBits - 1) := by
+        calc
+          2 ^ f.mBits = 2 ^ ((f.mBits - 1) + 1) := by
+            rw [show (f.mBits - 1) + 1 = f.mBits by omega]
+          _ = 2 ^ (f.mBits - 1) * 2 := by rw [Nat.pow_succ]
+          _ = 2 * 2 ^ (f.mBits - 1) := by rw [Nat.mul_comm]
+      exact_mod_cast hpow
+    omega
+  have hAhiInt : ((x + y).toNat : Int) < ((2 ^ (f.mBits + 2) : Nat) : Int) := by
+    rw [hAcast]
+    have hlePow : ((2 ^ (f.mBits - 1) : Nat) : Int) ≤
+        ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+      exact_mod_cast Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
+        (by omega : f.mBits - 1 ≤ f.mBits + 1)
+    have hpow : ((2 ^ (f.mBits + 2) : Nat) : Int) =
+        2 * ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+      have hnat : 2 ^ (f.mBits + 2) = 2 * 2 ^ (f.mBits + 1) := by
+        calc
+          2 ^ (f.mBits + 2) = 2 ^ ((f.mBits + 1) + 1) := by
+            rw [show (f.mBits + 1) + 1 = f.mBits + 2 by omega]
+          _ = 2 ^ (f.mBits + 1) * 2 := by rw [Nat.pow_succ]
+          _ = 2 * 2 ^ (f.mBits + 1) := by rw [Nat.mul_comm]
+      exact_mod_cast hnat
+    rw [hpow]
+    omega
+  constructor
+  · exact_mod_cast hAloInt
+  · exact_mod_cast hAhiInt
 
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
