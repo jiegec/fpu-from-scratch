@@ -32,6 +32,17 @@ def FAddV3.manActualOf (f : Format) (e : BitVec f.eBits)
   else BitVec.zeroExtend (f.mBits + 1) m
     + BitVec.ofNat (f.mBits + 1) (2 ^ f.mBits)
 
+/-- The sorted operands produced by step 1 of FAddV3. -/
+structure FAddV3.Sorted (f : Format) where
+  signX : Bool
+  subtract : Bool
+  expX : BitVec f.eBits
+  expY : BitVec f.eBits
+  manX : BitVec (f.mBits + 1)
+  manY : BitVec (f.mBits + 1)
+  d : Nat
+  deriving Repr
+
 /-- The unrounded result state between the far/close paths and step 3. -/
 structure FAddV3.Unrounded (f : Format) where
   sign : Bool
@@ -145,9 +156,10 @@ def FAddV3.close (f : Format) (rm : RoundingMode) (signX subtract : Bool)
     { sign := resSign, exp := BitVec.setWidth f.eBits expNorm,
       man := resManNormal, roundBit := false, stickyBit := false }
 
-/-- Step 1 and the far/close path selection. -/
-def FAddV3.unrounded (f : Format) (rm : RoundingMode)
-    (a b : BitVec f.width) : FAddV3.Unrounded f :=
+/-- Step 1: unpack, classify, restore implicit bits, sort, and compute the
+exponent difference. -/
+def FAddV3.sortOperands (f : Format) (a b : BitVec f.width) :
+    FAddV3.Sorted f :=
   let signA := (f.signField a).getLsbD 0
   let signB := (f.signField b).getLsbD 0
   let expA := f.expField a
@@ -166,9 +178,20 @@ def FAddV3.unrounded (f : Format) (rm : RoundingMode)
   let manY := if bLarger then manAActual else manBActual
   let subtract := signA != signB
   let expDiff := expX - expY
-  let d := expDiff.toNat
-  if 2 ≤ d then FAddV3.far f signX subtract expX manX manY d
-  else FAddV3.close f rm signX subtract expY manX manY d
+  { signX := signX
+    subtract := subtract
+    expX := expX
+    expY := expY
+    manX := manX
+    manY := manY
+    d := expDiff.toNat }
+
+/-- Step 1 and the far/close path selection. -/
+def FAddV3.unrounded (f : Format) (rm : RoundingMode)
+    (a b : BitVec f.width) : FAddV3.Unrounded f :=
+  let s := FAddV3.sortOperands f a b
+  if 2 ≤ s.d then FAddV3.far f s.signX s.subtract s.expX s.manX s.manY s.d
+  else FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d
 
 /-- Steps 3 and 4: round and pack an unrounded result. -/
 def FAddV3.roundPack (f : Format) (rm : RoundingMode)

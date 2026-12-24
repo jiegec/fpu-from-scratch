@@ -1366,6 +1366,55 @@ theorem FAddV3.far_sum_toInt (f : Format)
   dsimp [N, X, r, q, Yint, MD, MWint, MW]
   exact hNmod
 
+
+/-- The actual exponent of a finite nonzero operand lies between `eMin` and
+`eMax`. -/
+theorem FAddV3.actualFieldExp_bounds (f : Format) (hf : f.Valid)
+    (x : BitVec f.width) (hx : f.isFiniteNonzero x) :
+    f.eMin ≤ FAddV3.actualFieldExp f (f.expField x) ∧
+      FAddV3.actualFieldExp f (f.expField x) ≤ f.eMax := by
+  have hw : 2 ≤ f.eBits := hf.1
+  let e := f.expField x
+  change f.eMin ≤ FAddV3.actualFieldExp f e ∧ FAddV3.actualFieldExp f e ≤ f.eMax
+  have hene : e.toNat ≠ 2 ^ f.eBits - 1 := by simpa [e] using hx.1
+  have hmax : e.toNat ≤ 2 ^ f.eBits - 1 := Nat.le_sub_one_of_lt e.isLt
+  have hlt2 : e.toNat < 2 ^ f.eBits - 1 := Nat.lt_of_le_of_ne hmax hene
+  have hpow2 : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hw
+  have hele : e.toNat ≤ 2 ^ f.eBits - 2 := by
+    have h1 := Nat.le_sub_one_of_lt hlt2
+    have hsub : (2 ^ f.eBits - 1) - 1 = 2 ^ f.eBits - 2 := by omega
+    rwa [hsub] at h1
+  unfold FAddV3.actualFieldExp
+  by_cases he0 : e.toNat = 0
+  · simp [he0]
+    have hpow : 2 ≤ 2 ^ (f.eBits - 1) := by
+      have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
+        (by omega : 1 ≤ f.eBits - 1)
+      simpa using h
+    have hbias : 1 ≤ f.bias := by
+      unfold Format.bias
+      omega
+    unfold Format.eMin Format.eMax
+    omega
+  · have he1 : 1 ≤ e.toNat := by omega
+    simp [he0]
+    constructor
+    · unfold Format.eMin
+      omega
+    · unfold Format.eMax
+      have hpow : 2 ^ f.eBits = 2 * 2 ^ (f.eBits - 1) := by
+        calc
+          2 ^ f.eBits = 2 ^ ((f.eBits - 1) + 1) := by
+            rw [show (f.eBits - 1) + 1 = f.eBits by omega]
+          _ = 2 ^ (f.eBits - 1) * 2 := by rw [Nat.pow_succ]
+          _ = 2 * 2 ^ (f.eBits - 1) := by rw [Nat.mul_comm]
+      have hb : f.bias = 2 ^ (f.eBits - 1) - 1 := rfl
+      have hbias2 : 2 * f.bias = 2 ^ f.eBits - 2 := by
+        rw [hb, hpow]
+        have hApos : 1 ≤ 2 ^ (f.eBits - 1) := Nat.one_le_two_pow
+        omega
+      omega
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
