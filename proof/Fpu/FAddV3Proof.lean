@@ -842,6 +842,87 @@ theorem FAddV3.remOf_of_neg_ge {w : Nat} (y : BitVec w) {d : Nat}
     2 ^ d - (2 ^ w - y.toNat)
   rw [← Int.natCast_sub hWNleM, Int.toNat_natCast]
 
+
+/-- When the shift amount is greater than the width, the highest bit of the
+signed remainder is the sign bit of the original bit-vector. -/
+theorem FAddV3.remOf_top_gt {w : Nat} (y : BitVec w) {d : Nat}
+    (hw : 1 ≤ w) (hd : w < d) :
+    decide (2 ^ (d - 1) ≤ FAddV3.remOf y d) = y.getLsbD (w - 1) := by
+  have hpoww : 2 ^ w = 2 * 2 ^ (w - 1) := by
+    calc
+      2 ^ w = 2 ^ ((w - 1) + 1) := by rw [show (w - 1) + 1 = w by omega]
+      _ = 2 ^ (w - 1) * 2 := by rw [Nat.pow_succ]
+      _ = 2 * 2 ^ (w - 1) := by rw [Nat.mul_comm]
+  have hwexp : w - 1 + 1 = w := by omega
+  by_cases hmsb : 2 * y.toNat < 2 ^ w
+  · have hR : FAddV3.remOf y d = y.toNat := by
+      rw [FAddV3.remOf_of_nonneg y d hmsb]
+      apply Nat.mod_eq_of_lt
+      have hy := y.isLt
+      have hlepow : 2 ^ w ≤ 2 ^ d :=
+        Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+      omega
+    rw [hR]
+    have hbit : y.getLsbD (w - 1) = false := by
+      rw [getLsbD_eq_decide_mod y (w - 1)]
+      have hmod : y.toNat % 2 ^ (w - 1 + 1) = y.toNat := by
+        rw [hwexp]
+        exact Nat.mod_eq_of_lt y.isLt
+      rw [hmod]
+      have hnot : ¬ 2 ^ (w - 1) ≤ y.toNat := by omega
+      simp [hnot]
+    rw [hbit]
+    have hnot : ¬ 2 ^ (d - 1) ≤ y.toNat := by
+      have hy := y.isLt
+      have hlepow : 2 ^ w ≤ 2 ^ (d - 1) :=
+        Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+      omega
+    simp [hnot]
+  · have hR : FAddV3.remOf y d = 2 ^ d - (2 ^ w - y.toNat) :=
+      FAddV3.remOf_of_neg_ge y hmsb (by omega)
+    rw [hR]
+    have hNge : 2 ^ (w - 1) ≤ y.toNat := by omega
+    have hbit : y.getLsbD (w - 1) = true := by
+      rw [getLsbD_eq_decide_mod y (w - 1)]
+      have hmod : y.toNat % 2 ^ (w - 1 + 1) = y.toNat := by
+        rw [hwexp]
+        exact Nat.mod_eq_of_lt y.isLt
+      rw [hmod]
+      simp [hNge]
+    rw [hbit]
+    have hWN : 2 ^ w - y.toNat ≤ 2 ^ (w - 1) := by omega
+    have hWNle : 2 ^ w - y.toNat ≤ 2 ^ (d - 1) := by
+      have hlepow : 2 ^ (w - 1) ≤ 2 ^ (d - 1) :=
+        Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+      omega
+    have hpowd : 2 ^ d = 2 * 2 ^ (d - 1) := by
+      calc
+        2 ^ d = 2 ^ ((d - 1) + 1) := by rw [show (d - 1) + 1 = d by omega]
+        _ = 2 ^ (d - 1) * 2 := by rw [Nat.pow_succ]
+        _ = 2 * 2 ^ (d - 1) := by rw [Nat.mul_comm]
+    have hlower : 2 ^ d - 2 ^ (d - 1) ≤ 2 ^ d - (2 ^ w - y.toNat) :=
+      Nat.sub_le_sub_left hWNle (2 ^ d)
+    have hle : 2 ^ (d - 1) ≤ 2 ^ d - (2 ^ w - y.toNat) := by omega
+    simp [hle]
+
+/-- The far-path guard bit is the first bit of the signed remainder. -/
+theorem FAddV3.farGuardBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
+    (hd : 1 ≤ d) :
+    FAddV3.farGuardBit f y d =
+      decide (2 ^ (d - 1) ≤ FAddV3.remOf y d) := by
+  unfold FAddV3.farGuardBit
+  by_cases hd0 : d = 0
+  · omega
+  · by_cases hle : d ≤ f.mBits + 2
+    · simp only [hd0, hle, ite_false, ite_true]
+      rw [getLsbD_eq_decide_mod y (d - 1), FAddV3.remOf_le y hle]
+      have hd1 : d - 1 + 1 = d := by omega
+      rw [hd1]
+    · have hgt : f.mBits + 2 < d := by omega
+      simp only [hd0, hle, ite_false]
+      have hw : 1 ≤ f.mBits + 2 := by omega
+      simpa [eq_comm] using FAddV3.remOf_top_gt y (d := d) hw hgt
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
