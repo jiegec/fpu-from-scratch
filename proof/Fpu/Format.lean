@@ -76,6 +76,34 @@ def isPosNormal (f : Format) (x : BitVec f.width) : Prop :=
 
 end Format
 
+
+/-- IEEE-754 rounding directions used by the adder versions.  The constructor
+order matches the RTL encoding (RNE = 0, RTZ = 1, RUP = 2, RDN = 3, RNA = 4). -/
+inductive RoundingMode where
+  | RNE
+  | RTZ
+  | RUP
+  | RDN
+  | RNA
+  deriving Repr, DecidableEq
+
+namespace RoundingMode
+/-- Numeric encoding used by the RTL. -/
+def toNat : RoundingMode → Nat
+  | RNE => 0
+  | RTZ => 1
+  | RUP => 2
+  | RDN => 3
+  | RNA => 4
+end RoundingMode
+
+/-- Tininess-detection policy.  Addition never raises underflow, so the
+adder models ignore this input. -/
+inductive TininessMode where
+  | before
+  | after
+  deriving Repr, DecidableEq
+
 /-- Exception flags, in the IEEE-754 order used by the hardware interface. -/
 structure Flags where
   invalid : Bool

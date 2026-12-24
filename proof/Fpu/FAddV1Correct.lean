@@ -235,13 +235,13 @@ says the result exponent field fits in the normal range; equivalently, the
 exact sum is below the overflow threshold.  This is exactly the domain in
 which FAddV1 is documented to be correct. -/
 theorem FAddV1_correct (f : Format) (hf : f.Valid) :
-    ∀ a b : BitVec f.width,
+    ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isPosNormal a →
       f.isPosNormal b →
       (let v := FAddV1.exactSum f a b
        Nat.log2 v - f.mBits + 1 ≤ 2 ^ f.eBits - 2) →
-      FAddV1 f a b = (FAddV1.spec f a b, Flags.zero) := by
-  intro a b ha hb hno
+      FAddV1 f a b rm tm = (FAddV1.spec f a b, Flags.zero) := by
+  intro a b rm tm ha hb hno
   let expA := f.expField a
   let expB := f.expField b
   let manA := f.manField a
@@ -260,7 +260,7 @@ theorem FAddV1_correct (f : Format) (hf : f.Valid) :
         simpa [FAddV1.exactSum, expA, expB, manA, manB] using hno
       simpa [exactSumXY_swap f expA expB manA manB] using hno0
     have hcore := FAddV1_core f hf expB expA manB manA hB1 hB2 hA1 hA2 hge hnoSwap
-    have hmodel : FAddV1 f a b =
+    have hmodel : FAddV1 f a b rm tm =
         (f.pack (BitVec.ofNat 1 0)
           (FAddV1.resExpOf f expB
             ((FAddV1.align f expB expA manB manA).getLsbD (f.mBits + 1)))
@@ -278,7 +278,7 @@ theorem FAddV1_correct (f : Format) (hf : f.Valid) :
         - f.mBits + 1 ≤ 2 ^ f.eBits - 2 := by
       simpa [FAddV1.exactSum, expA, expB, manA, manB] using hno
     have hcore := FAddV1_core f hf expA expB manA manB hA1 hA2 hB1 hB2 hge hnoSame
-    have hmodel : FAddV1 f a b =
+    have hmodel : FAddV1 f a b rm tm =
         (f.pack (BitVec.ofNat 1 0)
           (FAddV1.resExpOf f expA
             ((FAddV1.align f expA expB manA manB).getLsbD (f.mBits + 1)))

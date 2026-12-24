@@ -22,6 +22,12 @@ of units of `2^(eMin - mBits)` (the smallest subnormal quantum), takes
 `u = floor(log2 exactSum) - mBits`, and keeps the leading `mBits + 1` bits.  For
 positive operands this is precisely round-toward-zero rounding of the exact sum.
 
+The model includes the `roundingMode` and `tininessMode` ports of the Chisel
+module, although FAddV1 ignores both.  As documented for FAddV1, exception flags
+are not implemented; the theorem consequently proves the result bits and the
+fact that all flags are zero.  It does not claim IEEE-754 flag raising (which
+FAddV1 does not implement).
+
 The proof is symbolic and format-parametric; it is not a bounded-model-checking
 query.  The final theorem depends only on Lean's standard axioms `propext` and
 `Quot.sound` (verified with `#print axioms Fpu.FAddV1_correct`).

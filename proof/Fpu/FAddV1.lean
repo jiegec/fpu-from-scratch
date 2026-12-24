@@ -57,7 +57,8 @@ theorem exactSumXY_swap (f : Format) (ex ey : BitVec f.eBits)
   rw [Nat.add_comm]
 
 /-- Bit-accurate model of FAddV1.  Rounding is always toward zero. -/
-def FAddV1 (f : Format) (a b : BitVec f.width) : BitVec f.width × Flags :=
+def FAddV1 (f : Format) (a b : BitVec f.width)
+    (_rm : RoundingMode) (_tm : TininessMode) : BitVec f.width × Flags :=
   -- step 1: unpack and sort the operands by exponent field.
   let signA := f.signField a
   let signB := f.signField b
