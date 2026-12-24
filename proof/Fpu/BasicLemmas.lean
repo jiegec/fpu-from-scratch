@@ -452,4 +452,30 @@ theorem bitvec_neg_add_self {w : Nat} (x : BitVec w) : -x + x = 0#w := by
     rw [hsum]
     exact Nat.mod_self _
 
+/-- A bit of a bit-vector is determined by the corresponding bit of its low
+`i+1` bits. -/
+theorem getLsbD_eq_decide_mod {w : Nat} (x : BitVec w) (i : Nat) :
+    x.getLsbD i = decide (2 ^ i ≤ x.toNat % 2 ^ (i + 1)) := by
+  rw [BitVec.getLsbD, Nat.testBit_eq_decide_div_mod_eq]
+  have hpow : 2 ^ (i + 1) = 2 ^ i * 2 := by rw [Nat.pow_succ]
+  have hdivmod : x.toNat % 2 ^ (i + 1) / 2 ^ i = x.toNat / 2 ^ i % 2 := by
+    rw [hpow]
+    exact Nat.mod_mul_right_div_self _ _ _
+  have hlt : x.toNat % 2 ^ (i + 1) < 2 ^ (i + 1) :=
+    Nat.mod_lt _ (Nat.two_pow_pos _)
+  have hcond : (x.toNat / 2 ^ i % 2 = 1) ↔
+      (2 ^ i ≤ x.toNat % 2 ^ (i + 1)) := by
+    rw [← hdivmod]
+    constructor
+    · intro h
+      have hle := Nat.div_mul_le_self (x.toNat % 2 ^ (i + 1)) (2 ^ i)
+      rw [h] at hle
+      simpa using hle
+    · intro hle
+      apply Nat.div_eq_of_lt_le
+      · simpa using hle
+      · rw [hpow] at hlt
+        omega
+  exact decide_eq_decide.mpr hcond
+
 end Fpu

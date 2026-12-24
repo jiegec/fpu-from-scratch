@@ -2,6 +2,7 @@ import Fpu.FAddV3
 import Fpu.FAddV3Spec
 import Fpu.FAddV2Proof
 import Fpu.BasicLemmas
+import Lean.Elab.Tactic.Omega
 
 /-!
 # FAddV3 correctness
@@ -725,6 +726,121 @@ theorem FAddV3.bitvec_sub_toNat_of_nonneg (w : Nat) (x y : BitVec w)
     exact_mod_cast h
   apply toNat_eq_of_toInt_bmod (x := x - y) (d := d) hdlt
   rw [BitVec.toInt_sub, hx, hy, ← hdInt]
+
+
+/-- The nonnegative remainder of a signed bit-vector value modulo `2^d`. -/
+def FAddV3.remOf {w : Nat} (y : BitVec w) (d : Nat) : Nat :=
+  (y.toInt % ((2 ^ d : Nat) : Int)).toNat
+
+theorem FAddV3.remOf_lt {w : Nat} (y : BitVec w) (d : Nat) :
+    FAddV3.remOf y d < 2 ^ d := by
+  unfold FAddV3.remOf
+  have hposNat : 0 < 2 ^ d := Nat.two_pow_pos d
+  have hpos : (0 : Int) < ((2 ^ d : Nat) : Int) := by exact_mod_cast hposNat
+  have hnonneg : 0 ≤ y.toInt % ((2 ^ d : Nat) : Int) :=
+    Int.emod_nonneg _ (by omega)
+  have hlt : y.toInt % ((2 ^ d : Nat) : Int) < ((2 ^ d : Nat) : Int) :=
+    Int.emod_lt_of_pos _ hpos
+  exact (Int.toNat_lt hnonneg).2 hlt
+
+/-- For `d ≤ w`, the remainder is the ordinary low `d` bits of the bit-vector. -/
+theorem FAddV3.remOf_le {w : Nat} (y : BitVec w) {d : Nat} (hd : d ≤ w) :
+    FAddV3.remOf y d = y.toNat % 2 ^ d := by
+  unfold FAddV3.remOf
+  have hMnonneg : (0 : Int) ≤ ((2 ^ d : Nat) : Int) := Int.natCast_nonneg _
+  have htoNatM : (((2 ^ d : Nat) : Int)).toNat = 2 ^ d := Int.toNat_natCast (2 ^ d)
+  by_cases h : 2 * y.toNat < 2 ^ w
+  · have hy : y.toInt = (y.toNat : Int) := by simp [BitVec.toInt, h]
+    rw [hy]
+    have hNnonneg : (0 : Int) ≤ (y.toNat : Int) := Int.natCast_nonneg _
+    rw [Int.toNat_emod hNnonneg hMnonneg, htoNatM, Int.toNat_natCast]
+  · have hy : y.toInt = (y.toNat : Int) - ((2 ^ w : Nat) : Int) := by
+      simp [BitVec.toInt, h]
+    rw [hy]
+    have hNatW : 2 ^ w = 2 ^ (w - d) * 2 ^ d := by
+      rw [← Nat.pow_add]
+      congr 1
+      omega
+    have hWmul : ((2 ^ w : Nat) : Int) =
+        ((2 ^ (w - d) : Nat) : Int) * ((2 ^ d : Nat) : Int) := by
+      exact_mod_cast hNatW
+    have hnegW : (-((2 ^ (w - d) : Nat) : Int)) * ((2 ^ d : Nat) : Int)
+        = -((2 ^ w : Nat) : Int) := by
+      rw [Int.neg_mul, hWmul]
+    have hNnonneg : (0 : Int) ≤ (y.toNat : Int) := Int.natCast_nonneg _
+    have hrewrite : (y.toNat : Int) - ((2 ^ w : Nat) : Int)
+        = (y.toNat : Int) + (-((2 ^ (w - d) : Nat) : Int)) * ((2 ^ d : Nat) : Int) := by
+      rw [hnegW, Int.sub_eq_add_neg]
+    rw [hrewrite, Int.add_mul_emod_self_right, Int.toNat_emod hNnonneg hMnonneg,
+      htoNatM, Int.toNat_natCast]
+
+/-- For `d ≥ w`, reducing modulo `2^d` and then modulo `2^w` recovers the
+original unsigned bit-vector value. -/
+theorem FAddV3.remOf_ge {w : Nat} (y : BitVec w) {d : Nat} (hd : w ≤ d) :
+    FAddV3.remOf y d % 2 ^ w = y.toNat := by
+  unfold FAddV3.remOf
+  have hxnonneg : 0 ≤ y.toInt % ((2 ^ d : Nat) : Int) :=
+    Int.emod_nonneg _ (by
+      have hpos : 0 < 2 ^ d := Nat.two_pow_pos d
+      have : (0 : Int) < ((2 ^ d : Nat) : Int) := by exact_mod_cast hpos
+      omega)
+  have hmod : (((y.toInt % ((2 ^ d : Nat) : Int)).toNat) % 2 ^ w)
+      = (((y.toInt % ((2 ^ d : Nat) : Int)) % ((2 ^ w : Nat) : Int)).toNat) := by
+    rw [Int.toNat_emod hxnonneg (Int.natCast_nonneg _), Int.toNat_natCast]
+  rw [hmod]
+  have hdiv : ((2 ^ w : Nat) : Int) ∣ ((2 ^ d : Nat) : Int) :=
+    (Int.ofNat_dvd).2 (Nat.pow_dvd_pow 2 hd)
+  rw [Int.emod_emod_of_dvd _ hdiv]
+  have hle := FAddV3.remOf_le y (d := w) (by omega : w ≤ w)
+  simpa [FAddV3.remOf] using hle
+
+
+/-- For a nonnegative signed bit-vector value, the remainder is the ordinary
+low-bit remainder for every shift amount. -/
+theorem FAddV3.remOf_of_nonneg {w : Nat} (y : BitVec w) (d : Nat)
+    (h : 2 * y.toNat < 2 ^ w) :
+    FAddV3.remOf y d = y.toNat % 2 ^ d := by
+  unfold FAddV3.remOf
+  have hy : y.toInt = (y.toNat : Int) := by simp [BitVec.toInt, h]
+  have hMnonneg : (0 : Int) ≤ ((2 ^ d : Nat) : Int) := Int.natCast_nonneg _
+  have hNnonneg : (0 : Int) ≤ (y.toNat : Int) := Int.natCast_nonneg _
+  rw [hy, Int.toNat_emod hNnonneg hMnonneg, Int.toNat_natCast, Int.toNat_natCast]
+
+/-- For a negative signed bit-vector value with `d ≥ w`, the remainder is the
+corresponding positive value below `2^d`. -/
+theorem FAddV3.remOf_of_neg_ge {w : Nat} (y : BitVec w) {d : Nat}
+    (h : ¬ 2 * y.toNat < 2 ^ w) (hd : w ≤ d) :
+    FAddV3.remOf y d = 2 ^ d - (2 ^ w - y.toNat) := by
+  unfold FAddV3.remOf
+  let N := y.toNat
+  let W := 2 ^ w
+  let M := 2 ^ d
+  have hNlt : N < W := y.isLt
+  have hy : y.toInt = (N : Int) - (W : Int) := by
+    dsimp [N, W]
+    simp [BitVec.toInt, h]
+  have hWleM : W ≤ M := Nat.pow_le_pow_right (by omega : 0 < 2) hd
+  have hWNleM : W - N ≤ M := by omega
+  have hWNcast : ((W - N : Nat) : Int) = (W : Int) - (N : Int) := by
+    change (((2 ^ w - y.toNat : Nat) : Int)) =
+      (((2 ^ w : Nat) : Int) - (y.toNat : Int))
+    rw [Int.natCast_sub (Nat.le_of_lt hNlt)]
+  have hKge : 0 ≤ (M : Int) - ((W - N : Nat) : Int) := by
+    rw [hWNcast]
+    omega
+  have hKlt : (M : Int) - ((W - N : Nat) : Int) < (M : Int) := by
+    rw [hWNcast]
+    omega
+  have hshift : (N : Int) - (W : Int)
+      = ((M : Int) - ((W - N : Nat) : Int)) + (-1) * (M : Int) := by
+    rw [hWNcast]
+    omega
+  have hRint : y.toInt % ((M : Int)) = (M : Int) - ((W - N : Nat) : Int) := by
+    rw [hy, hshift, Int.add_mul_emod_self_right, Int.emod_eq_of_lt hKge hKlt]
+  rw [hRint]
+  change (((2 ^ d : Nat) : Int) - (((2 ^ w - y.toNat : Nat)) : Int)).toNat =
+    2 ^ d - (2 ^ w - y.toNat)
+  rw [← Int.natCast_sub hWNleM, Int.toNat_natCast]
 
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
