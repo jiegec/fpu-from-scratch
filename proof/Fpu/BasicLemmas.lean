@@ -439,4 +439,17 @@ theorem div_scaled_two (S R i : Nat) (hR : R < 2^i) :
   rw [show 2^(i+1) = 2^i * 2 by rw [Nat.pow_succ]]
   rw [← Nat.div_div_eq_div_mul, h]
 
+theorem bitvec_neg_add_self {w : Nat} (x : BitVec w) : -x + x = 0#w := by
+  apply BitVec.toNat_inj.mp
+  rw [BitVec.toNat_add, BitVec.toNat_neg]
+  by_cases hx0 : x.toNat = 0
+  · simp [hx0]
+  · have hxlt := x.isLt
+    have hsub : (2 ^ w - x.toNat) % 2 ^ w = 2 ^ w - x.toNat :=
+      Nat.mod_eq_of_lt (by omega)
+    rw [hsub]
+    have hsum : 2 ^ w - x.toNat + x.toNat = 2 ^ w := by omega
+    rw [hsum]
+    exact Nat.mod_self _
+
 end Fpu

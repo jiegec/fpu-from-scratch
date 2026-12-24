@@ -80,32 +80,42 @@ def FAddV3.specQ (f : Format) (a b : BitVec f.width) : Nat :=
 def FAddV3.specR (f : Format) (a b : BitVec f.width) : Nat :=
   FAddV3.resultMagnitude f a b % 2 ^ FAddV3.specU f a b
 
+/-- Exponent field obtained by rounding a magnitude `V` with sign `sign`. -/
+def FAddV3.roundExp (f : Format) (V : Nat) (sign : Bool)
+    (rm : RoundingMode) : Nat :=
+  if V = 0 then 0
+  else if V < 2 ^ f.mBits then 0
+  else
+    let u := Nat.log2 V - f.mBits
+    let q := V / 2 ^ u
+    let r := V % 2 ^ u
+    let q' := q + FAddV3.roundIncrement rm sign q r u
+    u + 1 + (if q' = 2 ^ (f.mBits + 1) then 1 else 0)
+
+/-- Significand field obtained by rounding a magnitude `V` with sign `sign`. -/
+def FAddV3.roundMant (f : Format) (V : Nat) (sign : Bool)
+    (rm : RoundingMode) : Nat :=
+  if V = 0 then 0
+  else if V < 2 ^ f.mBits then V
+  else
+    let u := Nat.log2 V - f.mBits
+    let q := V / 2 ^ u
+    let r := V % 2 ^ u
+    let q' := q + FAddV3.roundIncrement rm sign q r u
+    if q' = 2 ^ (f.mBits + 1) then 0 else q' - 2 ^ f.mBits
+
 /-- Biased exponent field of the result.  Zero and subnormal results have
 field zero; normal results use the rounded leading-bit position. -/
 def FAddV3.specExp (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Nat :=
-  let V := FAddV3.resultMagnitude f a b
-  if V = 0 then 0
-  else if V < 2 ^ f.mBits then 0
-  else
-    let q := FAddV3.specQ f a b
-    let r := FAddV3.specR f a b
-    let u := FAddV3.specU f a b
-    let q' := q + FAddV3.roundIncrement rm (FAddV3.resultSign f a b rm) q r u
-    u + 1 + (if q' = 2 ^ (f.mBits + 1) then 1 else 0)
+  FAddV3.roundExp f (FAddV3.resultMagnitude f a b)
+    (FAddV3.resultSign f a b rm) rm
 
 /-- Significand field of the result. -/
 def FAddV3.specMant (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Nat :=
-  let V := FAddV3.resultMagnitude f a b
-  if V = 0 then 0
-  else if V < 2 ^ f.mBits then V
-  else
-    let q := FAddV3.specQ f a b
-    let r := FAddV3.specR f a b
-    let u := FAddV3.specU f a b
-    let q' := q + FAddV3.roundIncrement rm (FAddV3.resultSign f a b rm) q r u
-    if q' = 2 ^ (f.mBits + 1) then 0 else q' - 2 ^ f.mBits
+  FAddV3.roundMant f (FAddV3.resultMagnitude f a b)
+    (FAddV3.resultSign f a b rm) rm
 
 /-- The mathematical specification on raw input encodings. -/
 def FAddV3.spec (f : Format) (a b : BitVec f.width)

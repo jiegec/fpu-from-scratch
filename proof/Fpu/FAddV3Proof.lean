@@ -1,5 +1,6 @@
 import Fpu.FAddV3
 import Fpu.FAddV3Spec
+import Fpu.FAddV2Proof
 import Fpu.BasicLemmas
 
 /-!
@@ -11,6 +12,466 @@ all five rounding modes, and non-overflowing results.
 -/
 
 namespace Fpu
+
+theorem FAddV3.ofNat_one_toNat (f : Format) (hf : f.Valid) :
+    (BitVec.ofNat f.eBits 1).toNat = 1 := by
+  rw [BitVec.toNat_ofNat]
+  apply Nat.mod_eq_of_lt
+  have hge : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hf.1
+  omega
+
+/-- Adding the bias to an unbiased exponent produces the biased exponent
+field.  The hypothesis `hx` is the signed value of the unbiased exponent. -/
+theorem FAddV3.expField_of_unbiased (f : Format) (hf : f.Valid)
+    (x : BitVec f.eBits) (U : Nat)
+    (hx : x.toInt = (U : Int) + f.eMin)
+    (hno : U + 1 ≤ 2 ^ f.eBits - 2) :
+    (x + BitVec.ofNat f.eBits f.bias).toNat = U + 1 := by
+  have hge : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hf.1
+  have hd : U + 1 < 2 ^ f.eBits := by omega
+  apply toNat_eq_of_toInt_bmod
+    (x := x + BitVec.ofNat f.eBits f.bias) (d := U + 1) hd
+  rw [BitVec.toInt_add, hx, ofNat_bias_toInt f hf]
+  have hsum : (U : Int) + f.eMin + (f.bias : Int) = ((U + 1 : Nat) : Int) := by
+    unfold Format.eMin
+    omega
+  rw [hsum]
+
+/-- Adding one to the unbiased exponent and then the bias, under the
+no-overflow bound, gives the biased exponent plus one. -/
+theorem FAddV3.expField_add_one_toNat (f : Format) (hf : f.Valid)
+    (x : BitVec f.eBits) (U : Nat)
+    (hx : x.toInt = (U : Int) + f.eMin)
+    (hno : U + 2 ≤ 2 ^ f.eBits - 2) :
+    ((x + BitVec.ofNat f.eBits 1) + BitVec.ofNat f.eBits f.bias).toNat
+      = U + 2 := by
+  have h1 : U + 1 ≤ 2 ^ f.eBits - 2 := by omega
+  have hy := FAddV3.expField_of_unbiased f hf x U hx h1
+  have hone := FAddV3.ofNat_one_toNat f hf
+  have hge : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hf.1
+  have hsumlt : (x + BitVec.ofNat f.eBits f.bias).toNat
+      + (BitVec.ofNat f.eBits 1).toNat < 2 ^ f.eBits := by
+    rw [hy, hone]
+    omega
+  have hcomm : (x + BitVec.ofNat f.eBits 1) + BitVec.ofNat f.eBits f.bias
+      = (x + BitVec.ofNat f.eBits f.bias) + BitVec.ofNat f.eBits 1 := by
+    ac_rfl
+  rw [hcomm, BitVec.toNat_add_of_lt hsumlt, hy, hone]
+
+/-- When the sign is positive, the signed increment agrees with the positive-only
+increment used by FAddV2. -/
+theorem FAddV3.roundIncrementBool_false (rm : RoundingMode) (q r u : Nat) :
+    FAddV3.roundIncrementBool rm false q r u =
+      FAddV2.roundIncrementBool rm q r u := by
+  cases rm <;> simp [FAddV3.roundIncrementBool, FAddV2.roundIncrementBool]
+
+/-- Guard/sticky rounding logic agrees with exact-remainder rounding for both
+signs.  This generalizes `FAddV2.roundingLogic_grs` from the positive-sign case
+to arbitrary signs. -/
+theorem FAddV2.roundingLogic_grs_signed (rm : RoundingMode) (sign : Bool)
+    (q r u : Nat) (hu : 1 ≤ u) (hr : r < 2 ^ u) :
+    FAddV2.roundingLogic rm sign
+        (decide (2 ^ (u - 1) ≤ r))
+        (decide (r % 2 ^ (u - 1) ≠ 0))
+        (decide (q % 2 = 1))
+      = FAddV3.roundIncrementBool rm sign q r u := by
+  let h := 2 ^ (u - 1)
+  have hpos : 0 < h := Nat.two_pow_pos _
+  have hpow : 2 ^ u = 2 * h := by
+    dsimp [h]
+    have h2 : 2 ^ ((u - 1) + 1) = 2 ^ u := by
+      rw [show (u - 1) + 1 = u by omega]
+    rw [← h2, Nat.pow_succ, Nat.mul_comm]
+  have hr' : r < 2 * h := by simpa [hpow] using hr
+  cases sign with
+  | false =>
+    rw [FAddV3.roundIncrementBool_false]
+    exact FAddV2.roundingLogic_grs rm q r u hu hr
+  | true =>
+    cases rm with
+    | RNE =>
+      rw [FAddV2.roundingLogic_eq]
+      have hfalse := FAddV2.roundingLogic_grs .RNE q r u hu hr
+      rw [FAddV2.roundingLogic_eq] at hfalse
+      simpa [FAddV3.roundIncrementBool, FAddV2.roundIncrementBool] using hfalse
+    | RNA =>
+      simp [FAddV2.roundingLogic, FAddV3.roundIncrementBool]
+    | RUP =>
+      simp [FAddV2.roundingLogic, FAddV3.roundIncrementBool]
+    | RDN =>
+      rw [FAddV2.roundingLogic_eq]
+      simp only [Bool.true_and]
+      dsimp [FAddV3.roundIncrementBool]
+      have hiff := half_le_or_mod_ne_iff_pos h r hpos hr'
+      have hor := or_decide_eq_decide_or (h ≤ r) (r % h ≠ 0)
+      rw [hor]
+      exact decide_eq_decide.mpr hiff
+    | RTZ =>
+      simp [FAddV2.roundingLogic, FAddV3.roundIncrementBool]
+
+
+/-- If a pre-round state represents a normal truncated value `V = q * 2^U + R`,
+with the expected guard/sticky bits and exponent, then step 3 rounds it exactly
+as `roundExp`/`roundMant` prescribe. -/
+theorem FAddV3.roundPack_normal (f : Format) (hf : f.Valid)
+    (u : FAddV3.Unrounded f) (rm : RoundingMode)
+    (V U R q : Nat)
+    (hV : V = q * 2 ^ U + R) (hR : R < 2 ^ U)
+    (hq : q = 2 ^ f.mBits + u.man.toNat)
+    (hexp : u.exp.toInt = (U : Int) + f.eMin)
+    (hrb : u.roundBit = decide (2 ^ (U - 1) ≤ R))
+    (hsb : u.stickyBit = decide (R % 2 ^ (U - 1) ≠ 0))
+    (hno : FAddV3.roundExp f V u.sign rm ≤ 2 ^ f.eBits - 2) :
+    FAddV3.roundPack f rm u =
+      f.pack (BitVec.ofBool u.sign)
+        (BitVec.ofNat f.eBits (FAddV3.roundExp f V u.sign rm))
+        (BitVec.ofNat f.mBits (FAddV3.roundMant f V u.sign rm)) := by
+  let increment := FAddV2.roundingLogic rm u.sign u.roundBit u.stickyBit
+    (u.man.getLsbD 0)
+  let incNat := if increment then 1 else 0
+  let resManAfterPlus :=
+    BitVec.zeroExtend (f.mBits + 1) u.man
+      + BitVec.ofNat (f.mBits + 1) incNat
+  let carryAfterPlus := resManAfterPlus.getLsbD f.mBits
+  let resManFinal :=
+    if carryAfterPlus then BitVec.ofNat f.mBits 0
+    else resManAfterPlus.extractLsb' 0 f.mBits
+  let expAdj :=
+    if carryAfterPlus then u.exp + BitVec.ofNat f.eBits 1 else u.exp
+  let resExp := expAdj + BitVec.ofNat f.eBits f.bias
+  let q' := q + FAddV3.roundIncrement rm u.sign q R U
+  change f.pack (BitVec.ofBool u.sign) resExp resManFinal =
+    f.pack (BitVec.ofBool u.sign)
+      (BitVec.ofNat f.eBits (FAddV3.roundExp f V u.sign rm))
+      (BitVec.ofNat f.mBits (FAddV3.roundMant f V u.sign rm))
+  have hm1 : 1 ≤ f.mBits := hf.2
+  have hge : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hf.1
+  have hman_lt : u.man.toNat < 2 ^ f.mBits := u.man.isLt
+  have hqlo : 2 ^ f.mBits ≤ q := by rw [hq]; omega
+  have hqhi : q < 2 ^ (f.mBits + 1) := by
+    rw [hq]
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hpowU : 1 ≤ 2 ^ U := Nat.one_le_two_pow
+  have hVlo : 2 ^ f.mBits ≤ V := by
+    have hqpow : q ≤ q * 2 ^ U := by
+      have := Nat.mul_le_mul_left q hpowU
+      simpa using this
+    rw [hV]
+    omega
+  have hVne : V ≠ 0 := by omega
+  have hVdiv : V / 2 ^ U = q := by
+    rw [hV, Nat.add_comm, Nat.add_mul_div_right _ _ (Nat.two_pow_pos U),
+      Nat.div_eq_of_lt hR, Nat.zero_add]
+  have hVmod : V % 2 ^ U = R := by
+    rw [hV, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hR]
+  have hVlt : V < 2 ^ (f.mBits + U + 1) := by
+    have h1 : q * 2 ^ U + R < (q + 1) * 2 ^ U := by
+      calc
+        q * 2 ^ U + R < q * 2 ^ U + 2 ^ U :=
+          Nat.add_lt_add_left hR (q * 2 ^ U)
+        _ = (q + 1) * 2 ^ U := by rw [Nat.succ_mul]
+    have h2 : (q + 1) * 2 ^ U ≤ 2 ^ (f.mBits + 1) * 2 ^ U :=
+      Nat.mul_le_mul_right _ (by omega)
+    have h3 : 2 ^ (f.mBits + 1) * 2 ^ U = 2 ^ (f.mBits + U + 1) := by
+      rw [← Nat.pow_add]
+      congr 1
+      omega
+    rw [hV]
+    omega
+  have hVgePow : 2 ^ (f.mBits + U) ≤ V := by
+    rw [hV]
+    have hpow : 2 ^ (f.mBits + U) = 2 ^ f.mBits * 2 ^ U := Nat.pow_add 2 f.mBits U
+    rw [hpow]
+    have hqpow : 2 ^ f.mBits * 2 ^ U ≤ q * 2 ^ U :=
+      Nat.mul_le_mul_right _ hqlo
+    omega
+  have hlog : Nat.log2 V = f.mBits + U := by
+    apply (Nat.log2_eq_iff hVne).2
+    constructor
+    · exact hVgePow
+    · exact hVlt
+  have hlogsub : Nat.log2 V - f.mBits = U := by omega
+  have hq' : q' = q + incNat := by
+    dsimp [q']
+    have hincNat : incNat = FAddV3.roundIncrement rm u.sign q R U := by
+      dsimp [incNat]
+      unfold FAddV3.roundIncrement
+      have hincB : increment = FAddV3.roundIncrementBool rm u.sign q R U := by
+        dsimp [increment]
+        by_cases hU0 : U = 0
+        · have hR0 : R = 0 := by
+            have hlt : R < 1 := by simpa [hU0] using hR
+            omega
+          have hrb0 : u.roundBit = false := by
+            rw [hrb, hU0, hR0]
+            simp
+          have hsb0 : u.stickyBit = false := by
+            rw [hsb, hU0, hR0]
+            simp
+          have hlogic : FAddV2.roundingLogic rm u.sign false false
+              (u.man.getLsbD 0) = false := by
+            rw [FAddV2.roundingLogic_eq]
+            cases rm <;> simp
+          have hbool : FAddV3.roundIncrementBool rm u.sign q 0 0 = false := by
+            cases rm <;> simp [FAddV3.roundIncrementBool]
+          rw [hR0, hU0, hrb0, hsb0, hlogic, hbool]
+        · have hUpos : 1 ≤ U := by omega
+          rw [hrb, hsb]
+          have hlsb : u.man.getLsbD 0 = decide (q % 2 = 1) := by
+            have hman : u.man = BitVec.ofNat f.mBits (q - 2 ^ f.mBits) := by
+              apply BitVec.toNat_inj.mp
+              rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+              rw [hq]
+              omega
+            rw [hman]
+            exact FAddV2.ofNat_sub_getLsb_zero f hf q hqlo hqhi
+          rw [hlsb]
+          exact FAddV2.roundingLogic_grs_signed rm u.sign q R U hUpos hR
+      rw [hincB]
+    rw [hincNat]
+  have hcarryAfterBit : carryAfterPlus = true ↔ 2 ^ f.mBits ≤ resManAfterPlus.toNat :=
+    getLsbD_eq_true_iff_two_pow_le resManAfterPlus f.mBits resManAfterPlus.isLt
+  have hresManAfterToNat : resManAfterPlus.toNat = u.man.toNat + incNat := by
+    have hzero : (BitVec.zeroExtend (f.mBits + 1) u.man).toNat = u.man.toNat := by
+      rw [BitVec.toNat_setWidth]
+      apply Nat.mod_eq_of_lt
+      have hp : 2 ^ f.mBits < 2 ^ (f.mBits + 1) := by
+        have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+        have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+        omega
+      omega
+    have hof : (BitVec.ofNat (f.mBits + 1) incNat).toNat = incNat := by
+      rw [BitVec.toNat_ofNat]
+      apply Nat.mod_eq_of_lt
+      have h2 : 2 ≤ 2 ^ (f.mBits + 1) := pow_two_ge_two (f.mBits + 1) (by omega)
+      have hinc : incNat ≤ 1 := by
+        dsimp [incNat]
+        by_cases h : increment <;> simp [h]
+      omega
+    have hsumlt : (BitVec.zeroExtend (f.mBits + 1) u.man).toNat
+        + (BitVec.ofNat (f.mBits + 1) incNat).toNat < 2 ^ (f.mBits + 1) := by
+      rw [hzero, hof]
+      have hinc : incNat ≤ 1 := by
+        dsimp [incNat]
+        by_cases h : increment <;> simp [h]
+      have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      omega
+    have hdef : resManAfterPlus =
+        BitVec.zeroExtend (f.mBits + 1) u.man
+          + BitVec.ofNat (f.mBits + 1) incNat := rfl
+    rw [hdef, BitVec.toNat_add_of_lt hsumlt, hzero, hof]
+  have hq'eq : q' = 2 ^ f.mBits + (u.man.toNat + incNat) := by
+    rw [hq']
+    omega
+  have hcarryAfterIff : carryAfterPlus = true ↔ q' = 2 ^ (f.mBits + 1) := by
+    rw [hcarryAfterBit, hresManAfterToNat]
+    constructor
+    · intro hle
+      have hle' : 2 ^ f.mBits ≤ u.man.toNat + incNat := hle
+      have hinc : incNat ≤ 1 := by
+        dsimp [incNat]
+        by_cases h : increment <;> simp [h]
+      have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      omega
+    · intro heq
+      omega
+  have hcarryAfterDecide : carryAfterPlus = decide (q' = 2 ^ (f.mBits + 1)) := by
+    apply Bool.eq_iff_iff.mpr
+    simpa [decide_eq_true_eq] using hcarryAfterIff
+  have hroundExpEq : FAddV3.roundExp f V u.sign rm =
+      U + 1 + (if q' = 2 ^ (f.mBits + 1) then 1 else 0) := by
+    dsimp [FAddV3.roundExp]
+    rw [ite_eq_right hVne, ite_eq_right (by omega : ¬ V < 2 ^ f.mBits)]
+    rw [hlogsub, hVdiv, hVmod]
+  have hroundMantEq : FAddV3.roundMant f V u.sign rm =
+      if q' = 2 ^ (f.mBits + 1) then 0 else q' - 2 ^ f.mBits := by
+    dsimp [FAddV3.roundMant]
+    rw [ite_eq_right hVne, ite_eq_right (by omega : ¬ V < 2 ^ f.mBits)]
+    rw [hlogsub, hVdiv, hVmod]
+  have hinc_le : incNat ≤ 1 := by
+    dsimp [incNat]
+    by_cases h : increment <;> simp [h]
+  have hman_final : resManFinal =
+      BitVec.ofNat f.mBits (FAddV3.roundMant f V u.sign rm) := by
+    rw [hroundMantEq]
+    by_cases hqeq : q' = 2 ^ (f.mBits + 1)
+    · have hca : carryAfterPlus = true := hcarryAfterIff.mpr hqeq
+      rw [ite_eq_left hqeq]
+      simp [resManFinal, hca]
+    · have hca : carryAfterPlus = false := by
+        rw [hcarryAfterDecide]
+        simp [hqeq]
+      rw [ite_eq_right hqeq]
+      apply BitVec.toNat_inj.mp
+      dsimp [resManFinal]
+      simp only [hca, Bool.false_eq_true, ite_false]
+      rw [BitVec.extractLsb'_toNat]
+      simp only [Nat.shiftRight_zero]
+      rw [hresManAfterToNat]
+      have hq'le : q' ≤ 2 ^ (f.mBits + 1) := by
+        rw [hq'eq]
+        have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+        omega
+      have hqlt : q' < 2 ^ (f.mBits + 1) := by omega
+      have hval : u.man.toNat + incNat = q' - 2 ^ f.mBits := by omega
+      rw [hval, BitVec.toNat_ofNat]
+  have hnoExp : U + 1 + (if q' = 2 ^ (f.mBits + 1) then 1 else 0)
+      ≤ 2 ^ f.eBits - 2 := by
+    rw [← hroundExpEq]
+    exact hno
+  have hexp_final : resExp =
+      BitVec.ofNat f.eBits (FAddV3.roundExp f V u.sign rm) := by
+    rw [hroundExpEq]
+    by_cases hqeq : q' = 2 ^ (f.mBits + 1)
+    · have hca : carryAfterPlus = true := hcarryAfterIff.mpr hqeq
+      have hno' : U + 2 ≤ 2 ^ f.eBits - 2 := by
+        rw [ite_eq_left hqeq] at hnoExp
+        omega
+      have htoNat := FAddV3.expField_add_one_toNat f hf u.exp U hexp hno'
+      have hExpAdj : expAdj = u.exp + BitVec.ofNat f.eBits 1 := by
+        dsimp [expAdj]
+        simp [hca]
+      apply BitVec.toNat_inj.mp
+      dsimp only [resExp]
+      rw [hExpAdj, htoNat]
+      rw [ite_eq_left hqeq, BitVec.toNat_ofNat]
+      have hlt : U + 2 < 2 ^ f.eBits := by omega
+      rw [Nat.mod_eq_of_lt hlt]
+    · have hca : carryAfterPlus = false := by
+        rw [hcarryAfterDecide]
+        simp [hqeq]
+      have hno' : U + 1 ≤ 2 ^ f.eBits - 2 := by
+        rw [ite_eq_right hqeq] at hnoExp
+        omega
+      have htoNat := FAddV3.expField_of_unbiased f hf u.exp U hexp hno'
+      have hExpAdj : expAdj = u.exp := by
+        dsimp [expAdj]
+        simp [hca]
+      apply BitVec.toNat_inj.mp
+      dsimp only [resExp]
+      rw [hExpAdj, htoNat]
+      rw [ite_eq_right hqeq, BitVec.toNat_ofNat]
+      have hlt : U + 1 < 2 ^ f.eBits := by omega
+      rw [Nat.mod_eq_of_lt hlt]
+  rw [hman_final, hexp_final]
+
+
+/-- For a subnormal or zero pre-round state (no rounding bits and exponent
+`-bias`), step 3 and the packing step are exact and return the magnitude `V`. -/
+theorem FAddV3.roundPack_exact (f : Format)
+    (u : FAddV3.Unrounded f) (rm : RoundingMode) (V : Nat)
+    (hV : V < 2 ^ f.mBits)
+    (hman : u.man.toNat = V)
+    (hexp : u.exp = BitVec.ofInt f.eBits (-(f.bias : Int)))
+    (hrb : u.roundBit = false) (hsb : u.stickyBit = false) :
+    FAddV3.roundPack f rm u =
+      f.pack (BitVec.ofBool u.sign)
+        (BitVec.ofNat f.eBits (FAddV3.roundExp f V u.sign rm))
+        (BitVec.ofNat f.mBits (FAddV3.roundMant f V u.sign rm)) := by
+  let increment := FAddV2.roundingLogic rm u.sign u.roundBit u.stickyBit
+    (u.man.getLsbD 0)
+  let incNat := if increment then 1 else 0
+  let resManAfterPlus :=
+    BitVec.zeroExtend (f.mBits + 1) u.man
+      + BitVec.ofNat (f.mBits + 1) incNat
+  let carryAfterPlus := resManAfterPlus.getLsbD f.mBits
+  let resManFinal :=
+    if carryAfterPlus then BitVec.ofNat f.mBits 0
+    else resManAfterPlus.extractLsb' 0 f.mBits
+  let expAdj :=
+    if carryAfterPlus then u.exp + BitVec.ofNat f.eBits 1 else u.exp
+  let resExp := expAdj + BitVec.ofNat f.eBits f.bias
+  change f.pack (BitVec.ofBool u.sign) resExp resManFinal =
+    f.pack (BitVec.ofBool u.sign)
+      (BitVec.ofNat f.eBits (FAddV3.roundExp f V u.sign rm))
+      (BitVec.ofNat f.mBits (FAddV3.roundMant f V u.sign rm))
+  have hlogic : FAddV2.roundingLogic rm u.sign false false
+      (u.man.getLsbD 0) = false := by
+    rw [FAddV2.roundingLogic_eq]
+    cases rm <;> simp
+  have hinc : increment = false := by
+    dsimp [increment]
+    rw [hrb, hsb]
+    exact hlogic
+  have hincNat : incNat = 0 := by
+    dsimp [incNat]
+    simp [hinc]
+  have hroundExp0 : FAddV3.roundExp f V u.sign rm = 0 := by
+    dsimp [FAddV3.roundExp]
+    by_cases hV0 : V = 0
+    · simp [hV0]
+    · simp [hV0, hV]
+  have hroundMantV : FAddV3.roundMant f V u.sign rm = V := by
+    dsimp [FAddV3.roundMant]
+    by_cases hV0 : V = 0
+    · simp [hV0]
+    · simp [hV0, hV]
+  have hzero : (BitVec.zeroExtend (f.mBits + 1) u.man).toNat = V := by
+    rw [BitVec.toNat_setWidth]
+    have hp : 2 ^ f.mBits < 2 ^ (f.mBits + 1) := by
+      have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+      omega
+    rw [Nat.mod_eq_of_lt (by omega : u.man.toNat < 2 ^ (f.mBits + 1))]
+    exact hman
+  have hresManAfterToNat : resManAfterPlus.toNat = V := by
+    have hof : (BitVec.ofNat (f.mBits + 1) incNat).toNat = 0 := by
+      rw [BitVec.toNat_ofNat, hincNat]
+      simp
+    have hsumlt : (BitVec.zeroExtend (f.mBits + 1) u.man).toNat
+        + (BitVec.ofNat (f.mBits + 1) incNat).toNat < 2 ^ (f.mBits + 1) := by
+      rw [hzero, hof]
+      have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+      omega
+    have hdef : resManAfterPlus =
+        BitVec.zeroExtend (f.mBits + 1) u.man
+          + BitVec.ofNat (f.mBits + 1) incNat := rfl
+    rw [hdef, BitVec.toNat_add_of_lt hsumlt, hzero, hof, Nat.add_zero]
+  have hcarry : carryAfterPlus = false := by
+    have hbit := getLsbD_eq_true_iff_two_pow_le resManAfterPlus f.mBits
+      resManAfterPlus.isLt
+    have hnot : ¬ 2 ^ f.mBits ≤ resManAfterPlus.toNat := by
+      rw [hresManAfterToNat]
+      omega
+    cases h : carryAfterPlus with
+    | false => rfl
+    | true => exact absurd (hbit.mp h) hnot
+  have hman_final : resManFinal = BitVec.ofNat f.mBits V := by
+    apply BitVec.toNat_inj.mp
+    dsimp [resManFinal]
+    simp only [hcarry, Bool.false_eq_true, ite_false]
+    rw [BitVec.extractLsb'_toNat]
+    simp only [Nat.shiftRight_zero]
+    rw [hresManAfterToNat, Nat.mod_eq_of_lt hV]
+    rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hV]
+  have hnegBias : BitVec.ofInt f.eBits (-(f.bias : Int))
+      = -BitVec.ofNat f.eBits f.bias := by
+    rw [BitVec.ofInt_neg]
+    have hpos : BitVec.ofInt f.eBits (f.bias : Int) =
+        BitVec.ofNat f.eBits f.bias := by
+      simp
+    rw [hpos]
+  have hexp_zero : resExp = BitVec.ofNat f.eBits 0 := by
+    have hsingle : (BitVec.ofInt f.eBits (-(f.bias : Int))
+        + BitVec.ofNat f.eBits f.bias) = BitVec.ofNat f.eBits 0 := by
+      rw [hnegBias]
+      simpa using bitvec_neg_add_self (BitVec.ofNat f.eBits f.bias)
+    have hExpAdj : expAdj = u.exp := by
+      dsimp [expAdj]
+      simp [hcarry]
+    dsimp [resExp]
+    rw [hExpAdj, hexp, hsingle]
+  have hExpEq : resExp =
+      BitVec.ofNat f.eBits (FAddV3.roundExp f V u.sign rm) := by
+    rw [hroundExp0]
+    exact hexp_zero
+  have hManEq : resManFinal =
+      BitVec.ofNat f.mBits (FAddV3.roundMant f V u.sign rm) := by
+    rw [hroundMantV]
+    exact hman_final
+  rw [hExpEq, hManEq]
 
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
