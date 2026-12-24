@@ -2061,6 +2061,189 @@ theorem FAddV3.far_resultSign_eq (f : Format) (hf : f.Valid)
     rw [FAddV3.resultSign]
     simp [hne, hneg]
 
+
+/-- Recovering an actual exponent from its scale and `eMin`. -/
+theorem FAddV3.expToInt_eq_scaleActual_add_eMin (f : Format)
+    (x : BitVec f.eBits) (h : f.eMin ≤ x.toInt) :
+    x.toInt = (FAddV3.scaleActual f x : Int) + f.eMin := by
+  have hdiff : 0 ≤ x.toInt - f.eMin := by omega
+  have hcast := Int.toNat_of_nonneg hdiff
+  dsimp [FAddV3.scaleActual]
+  omega
+
+/-- Adding one to an actual exponent, under the no-overflow bound, adds one to
+its integer value. -/
+theorem FAddV3.actualExp_add_one_toInt (f : Format) (hf : f.Valid)
+    (x : BitVec f.eBits) (hlo : f.eMin ≤ x.toInt)
+    (hhi : x.toInt + 1 ≤ f.eMax) :
+    (x + BitVec.ofNat f.eBits 1).toInt = x.toInt + 1 := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hpow : 2 ^ f.eBits = 2 * 2 ^ (f.eBits - 1) := by
+    calc
+      2 ^ f.eBits = 2 ^ ((f.eBits - 1) + 1) := by
+        rw [show (f.eBits - 1) + 1 = f.eBits by omega]
+      _ = 2 ^ (f.eBits - 1) * 2 := by rw [Nat.pow_succ]
+      _ = 2 * 2 ^ (f.eBits - 1) := by rw [Nat.mul_comm]
+  have hpowI : ((2 ^ f.eBits : Nat) : Int) = 2 * (2 : Int) ^ (f.eBits - 1) := by
+    exact_mod_cast hpow
+  have hbI : (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := bias_intCast f
+  rw [BitVec.toInt_add, ofNat_one_toInt f hf]
+  apply Int.bmod_eq_of_le_mul_two (y := 2 ^ f.eBits)
+  · have hemin : f.eMin = 1 - (f.bias : Int) := rfl
+    have hem : f.eMax = (f.bias : Int) := rfl
+    rw [hpowI]
+    omega
+  · have hemin : f.eMin = 1 - (f.bias : Int) := rfl
+    have hem : f.eMax = (f.bias : Int) := rfl
+    rw [hpowI]
+    omega
+
+/-- Subtracting one from an actual exponent, under the no-underflow bound,
+subtracts one from its integer value. -/
+theorem FAddV3.actualExp_sub_one_toInt (f : Format) (hf : f.Valid)
+    (x : BitVec f.eBits) (hlo : f.eMin + 1 ≤ x.toInt) (hhi : x.toInt ≤ f.eMax) :
+    (x - BitVec.ofNat f.eBits 1).toInt = x.toInt - 1 := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hpow : 2 ^ f.eBits = 2 * 2 ^ (f.eBits - 1) := by
+    calc
+      2 ^ f.eBits = 2 ^ ((f.eBits - 1) + 1) := by
+        rw [show (f.eBits - 1) + 1 = f.eBits by omega]
+      _ = 2 ^ (f.eBits - 1) * 2 := by rw [Nat.pow_succ]
+      _ = 2 * 2 ^ (f.eBits - 1) := by rw [Nat.mul_comm]
+  have hpowI : ((2 ^ f.eBits : Nat) : Int) = 2 * (2 : Int) ^ (f.eBits - 1) := by
+    exact_mod_cast hpow
+  have hbI : (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := bias_intCast f
+  rw [BitVec.toInt_sub, ofNat_one_toInt f hf]
+  apply Int.bmod_eq_of_le_mul_two (y := 2 ^ f.eBits)
+  · have hemin : f.eMin = 1 - (f.bias : Int) := rfl
+    have hem : f.eMax = (f.bias : Int) := rfl
+    rw [hpowI]
+    omega
+  · have hemin : f.eMin = 1 - (f.bias : Int) := rfl
+    have hem : f.eMax = (f.bias : Int) := rfl
+    rw [hpowI]
+    omega
+
+/-- The rounded exponent is at least the unrounded normalized exponent plus
+one. -/
+theorem FAddV3.roundExp_ge_of_log2 (f : Format) (V U : Nat) (sign : Bool)
+    (rm : RoundingMode) (hVge : 2 ^ f.mBits ≤ V)
+    (hlog : Nat.log2 V = f.mBits + U) :
+    U + 1 ≤ FAddV3.roundExp f V sign rm := by
+  unfold FAddV3.roundExp
+  have hpow : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+  have hVne : V ≠ 0 := by omega
+  have hnotlt : ¬ V < 2 ^ f.mBits := by omega
+  simp [hVne, hnotlt]
+  have hsub : Nat.log2 V - f.mBits = U := by
+    rw [hlog]
+    omega
+  rw [hsub]
+  exact Nat.le_add_right _ _
+
+
+/-- Sticky-or-round equals the nonzero test of the bit just below the guard
+bit, and sticky-or-round-or-guard equals the nonzero test of the full
+remainder. -/
+theorem FAddV3.sticky_round_eq_decide (h r : Nat) (hpos : 0 < h) :
+    (decide (r % h ≠ 0) || decide (h ≤ r % (2 * h))) =
+      decide (r % (2 * h) ≠ 0) := by
+  have h2pos : 0 < 2 * h := by omega
+  have hr2lt : r % (2 * h) < 2 * h := Nat.mod_lt r h2pos
+  have hmod : r % (2 * h) % h = r % h := by
+    have hdvd : h ∣ 2 * h := ⟨2, by rw [Nat.mul_comm]⟩
+    exact Nat.mod_mod_of_dvd r hdvd
+  rw [or_decide_eq_decide_or]
+  apply decide_eq_decide.mpr
+  have hiff := half_le_or_mod_ne_iff_pos h (r % (2 * h)) hpos hr2lt
+  constructor
+  · rintro (hmodne | hle)
+    · intro hzero
+      apply hmodne
+      rw [← hmod, hzero]
+      simp
+    · omega
+  · intro hne
+    have hposr : 0 < r % (2 * h) := Nat.pos_of_ne_zero hne
+    rcases hiff.mpr hposr with hle | hmodne
+    · exact Or.inr hle
+    · exact Or.inl (by rw [← hmod]; exact hmodne)
+
+theorem FAddV3.sticky_round_guard_eq_decide (h r : Nat) (hpos : 0 < h) :
+    (decide (r % h ≠ 0) || decide (h ≤ r % (2 * h)) ||
+        decide (2 * h ≤ r)) = decide (r ≠ 0) := by
+  by_cases hg : 2 * h ≤ r
+  · have hrpos : r ≠ 0 := by omega
+    simp [hg, hrpos]
+  · have hlen : r < 2 * h := by omega
+    have hmod2 : r % (2 * h) = r := Nat.mod_eq_of_lt hlen
+    have hguard : decide (2 * h ≤ r) = false := by simp [hg]
+    rw [hguard, hmod2]
+    simp only [Bool.or_false]
+    rw [or_decide_eq_decide_or]
+    apply decide_eq_decide.mpr
+    have hiff := half_le_or_mod_ne_iff_pos h r hpos hlen
+    have hiff' : (r % h ≠ 0 ∨ h ≤ r) ↔ r ≠ 0 := by
+      rw [or_comm, hiff, Nat.pos_iff_ne_zero]
+    exact hiff'
+
+
+/-- Sorted actual exponents lie in `[eMin, eMax]`. -/
+theorem FAddV3.sortOperands_expX_ge_eMin (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    f.eMin ≤ (FAddV3.sortOperands f a b).expX.toInt := by
+  have hY := FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have ho := FAddV3.sortOperands_exp_order f hf a b ha hb
+  omega
+
+theorem FAddV3.sortOperands_expX_le_eMax (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    (FAddV3.sortOperands f a b).expX.toInt ≤ f.eMax := by
+  by_cases hlt : f.expField a < f.expField b
+  · rw [FAddV3.sortOperands_expX]
+    simp only [hlt, ite_true]
+    rw [FAddV3.expActualOf_toInt_field f hf b hb]
+    exact (FAddV3.actualFieldExp_bounds f hf b hb).2
+  · rw [FAddV3.sortOperands_expX]
+    simp only [hlt, ite_false]
+    rw [FAddV3.expActualOf_toInt_field f hf a ha]
+    exact (FAddV3.actualFieldExp_bounds f hf a ha).2
+
+theorem FAddV3.sortOperands_expY_le_eMax (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    (FAddV3.sortOperands f a b).expY.toInt ≤ f.eMax := by
+  by_cases hlt : f.expField a < f.expField b
+  · rw [FAddV3.sortOperands_expY]
+    simp only [hlt, ite_true]
+    rw [FAddV3.expActualOf_toInt_field f hf a ha]
+    exact (FAddV3.actualFieldExp_bounds f hf a ha).2
+  · rw [FAddV3.sortOperands_expY]
+    simp only [hlt, ite_false]
+    rw [FAddV3.expActualOf_toInt_field f hf b hb]
+    exact (FAddV3.actualFieldExp_bounds f hf b hb).2
+
+/-- In the far case the larger actual exponent is at least `eMin + 2`. -/
+theorem FAddV3.sortOperands_far_expX_ge_eMin_two (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) :
+    f.eMin + 2 ≤ (FAddV3.sortOperands f a b).expX.toInt := by
+  let s := FAddV3.sortOperands f a b
+  change f.eMin + 2 ≤ s.expX.toInt
+  have hfar' : 2 ≤ s.d := hfar
+  have hYge : f.eMin ≤ s.expY.toInt :=
+    FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have hord : s.expY.toInt ≤ s.expX.toInt :=
+    FAddV3.sortOperands_exp_order f hf a b ha hb
+  have hd_eq : s.d = (s.expX.toInt - s.expY.toInt).toNat :=
+    FAddV3.sortOperands_d_eq f hf a b ha hb
+  have hdiff_nonneg : 0 ≤ s.expX.toInt - s.expY.toInt := by omega
+  have hdInt : s.expX.toInt - s.expY.toInt = (s.d : Int) := by
+    have hcast := Int.toNat_of_nonneg hdiff_nonneg
+    rw [← hd_eq] at hcast
+    omega
+  have hfarInt : (2 : Int) ≤ (s.d : Int) := by exact_mod_cast hfar'
+  omega
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
