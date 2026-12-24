@@ -2843,6 +2843,38 @@ theorem FAddV3.far_state_exists (f : Format) (hf : f.Valid)
         simpa [sum] using h2f
       exact FAddV3.far_state_branch3 f hf a b ha hb hfar h1f' h2f'
 
+theorem FAddV3.far_correct (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) (rm : RoundingMode)
+    (hno : FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2) :
+    let s := FAddV3.sortOperands f a b
+    FAddV3.roundPack f rm
+        (FAddV3.far f s.signX s.subtract s.expX s.manX s.manY s.d) =
+      FAddV3.spec f a b rm := by
+  intro s
+  let u := FAddV3.far f s.signX s.subtract s.expX s.manX s.manY s.d
+  change FAddV3.roundPack f rm u = FAddV3.spec f a b rm
+  have hstate : ∃ U R q : Nat,
+      1 ≤ U ∧
+      FAddV3.resultMagnitude f a b = q * 2 ^ U + R ∧
+      R < 2 ^ U ∧
+      q = 2 ^ f.mBits + u.man.toNat ∧
+      u.exp.toInt = (U : Int) + f.eMin ∧
+      u.roundBit = decide (2 ^ (U - 1) ≤ R) ∧
+      u.stickyBit = decide (R % 2 ^ (U - 1) ≠ 0) := by
+    simpa [s, u] using FAddV3.far_state_exists f hf a b ha hb hfar rm hno
+  obtain ⟨U, R, q, _hU, hV, hR, hq, hexp, hrb, hsb⟩ := hstate
+  have husign : u.sign = FAddV3.resultSign f a b rm := by
+    dsimp [u, FAddV3.far]
+    exact (FAddV3.far_resultSign_eq f hf a b ha hb hfar rm).symm
+  have husign' : FAddV3.resultSign f a b rm = u.sign := husign.symm
+  have hnoRound : FAddV3.roundExp f (FAddV3.resultMagnitude f a b) u.sign rm
+      ≤ 2 ^ f.eBits - 2 := by
+    simpa [FAddV3.specExp, husign'] using hno
+  have hpack := FAddV3.roundPack_normal f hf u rm (FAddV3.resultMagnitude f a b)
+    U R q hV hR hq hexp hrb hsb hnoRound
+  simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, husign'] using hpack
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
