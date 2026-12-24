@@ -711,7 +711,7 @@ namespace Fpu
 /-- The truncated significand `specQXY` is a normal `(mBits+1)`-bit
 significand. -/
 theorem FAddV2.specQ_bounds (f : Format) (ex ey : BitVec f.eBits)
-    (mx my : BitVec f.mBits) (hx1 : 1 ≤ ex.toNat) (hy1 : 1 ≤ ey.toNat) :
+    (mx my : BitVec f.mBits) (_hx1 : 1 ≤ ex.toNat) (_hy1 : 1 ≤ ey.toNat) :
     2 ^ f.mBits ≤ FAddV2.specQXY f ex ey mx my ∧
       FAddV2.specQXY f ex ey mx my < 2 ^ (f.mBits + 1) := by
   let V := FAddV1.exactSumXY f ex ey mx my
@@ -1067,5 +1067,30 @@ theorem FAddV2.carry_imp_q_lt (f : Format) (hf : f.Valid)
         omega
       omega
   · omega
+
+end Fpu
+
+namespace Fpu
+
+/-- The LSB of `ofNat (Q - 2^mBits)` is the parity of `Q`. -/
+theorem FAddV2.ofNat_sub_getLsb_zero (f : Format) (hf : f.Valid) (q : Nat)
+    (hlo : 2 ^ f.mBits ≤ q) (hhi : q < 2 ^ (f.mBits + 1)) :
+    (BitVec.ofNat f.mBits (q - 2 ^ f.mBits)).getLsbD 0 =
+      decide (q % 2 = 1) := by
+  have hpow : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+  have hdiff_lt : q - 2 ^ f.mBits < 2 ^ f.mBits := by omega
+  rw [getLsbD_zero_decide, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hdiff_lt]
+  have hmpos : 1 ≤ f.mBits := hf.2
+  have hpow_even : 2 ^ f.mBits % 2 = 0 := by
+    have h : 2 ^ f.mBits = 2 * 2 ^ (f.mBits - 1) := by
+      have h1 : 2 ^ ((f.mBits - 1) + 1) = 2 ^ f.mBits := by
+        rw [show (f.mBits - 1) + 1 = f.mBits by omega]
+      rw [← h1, Nat.pow_succ, Nat.mul_comm]
+    rw [h, Nat.mul_mod_right]
+  have hqeq : q = (q - 2 ^ f.mBits) + 2 ^ f.mBits := by omega
+  have hmod : (q - 2 ^ f.mBits) % 2 = q % 2 := by
+    rw [hqeq, Nat.add_mod, hpow_even]
+    simp
+  rw [hmod]
 
 end Fpu

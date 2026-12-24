@@ -159,3 +159,35 @@ def FAddV2.spec (f : Format) (a b : BitVec f.width)
     (f.manField a) (f.manField b) rm
 
 end Fpu
+
+namespace Fpu
+
+theorem FAddV2.specExpXY_swap (f : Format) (ex ey : BitVec f.eBits)
+    (mx my : BitVec f.mBits) (rm : RoundingMode) :
+    FAddV2.specExpXY f ex ey mx my rm = FAddV2.specExpXY f ey ex my mx rm := by
+  have hV : FAddV1.exactSumXY f ey ex my mx =
+      FAddV1.exactSumXY f ex ey mx my := (exactSumXY_swap f ex ey mx my).symm
+  unfold FAddV2.specExpXY FAddV2.specQXY FAddV2.specRXY FAddV2.specUXY
+  rw [hV]
+
+theorem FAddV2.specMantXY_swap (f : Format) (ex ey : BitVec f.eBits)
+    (mx my : BitVec f.mBits) (rm : RoundingMode) :
+    FAddV2.specMantXY f ex ey mx my rm = FAddV2.specMantXY f ey ex my mx rm := by
+  have hV : FAddV1.exactSumXY f ey ex my mx =
+      FAddV1.exactSumXY f ex ey mx my := (exactSumXY_swap f ex ey mx my).symm
+  unfold FAddV2.specMantXY FAddV2.specQXY FAddV2.specRXY FAddV2.specUXY
+  rw [hV]
+
+theorem FAddV2.specXY_swap (f : Format) (ex ey : BitVec f.eBits)
+    (mx my : BitVec f.mBits) (rm : RoundingMode) :
+    FAddV2.specXY f ex ey mx my rm = FAddV2.specXY f ey ex my mx rm := by
+  unfold FAddV2.specXY
+  have hE : FAddV2.specExpXY f ey ex my mx rm =
+      FAddV2.specExpXY f ex ey mx my rm :=
+    (FAddV2.specExpXY_swap f ex ey mx my rm).symm
+  have hM : FAddV2.specMantXY f ey ex my mx rm =
+      FAddV2.specMantXY f ex ey mx my rm :=
+    (FAddV2.specMantXY_swap f ex ey mx my rm).symm
+  rw [hE, hM]
+
+end Fpu
