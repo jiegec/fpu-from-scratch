@@ -923,6 +923,226 @@ theorem FAddV3.farGuardBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
       have hw : 1 ≤ f.mBits + 2 := by omega
       simpa [eq_comm] using FAddV3.remOf_top_gt y (d := d) hw hgt
 
+
+/-- When the shift is at least `w+1`, the second discarded bit is the sign bit
+of the original signed bit-vector. -/
+theorem FAddV3.remOf_top2_gt {w : Nat} (y : BitVec w) {d : Nat}
+    (hw : 1 ≤ w) (hd : w + 1 ≤ d) :
+    decide (2 ^ (d - 2) ≤ FAddV3.remOf y d % 2 ^ (d - 1)) = y.getLsbD (w - 1) := by
+  have hpoww : 2 ^ w = 2 * 2 ^ (w - 1) := by
+    calc
+      2 ^ w = 2 ^ ((w - 1) + 1) := by rw [show (w - 1) + 1 = w by omega]
+      _ = 2 ^ (w - 1) * 2 := by rw [Nat.pow_succ]
+      _ = 2 * 2 ^ (w - 1) := by rw [Nat.mul_comm]
+  have hwexp : w - 1 + 1 = w := by omega
+  by_cases hdeq : d = w + 1
+  · subst d
+    have hd2 : w + 1 - 2 = w - 1 := by omega
+    rw [hd2]
+    have hge := FAddV3.remOf_ge y (by omega : w ≤ w + 1)
+    simp only [Nat.add_sub_cancel]
+    rw [hge]
+    rw [getLsbD_eq_decide_mod y (w - 1)]
+    have hmod : y.toNat % 2 ^ (w - 1 + 1) = y.toNat := by
+      rw [hwexp]
+      exact Nat.mod_eq_of_lt y.isLt
+    rw [hmod]
+  · have hdgt : w + 1 < d := by omega
+    by_cases hmsb : 2 * y.toNat < 2 ^ w
+    · have hR : FAddV3.remOf y d = y.toNat := by
+        rw [FAddV3.remOf_of_nonneg y d hmsb]
+        apply Nat.mod_eq_of_lt
+        have hy := y.isLt
+        have hlepow : 2 ^ w ≤ 2 ^ d :=
+          Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+        omega
+      rw [hR]
+      have hbit : y.getLsbD (w - 1) = false := by
+        rw [getLsbD_eq_decide_mod y (w - 1)]
+        have hmod : y.toNat % 2 ^ (w - 1 + 1) = y.toNat := by
+          rw [hwexp]
+          exact Nat.mod_eq_of_lt y.isLt
+        rw [hmod]
+        have hnot : ¬ 2 ^ (w - 1) ≤ y.toNat := by omega
+        simp [hnot]
+      rw [hbit]
+      have hmod2 : y.toNat % 2 ^ (d - 1) = y.toNat := by
+        apply Nat.mod_eq_of_lt
+        have hy := y.isLt
+        have hlepow : 2 ^ w ≤ 2 ^ (d - 1) :=
+          Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+        omega
+      rw [hmod2]
+      have hnot : ¬ 2 ^ (d - 2) ≤ y.toNat := by
+        have hy := y.isLt
+        have hlepow : 2 ^ w ≤ 2 ^ (d - 2) :=
+          Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+        omega
+      simp [hnot]
+    · have hR : FAddV3.remOf y d = 2 ^ d - (2 ^ w - y.toNat) :=
+        FAddV3.remOf_of_neg_ge y hmsb (by omega)
+      rw [hR]
+      have hNge : 2 ^ (w - 1) ≤ y.toNat := by omega
+      have hbit : y.getLsbD (w - 1) = true := by
+        rw [getLsbD_eq_decide_mod y (w - 1)]
+        have hmod : y.toNat % 2 ^ (w - 1 + 1) = y.toNat := by
+          rw [hwexp]
+          exact Nat.mod_eq_of_lt y.isLt
+        rw [hmod]
+        simp [hNge]
+      rw [hbit]
+      let k := 2 ^ w - y.toNat
+      have hkpos : 0 < k := by
+        dsimp [k]
+        have hy := y.isLt
+        omega
+      have hkle : k ≤ 2 ^ (d - 2) := by
+        dsimp [k]
+        have hWN : 2 ^ w - y.toNat ≤ 2 ^ (w - 1) := by omega
+        have hlepow : 2 ^ (w - 1) ≤ 2 ^ (d - 2) :=
+          Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+        omega
+      have hkM : k ≤ 2 ^ (d - 1) := by
+        have hle : 2 ^ (d - 2) ≤ 2 ^ (d - 1) :=
+          Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+        omega
+      have hpowbig : 2 ^ d = 2 ^ (d - 1) * 2 := by
+        calc
+          2 ^ d = 2 ^ ((d - 1) + 1) := by rw [show (d - 1) + 1 = d by omega]
+          _ = 2 ^ (d - 1) * 2 := by rw [Nat.pow_succ]
+      have hRmod : (2 ^ d - k) % 2 ^ (d - 1) = 2 ^ (d - 1) - k := by
+        have hrewrite : 2 ^ d - k = (2 ^ (d - 1) - k) + 1 * 2 ^ (d - 1) := by omega
+        rw [hrewrite, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt]
+        omega
+      rw [hRmod]
+      have hle : 2 ^ (d - 2) ≤ 2 ^ (d - 1) - k := by
+        have hpowhalf : 2 ^ (d - 1) = 2 * 2 ^ (d - 2) := by
+          calc
+            2 ^ (d - 1) = 2 ^ ((d - 2) + 1) := by rw [show (d - 2) + 1 = d - 1 by omega]
+            _ = 2 ^ (d - 2) * 2 := by rw [Nat.pow_succ]
+            _ = 2 * 2 ^ (d - 2) := by rw [Nat.mul_comm]
+        omega
+      simp [hle]
+
+/-- The far-path round bit is the second bit of the signed remainder. -/
+theorem FAddV3.farRoundBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
+    (hd : 2 ≤ d) :
+    FAddV3.farRoundBit f y d =
+      decide (2 ^ (d - 2) ≤ FAddV3.remOf y d % 2 ^ (d - 1)) := by
+  unfold FAddV3.farRoundBit
+  have hdlt : ¬ d < 2 := by omega
+  by_cases hdw : d ≤ f.mBits + 2
+  · have hle : d ≤ f.mBits + 2 + 1 := by omega
+    simp only [hdlt, hle, ite_false, ite_true]
+    rw [getLsbD_eq_decide_mod y (d - 2), FAddV3.remOf_le y hdw]
+    rw [Nat.mod_mod_of_dvd y.toNat (Nat.pow_dvd_pow 2 (by omega : d - 1 ≤ d))]
+    have hd2 : d - 2 + 1 = d - 1 := by omega
+    rw [hd2]
+  · have hle : f.mBits + 2 + 1 ≤ d := by omega
+    by_cases hdeq : d = f.mBits + 2 + 1
+    · subst d
+      have hlt' : ¬ f.mBits + 2 + 1 < 2 := by omega
+      have hle' : f.mBits + 2 + 1 ≤ f.mBits + 2 + 1 := by omega
+      simp only [hlt', hle', ite_false, ite_true]
+      have hd2 : f.mBits + 2 + 1 - 2 = f.mBits + 2 - 1 := by omega
+      rw [hd2]
+      have hw : 1 ≤ f.mBits + 2 := by omega
+      exact (FAddV3.remOf_top2_gt y hw
+        (by omega : f.mBits + 2 + 1 ≤ f.mBits + 2 + 1)).symm
+    · have hle' : ¬ d ≤ f.mBits + 2 + 1 := by omega
+      simp only [hdlt, hle', ite_false]
+      have hw : 1 ≤ f.mBits + 2 := by omega
+      exact (FAddV3.remOf_top2_gt y hw (by omega : f.mBits + 2 + 1 ≤ d)).symm
+
+
+/-- The far-path sticky bit is the OR of the bits below the round bit. -/
+theorem FAddV3.farStickyBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
+    (hd : 2 ≤ d) :
+    FAddV3.farStickyBit f y d =
+      decide (FAddV3.remOf y d % 2 ^ (d - 2) ≠ 0) := by
+  unfold FAddV3.farStickyBit
+  by_cases hle : d ≤ f.mBits + 2 + 2
+  · have hmin : Nat.min (f.mBits + 2) (d - 2) = d - 2 := by
+      apply Nat.min_eq_right
+      omega
+    rw [hmin]
+    dsimp
+    have hmod : FAddV3.remOf y d % 2 ^ (d - 2) = y.toNat % 2 ^ (d - 2) := by
+      by_cases hdw : d ≤ f.mBits + 2
+      · rw [FAddV3.remOf_le y hdw]
+        exact Nat.mod_mod_of_dvd y.toNat (Nat.pow_dvd_pow 2 (by omega : d - 2 ≤ d))
+      · have hwle : f.mBits + 2 ≤ d := by omega
+        have hge := FAddV3.remOf_ge y hwle
+        have hd2w : d - 2 ≤ f.mBits + 2 := by omega
+        have hdiv : (2 ^ (d - 2) : Nat) ∣ (2 ^ (f.mBits + 2) : Nat) :=
+          Nat.pow_dvd_pow 2 hd2w
+        rw [← Nat.mod_mod_of_dvd (FAddV3.remOf y d) hdiv, hge]
+    rw [hmod]
+  · have hgt : f.mBits + 2 + 2 < d := by omega
+    have hmin : Nat.min (f.mBits + 2) (d - 2) = f.mBits + 2 := by
+      apply Nat.min_eq_left
+      omega
+    rw [hmin]
+    dsimp
+    have hyw : y.toNat % 2 ^ (f.mBits + 2) = y.toNat := by
+      exact Nat.mod_eq_of_lt y.isLt
+    rw [hyw]
+    by_cases hy0 : y.toNat = 0
+    · have hmsb : 2 * y.toNat < 2 ^ (f.mBits + 2) := by
+        rw [hy0]
+        have hpos : 0 < 2 ^ (f.mBits + 2) := Nat.two_pow_pos _
+        omega
+      have hR0 : FAddV3.remOf y d = 0 := by
+        rw [FAddV3.remOf_of_nonneg y d hmsb, hy0]
+        simp
+      simp [hR0, hy0]
+    · have hRmod_ne : FAddV3.remOf y d % 2 ^ (d - 2) ≠ 0 := by
+        by_cases hmsb : 2 * y.toNat < 2 ^ (f.mBits + 2)
+        · have hR : FAddV3.remOf y d = y.toNat := by
+            rw [FAddV3.remOf_of_nonneg y d hmsb]
+            apply Nat.mod_eq_of_lt
+            have hy := y.isLt
+            have hlepow : 2 ^ (f.mBits + 2) ≤ 2 ^ d :=
+              Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+            omega
+          rw [hR]
+          have hylt : y.toNat < 2 ^ (d - 2) := by
+            have hlepow : 2 ^ (f.mBits + 2) < 2 ^ (d - 2) :=
+              Nat.pow_lt_pow_right (by omega : 1 < 2) (by omega)
+            have hy := y.isLt
+            omega
+          rw [Nat.mod_eq_of_lt hylt]
+          exact hy0
+        · have hR : FAddV3.remOf y d = 2 ^ d - (2 ^ (f.mBits + 2) - y.toNat) :=
+            FAddV3.remOf_of_neg_ge y hmsb (by omega)
+          rw [hR]
+          let k := 2 ^ (f.mBits + 2) - y.toNat
+          have hkpos : 0 < k := by
+            dsimp [k]
+            have hy := y.isLt
+            omega
+          have hkWlt : k < 2 ^ (f.mBits + 2) := by
+            dsimp [k]
+            have hy := y.isLt
+            omega
+          have hkD : k < 2 ^ (d - 2) := by
+            have hlepow : 2 ^ (f.mBits + 2) ≤ 2 ^ (d - 2) :=
+              Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+            omega
+          have hmod : (2 ^ d - k) % 2 ^ (d - 2) = 2 ^ (d - 2) - k := by
+            have hpow4 : 2 ^ d = 4 * 2 ^ (d - 2) := by
+              calc
+                2 ^ d = 2 ^ ((d - 2) + 2) := by rw [show (d - 2) + 2 = d by omega]
+                _ = 2 ^ (d - 2) * 2 ^ 2 := by rw [Nat.pow_add]
+                _ = 2 ^ (d - 2) * 4 := by rfl
+                _ = 4 * 2 ^ (d - 2) := by rw [Nat.mul_comm]
+            have hrewrite : 2 ^ d - k = (2 ^ (d - 2) - k) + 3 * 2 ^ (d - 2) := by omega
+            rw [hrewrite, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt]
+            omega
+          rw [hmod]
+          omega
+      simp [hy0, hRmod_ne]
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
