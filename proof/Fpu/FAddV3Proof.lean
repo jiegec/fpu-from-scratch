@@ -1723,6 +1723,112 @@ theorem FAddV3.far_sum_bounds (f : Format) (hf : f.Valid)
   · exact_mod_cast hAloInt
   · exact_mod_cast hAhiInt
 
+
+/-- The signed alignment operand and its quotient/remainder decomposition. -/
+theorem FAddV3.far_rem_decomp (f : Format) (manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) :
+    let ySigned := if subtract then -BitVec.zeroExtend (f.mBits + 2) manY
+      else BitVec.zeroExtend (f.mBits + 2) manY
+    let Yint : Int := if subtract then -(manY.toNat : Int) else (manY.toNat : Int)
+    Yint = (Yint / ((2 ^ d : Nat) : Int)) * ((2 ^ d : Nat) : Int) +
+      (FAddV3.remOf ySigned d : Int) ∧
+    FAddV3.remOf ySigned d < 2 ^ d := by
+  intro ySigned Yint
+  have hrem : ((FAddV3.remOf ySigned d : Nat) : Int) =
+      Yint % ((2 ^ d : Nat) : Int) := by
+    unfold FAddV3.remOf
+    rw [FAddV3.manYSigned_toInt f manY subtract]
+    exact Int.toNat_of_nonneg (Int.emod_nonneg _ (by
+      have hpos := Nat.two_pow_pos d
+      have : (0 : Int) < ((2 ^ d : Nat) : Int) := by exact_mod_cast hpos
+      omega))
+  have hdec := Int.ediv_mul_add_emod Yint ((2 ^ d : Nat) : Int)
+  constructor
+  · rw [hrem]
+    exact hdec.symm
+  · exact FAddV3.remOf_lt ySigned d
+
+
+/-- The lower sorted actual exponent is never below `eMin`. -/
+theorem FAddV3.sortOperands_expY_ge_eMin (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
+    f.eMin ≤ (FAddV3.sortOperands f a b).expY.toInt := by
+  let s := FAddV3.sortOperands f a b
+  change f.eMin ≤ s.expY.toInt
+  by_cases hlt : f.expField a < f.expField b
+  · have hy : s.expY = FAddV3.expActualOf f (f.expField a) (f.manField a) := by
+      dsimp [s]
+      rw [FAddV3.sortOperands_expY]
+      simp [hlt]
+    rw [hy, FAddV3.expActualOf_toInt_field f hf a ha]
+    exact (FAddV3.actualFieldExp_bounds f hf a ha).1
+  · have hy : s.expY = FAddV3.expActualOf f (f.expField b) (f.manField b) := by
+      dsimp [s]
+      rw [FAddV3.sortOperands_expY]
+      simp [hlt]
+    rw [hy, FAddV3.expActualOf_toInt_field f hf b hb]
+    exact (FAddV3.actualFieldExp_bounds f hf b hb).1
+
+/-- In the far case the larger-exponent significand is normal, so it has its
+implicit leading one. -/
+theorem FAddV3.sortOperands_far_X_normal (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) :
+    2 ^ f.mBits ≤ (FAddV3.sortOperands f a b).manX.toNat := by
+  let s := FAddV3.sortOperands f a b
+  change 2 ^ f.mBits ≤ s.manX.toNat
+  have hYge : f.eMin ≤ s.expY.toInt :=
+    FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have hord : s.expY.toInt ≤ s.expX.toInt :=
+    FAddV3.sortOperands_exp_order f hf a b ha hb
+  have hd_eq : s.d = (s.expX.toInt - s.expY.toInt).toNat :=
+    FAddV3.sortOperands_d_eq f hf a b ha hb
+  have hdiff_nonneg : 0 ≤ s.expX.toInt - s.expY.toInt := by omega
+  have hdInt : s.expX.toInt - s.expY.toInt = (s.d : Int) := by
+    have hcast := Int.toNat_of_nonneg hdiff_nonneg
+    rw [← hd_eq] at hcast
+    omega
+  have hXge : f.eMin + 2 ≤ s.expX.toInt := by
+    have hfarInt : (2 : Int) ≤ (s.d : Int) := by exact_mod_cast hfar
+    have hY := hYge
+    have hD := hdInt
+    omega
+  by_cases hlt : f.expField a < f.expField b
+  · have hman : s.manX = FAddV3.manActualOf f (f.expField b) (f.manField b) := by
+      dsimp [s]
+      rw [FAddV3.sortOperands_manX]
+      simp [hlt]
+    have hexp : s.expX = FAddV3.expActualOf f (f.expField b) (f.manField b) := by
+      dsimp [s]
+      rw [FAddV3.sortOperands_expX]
+      simp [hlt]
+    have hnotSub : FAddV3.isSubnormalField f (f.expField b) (f.manField b) ≠ true := by
+      intro hsub
+      have hto := FAddV3.expActualOf_toInt_subnormal f hf (f.expField b) (f.manField b) hsub
+      rw [hexp, hto] at hXge
+      omega
+    have hfalse : FAddV3.isSubnormalField f (f.expField b) (f.manField b) = false := by
+      cases h : FAddV3.isSubnormalField f (f.expField b) (f.manField b) <;> simp_all
+    rw [hman, FAddV3.manActualOf_toNat, hfalse]
+    simp
+  · have hman : s.manX = FAddV3.manActualOf f (f.expField a) (f.manField a) := by
+      dsimp [s]
+      rw [FAddV3.sortOperands_manX]
+      simp [hlt]
+    have hexp : s.expX = FAddV3.expActualOf f (f.expField a) (f.manField a) := by
+      dsimp [s]
+      rw [FAddV3.sortOperands_expX]
+      simp [hlt]
+    have hnotSub : FAddV3.isSubnormalField f (f.expField a) (f.manField a) ≠ true := by
+      intro hsub
+      have hto := FAddV3.expActualOf_toInt_subnormal f hf (f.expField a) (f.manField a) hsub
+      rw [hexp, hto] at hXge
+      omega
+    have hfalse : FAddV3.isSubnormalField f (f.expField a) (f.manField a) = false := by
+      cases h : FAddV3.isSubnormalField f (f.expField a) (f.manField a) <;> simp_all
+    rw [hman, FAddV3.manActualOf_toNat, hfalse]
+    simp
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →

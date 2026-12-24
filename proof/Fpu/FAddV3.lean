@@ -72,18 +72,32 @@ def FAddV3.farStickyBit (f : Format) (y : BitVec (f.mBits + 2))
   let k := Nat.min (f.mBits + 2) (d - 2)
   decide (y.toNat % 2 ^ k ≠ 0)
 
+/-- The signed alignment operand in the far path. -/
+def FAddV3.manYSigned (f : Format) (manY : BitVec (f.mBits + 1))
+    (subtract : Bool) : BitVec (f.mBits + 2) :=
+  if subtract then -BitVec.zeroExtend (f.mBits + 2) manY
+  else BitVec.zeroExtend (f.mBits + 2) manY
+
+/-- Arithmetic right shift of the signed far-path operands. -/
+def FAddV3.manYAfterShift (f : Format) (manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) : BitVec (f.mBits + 2) :=
+  BitVec.sshiftRight (FAddV3.manYSigned f manY subtract) d
+
+/-- The aligned far-path sum. -/
+def FAddV3.farSum (f : Format) (manX manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) : BitVec (f.mBits + 2) :=
+  BitVec.zeroExtend (f.mBits + 2) manX +
+    FAddV3.manYAfterShift f manY subtract d
+
 /-- Far path: `expDiff ≥ 2`. -/
 def FAddV3.far (f : Format) (signX subtract : Bool)
     (expX : BitVec f.eBits)
     (manX manY : BitVec (f.mBits + 1)) (d : Nat) : FAddV3.Unrounded f :=
-  let manXSigned := BitVec.zeroExtend (f.mBits + 2) manX
-  let manYBase := BitVec.zeroExtend (f.mBits + 2) manY
-  let manYSigned := if subtract then -manYBase else manYBase
-  let manYAfterShift := BitVec.sshiftRight manYSigned d
-  let guardBit := FAddV3.farGuardBit f manYSigned d
-  let roundBit := FAddV3.farRoundBit f manYSigned d
-  let stickyBit := FAddV3.farStickyBit f manYSigned d
-  let sum := manXSigned + manYAfterShift
+  let ySigned := FAddV3.manYSigned f manY subtract
+  let guardBit := FAddV3.farGuardBit f ySigned d
+  let roundBit := FAddV3.farRoundBit f ySigned d
+  let stickyBit := FAddV3.farStickyBit f ySigned d
+  let sum := FAddV3.farSum f manX manY subtract d
   let result :=
     if sum.getLsbD (f.mBits + 1) then
       (sum.extractLsb' 1 f.mBits, expX + BitVec.ofNat f.eBits 1,
