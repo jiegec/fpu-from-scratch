@@ -614,4 +614,54 @@ theorem zeroExtend_toInt_of_lt {w v : Nat} (h : w < v) (x : BitVec w) :
       Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : w ≤ v - 1)
     omega
 
+
+/-- Truncating to a narrower width preserves the signed value when that value
+already lies in the narrower signed range. -/
+theorem toInt_setWidth_eq {w v : Nat} (hv : 1 ≤ v) (hvw : v ≤ w)
+    (x : BitVec w)
+    (hlo : -((2 ^ (v - 1) : Nat) : Int) ≤ x.toInt)
+    (hhi : x.toInt < ((2 ^ (v - 1) : Nat) : Int)) :
+    (BitVec.setWidth v x).toInt = x.toInt := by
+  rw [BitVec.toInt_setWidth]
+  have hx := BitVec.toInt_eq_toNat_bmod x
+  have hdvNat : 2 ^ v ∣ 2 ^ w := Nat.pow_dvd_pow 2 hvw
+  have hdv : ((2 ^ v : Nat) : Int) ∣ ((2 ^ w : Nat) : Int) :=
+    Int.natCast_dvd_natCast.mpr hdvNat
+  have hpow : ((2 ^ v : Nat) : Int) = 2 * ((2 ^ (v - 1) : Nat) : Int) := by
+    exact_mod_cast pow_two_eq_two_mul_pred v hv
+  have h2w : x.toInt % ((2 ^ w : Nat) : Int) =
+      ((x.toNat : Nat) : Int) % ((2 ^ w : Nat) : Int) := by
+    have h := Int.bmod_emod (x := ((x.toNat : Nat) : Int)) (m := 2 ^ w)
+    rw [← hx] at h
+    exact h
+  have hmod : ((x.toNat : Nat) : Int) % ((2 ^ v : Nat) : Int) =
+      x.toInt % ((2 ^ v : Nat) : Int) := by
+    have h3 : ((x.toNat : Nat) : Int) % ((2 ^ w : Nat) : Int) %
+        ((2 ^ v : Nat) : Int) =
+        ((x.toNat : Nat) : Int) % ((2 ^ v : Nat) : Int) :=
+      Int.emod_emod_of_dvd ((x.toNat : Nat) : Int) hdv
+    have h4 : x.toInt % ((2 ^ w : Nat) : Int) % ((2 ^ v : Nat) : Int) =
+        x.toInt % ((2 ^ v : Nat) : Int) :=
+      Int.emod_emod_of_dvd x.toInt hdv
+    calc
+      ((x.toNat : Nat) : Int) % ((2 ^ v : Nat) : Int)
+          = ((x.toNat : Nat) : Int) % ((2 ^ w : Nat) : Int) %
+              ((2 ^ v : Nat) : Int) := h3.symm
+      _ = (x.toInt % ((2 ^ w : Nat) : Int)) % ((2 ^ v : Nat) : Int) := by
+        rw [← h2w]
+      _ = x.toInt % ((2 ^ v : Nat) : Int) := h4
+  have hbmod : x.toInt.bmod (2 ^ v) = x.toInt := by
+    apply Int.bmod_eq_of_le_mul_two (y := 2 ^ v)
+    · rw [hpow]
+      omega
+    · rw [hpow]
+      omega
+  calc
+    ((x.toNat : Nat) : Int).bmod (2 ^ v)
+        = (((x.toNat : Nat) : Int) % ((2 ^ v : Nat) : Int)).bmod (2 ^ v) :=
+          (Int.emod_bmod ((x.toNat : Nat) : Int) (2 ^ v)).symm
+    _ = (x.toInt % ((2 ^ v : Nat) : Int)).bmod (2 ^ v) := by rw [hmod]
+    _ = x.toInt.bmod (2 ^ v) := Int.emod_bmod x.toInt (2 ^ v)
+    _ = x.toInt := hbmod
+
 end Fpu

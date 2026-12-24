@@ -3422,6 +3422,128 @@ theorem FAddV3.close_leftShift_toNat (f : Format) (hf : f.Valid)
   exact toNat_eq_of_toInt_bmod (x := expY - BitVec.ofInt f.eBits f.eMin)
     (d := scale) hscaleLt hsubInt
 
+theorem FAddV3.close_expNorm_toInt (f : Format) (hf : f.Valid) (expY : BitVec f.eBits)
+    (leadingZeros : Nat) (hYlo : f.eMin ≤ expY.toInt)
+    (hYhi : expY.toInt ≤ f.eMax) (hlz : leadingZeros ≤ f.mBits) :
+    let L := log2Ceil (f.mBits + 2)
+    let lzVec := BitVec.ofNat (L + 1) leadingZeros
+    let w := Nat.max f.eBits (L + 1) + 1
+    (BitVec.signExtend w expY - BitVec.signExtend w lzVec).toInt =
+      expY.toInt - leadingZeros := by
+  intro L lzVec w
+  have hw : 2 ≤ f.eBits := hf.1
+  have hmbL : f.mBits < 2 ^ L := by
+    simpa [L] using FAddV3.mBits_lt_two_log2Ceil f hf
+  have hlzlt : leadingZeros < 2 ^ L := by omega
+  have hlzlt2 : leadingZeros < 2 ^ (L + 1) := by
+    have h := pow_two_eq_two_mul_pred (L + 1) (by omega)
+    omega
+  have hlzvec_toNat : lzVec.toNat = leadingZeros := by
+    dsimp [lzVec]
+    rw [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt hlzlt2
+  have hlzvec_toInt : lzVec.toInt = (leadingZeros : Int) := by
+    rw [BitVec.toInt_eq_toNat_of_lt (x := lzVec)]
+    · exact_mod_cast hlzvec_toNat
+    · rw [hlzvec_toNat]
+      have h2 : 2 * leadingZeros < 2 ^ (L + 1) := by
+        have h := pow_two_eq_two_mul_pred (L + 1) (by omega)
+        omega
+      exact h2
+  have hwe : f.eBits ≤ w := by
+    dsimp [w]
+    exact Nat.le_trans (Nat.le_max_left _ _) (Nat.le_succ _)
+  have hwL : L + 1 ≤ w := by
+    dsimp [w]
+    exact Nat.le_trans (Nat.le_max_right _ _) (Nat.le_succ _)
+  have hYse : (BitVec.signExtend w expY).toInt = expY.toInt :=
+    toInt_signExtend_of_le (by omega : 1 ≤ f.eBits) hwe expY
+  have hLse : (BitVec.signExtend w lzVec).toInt = lzVec.toInt :=
+    toInt_signExtend_of_le (by omega : 1 ≤ L + 1) hwL lzVec
+  rw [BitVec.toInt_sub, hYse, hLse, hlzvec_toInt]
+  have hw1 : w - 1 = Nat.max f.eBits (L + 1) := by dsimp [w]
+  have hwe1 : f.eBits ≤ w - 1 := by rw [hw1]; exact Nat.le_max_left _ _
+  have hwL1 : L + 1 ≤ w - 1 := by rw [hw1]; exact Nat.le_max_right _ _
+  have hpowEw : (2 : Int) ^ f.eBits ≤ (2 : Int) ^ (w - 1) := by
+    exact_mod_cast Nat.pow_le_pow_right (by omega : 0 < 2) hwe1
+  have hpowLw : (2 : Int) ^ (L + 1) ≤ (2 : Int) ^ (w - 1) := by
+    exact_mod_cast Nat.pow_le_pow_right (by omega : 0 < 2) hwL1
+  have hwpos : 1 ≤ w := by dsimp [w]; omega
+  have hpowWeq : (2 : Int) ^ w = 2 * (2 : Int) ^ (w - 1) := by
+    calc
+      (2 : Int) ^ w = (2 : Int) ^ ((w - 1) + 1) :=
+        congrArg (fun n : Nat => (2 : Int) ^ n) (by omega)
+      _ = (2 : Int) ^ (w - 1) * 2 := by rw [Int.pow_succ]
+      _ = 2 * (2 : Int) ^ (w - 1) := by rw [Int.mul_comm]
+  have hcastw : ((2 ^ w : Nat) : Int) = (2 : Int) ^ w := Int.natCast_pow 2 w
+  have hpowEeq : (2 : Int) ^ f.eBits = 2 * (2 : Int) ^ (f.eBits - 1) := by
+    calc
+      (2 : Int) ^ f.eBits = (2 : Int) ^ ((f.eBits - 1) + 1) :=
+        congrArg (fun n : Nat => (2 : Int) ^ n) (by omega)
+      _ = (2 : Int) ^ (f.eBits - 1) * 2 := by rw [Int.pow_succ]
+      _ = 2 * (2 : Int) ^ (f.eBits - 1) := by rw [Int.mul_comm]
+  have hpowL2 : (2 : Int) ^ (L + 1) = 2 * (2 : Int) ^ L := by
+    rw [Int.pow_succ, Int.mul_comm]
+  have hmbI : ((f.mBits : Nat) : Int) < (2 : Int) ^ L := by exact_mod_cast hmbL
+  have hLhalf : 2 * ((f.mBits : Nat) : Int) < (2 : Int) ^ (w - 1) := by
+    have h := hpowLw
+    have h2 := hpowL2
+    omega
+  have hEhalf : 2 * (2 : Int) ^ (f.eBits - 1) ≤ (2 : Int) ^ (w - 1) := by
+    have h := hpowEw
+    have h2 := hpowEeq
+    omega
+  have heMaxEq : f.eMax = (2 : Int) ^ (f.eBits - 1) - 1 := by
+    simpa [Format.eMax] using bias_intCast f
+  have heMinEq : f.eMin = 2 - (2 : Int) ^ (f.eBits - 1) := by
+    unfold Format.eMin
+    have hb := bias_intCast f
+    omega
+  have hdiff_upper : expY.toInt - leadingZeros < (2 : Int) ^ (w - 1) := by
+    have hYhi' := hYhi
+    have hEpowle : (2 : Int) ^ (f.eBits - 1) ≤ (2 : Int) ^ (w - 1) := by
+      exact_mod_cast Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : f.eBits - 1 ≤ w - 1)
+    have hle0 : (0 : Int) ≤ (leadingZeros : Nat) := Int.natCast_nonneg _
+    have hmaxlt : f.eMax < (2 : Int) ^ (f.eBits - 1) := by
+      rw [heMaxEq]
+      omega
+    omega
+  have hdiff_lower : -(2 : Int) ^ (w - 1) ≤ expY.toInt - leadingZeros := by
+    have hleadle : ((leadingZeros : Nat) : Int) ≤ ((f.mBits : Nat) : Int) := by
+      exact_mod_cast hlz
+    have := hYlo
+    have hspan := heMinEq
+    omega
+  apply Int.bmod_eq_of_le_mul_two (y := 2 ^ w)
+  · rw [hcastw, hpowWeq]
+    omega
+  · rw [hcastw, hpowWeq]
+    omega
+
+
+/-- The close-path absolute sum lies below `2^(mBits+3)`. -/
+theorem FAddV3.closeSumAbsolute_lt (f : Format)
+    (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) (d : Nat) (hd : d ≤ 1) :
+    (FAddV3.closeSumAbsolute f manX manY subtract d).toNat < 2 ^ (f.mBits + 3) := by
+  let S := FAddV3.closeSum f manX manY subtract d
+  have hbounds : -((2 ^ (f.mBits + 3) : Nat) : Int) < S.toInt ∧
+      S.toInt < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+    simpa [S] using FAddV3.closeSum_bounds f manX manY subtract d hd
+  have hAbs : (FAddV3.closeSumAbsolute f manX manY subtract d).toNat = S.toInt.natAbs := by
+    simpa [S] using FAddV3.closeSumAbsolute_toNat f manX manY subtract d hd
+  rw [hAbs]
+  have hnatAbs : (S.toInt.natAbs : Int) < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+    rcases Int.natAbs_eq S.toInt with h | h
+    · have hnonneg : (S.toInt.natAbs : Int) = S.toInt := by rw [h]; simp
+      rw [hnonneg]
+      exact hbounds.2
+    · have hnonneg : (S.toInt.natAbs : Int) = -S.toInt := by rw [h]; simp
+      rw [hnonneg]
+      have hneg : -S.toInt < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+        simpa using (Int.neg_lt_neg_iff.mpr hbounds.1)
+      exact hneg
+  exact_mod_cast hnatAbs
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
