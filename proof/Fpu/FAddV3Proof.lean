@@ -2244,6 +2244,31 @@ theorem FAddV3.sortOperands_far_expX_ge_eMin_two (f : Format) (hf : f.Valid)
   have hfarInt : (2 : Int) ≤ (s.d : Int) := by exact_mod_cast hfar'
   omega
 
+
+/-- The total actual-exponent span is exactly `2^eBits - 3`. -/
+theorem FAddV3.eMax_eq_eMin_add (f : Format) (hf : f.Valid) :
+    f.eMax = f.eMin + ((2 ^ f.eBits - 3 : Nat) : Int) := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hpow : 2 ^ f.eBits = 2 * 2 ^ (f.eBits - 1) := by
+    calc
+      2 ^ f.eBits = 2 ^ ((f.eBits - 1) + 1) := by
+        rw [show (f.eBits - 1) + 1 = f.eBits by omega]
+      _ = 2 ^ (f.eBits - 1) * 2 := by rw [Nat.pow_succ]
+      _ = 2 * 2 ^ (f.eBits - 1) := by rw [Nat.mul_comm]
+  have hbI : (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := bias_intCast f
+  have hpowI : ((2 ^ f.eBits : Nat) : Int) = 2 * (2 : Int) ^ (f.eBits - 1) := by
+    exact_mod_cast hpow
+  have h3 : 3 ≤ 2 ^ f.eBits := by
+    have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2) (by omega : 2 ≤ f.eBits)
+    omega
+  have hcast : ((2 ^ f.eBits - 3 : Nat) : Int) =
+      ((2 ^ f.eBits : Nat) : Int) - 3 := by
+    have h := Int.natCast_sub (n := 3) (m := 2 ^ f.eBits) h3
+    simpa using h
+  unfold Format.eMin Format.eMax
+  rw [hcast, hpowI]
+  omega
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
