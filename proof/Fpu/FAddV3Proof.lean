@@ -644,6 +644,88 @@ theorem FAddV3.roundPack_exact (f : Format)
     exact hman_final
   rw [hExpEq, hManEq]
 
+
+/-- The actual exponent as a function of the exponent field alone, for finite
+nonzero operands.  Subnormal and minimum-normal fields both map to `eMin`. -/
+def FAddV3.actualFieldExp (f : Format) (e : BitVec f.eBits) : Int :=
+  if e.toNat = 0 then f.eMin else (e.toNat : Int) - (f.bias : Int)
+
+/-- The semantic actual exponent is monotone in the exponent field. -/
+theorem FAddV3.actualFieldExp_mono (f : Format) (e1 e2 : BitVec f.eBits)
+    (hle : e1.toNat ≤ e2.toNat) :
+    FAddV3.actualFieldExp f e1 ≤ FAddV3.actualFieldExp f e2 := by
+  unfold FAddV3.actualFieldExp
+  by_cases h10 : e1.toNat = 0
+  · simp [h10]
+    by_cases h20 : e2.toNat = 0
+    · simp [h20]
+    · have hpos : (1 : Int) ≤ (e2.toNat : Int) := by
+        have hnat : 1 ≤ e2.toNat := Nat.one_le_iff_ne_zero.mpr h20
+        exact_mod_cast hnat
+      simp [h20]
+      unfold Format.eMin
+      omega
+  · have hpos1 : (1 : Int) ≤ (e1.toNat : Int) := by
+      have hnat : 1 ≤ e1.toNat := Nat.one_le_iff_ne_zero.mpr h10
+      exact_mod_cast hnat
+    by_cases h20 : e2.toNat = 0
+    · have hzero : e1.toNat ≤ 0 := by omega
+      omega
+    · have hpos2 : (1 : Int) ≤ (e2.toNat : Int) := by
+        have hnat : 1 ≤ e2.toNat := Nat.one_le_iff_ne_zero.mpr h20
+        exact_mod_cast hnat
+      simp [h10, h20]
+      have hleInt : (e1.toNat : Int) ≤ (e2.toNat : Int) := by exact_mod_cast hle
+      omega
+
+/-- For a finite nonzero encoding, the RTL's actual exponent agrees with the
+semantic field-only exponent. -/
+theorem FAddV3.expActualOf_toInt_field (f : Format) (hf : f.Valid)
+    (x : BitVec f.width) (hx : f.isFiniteNonzero x) :
+    (FAddV3.expActualOf f (f.expField x) (f.manField x)).toInt =
+      FAddV3.actualFieldExp f (f.expField x) := by
+  let e := f.expField x
+  let m := f.manField x
+  by_cases he0 : e.toNat = 0
+  · have hmne : m.toNat ≠ 0 := by
+      rcases hx.2 with h | h
+      · exact (h (by simpa [e] using he0)).elim
+      · exact h
+    have hsub : FAddV3.isSubnormalField f e m = true := by
+      unfold FAddV3.isSubnormalField
+      simp [he0, hmne]
+    rw [FAddV3.expActualOf_toInt_subnormal f hf e m hsub]
+    change f.eMin = FAddV3.actualFieldExp f e
+    unfold FAddV3.actualFieldExp
+    simp [he0]
+  · have hsub : FAddV3.isSubnormalField f e m = false := by
+      unfold FAddV3.isSubnormalField
+      simp [he0]
+    have hx1 : 1 ≤ e.toNat := by omega
+    have hx2 : e.toNat ≤ 2 ^ f.eBits - 2 := by
+      have hne : e.toNat ≠ 2 ^ f.eBits - 1 := by simpa [e] using hx.1
+      omega
+    rw [FAddV3.expActualOf_toInt_normal f hf e m hsub hx1 hx2]
+    change (e.toNat : Int) - (f.bias : Int) = FAddV3.actualFieldExp f e
+    unfold FAddV3.actualFieldExp
+    simp [he0]
+
+/-- If two signed exponents differ by a nonnegative amount below `2^w`, their
+bit-vector subtraction gives that difference as an unsigned number. -/
+theorem FAddV3.bitvec_sub_toNat_of_nonneg (w : Nat) (x y : BitVec w)
+    (X Y : Int) (hx : x.toInt = X) (hy : y.toInt = Y) (hle : Y ≤ X)
+    (hlt : X - Y < (2 ^ w : Nat)) :
+    (x - y).toNat = (X - Y).toNat := by
+  let d := (X - Y).toNat
+  have hdInt : (d : Int) = X - Y := Int.toNat_of_nonneg (by omega)
+  have hdlt : d < 2 ^ w := by
+    have h : (d : Int) < ((2 ^ w : Nat) : Int) := by
+      rw [hdInt]
+      exact_mod_cast hlt
+    exact_mod_cast h
+  apply toNat_eq_of_toInt_bmod (x := x - y) (d := d) hdlt
+  rw [BitVec.toInt_sub, hx, hy, ← hdInt]
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
