@@ -1,0 +1,141 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build RTL and TestFloat
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/coursier
+            ~/.cache/mill
+          key: mill-${{ runner.os }}-${{ hashFiles('build.mill', 'third_party/fudian/build.mill', 'third_party/hardfloat/build.mill') }}
+          restore-keys: |
+            mill-${{ runner.os }}-
+
+      - name: Install Mill
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://repo1.maven.org/maven2/com/lihaoyi/mill-dist/1.4.1/mill-dist-1.4.1.exe \
+            -o "$HOME/.local/bin/mill"
+          chmod +x "$HOME/.local/bin/mill"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Generate local RTL
+        run: |
+          mill -i fpu.runMain fpu.FMul
+          mill -i fpu.runMain fpu.FAdd
+          mill -i fpu.runMain fpu.FDiv
+          mill -i fpu.runMain fpu.FDivMultiCycle
+
+      - name: Generate external RTL
+        run: |
+          (cd third_party/fudian && mill -i emit.runMain fudianemit.FudianEmit)
+          (cd third_party/hardfloat && mill -i emit.runMain hardfloatemit.HardfloatEmit)
+
+      - name: Build Berkeley TestFloat
+        run: bash scripts/sim/build_testfloat.sh
+
+      - name: Pack generated artifacts
+        run: |
+          test -x third_party/berkeley-testfloat-3/build/Linux-x86_64-GCC/testfloat_gen
+          tar -cf ci-artifacts.tar \
+            generated/sv \
+            third_party/fudian/generated/sv \
+            third_party/hardfloat/generated/sv \
+            third_party/berkeley-testfloat-3/build/Linux-x86_64-GCC/testfloat_gen
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-artifacts
+          path: ci-artifacts.tar
+          retention-days: 1
+
+  reference:
+    name: Reference model (${{ matrix.family }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [fmul, fadd, fdiv]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Verilator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends verilator
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-artifacts
+
+      - name: Unpack generated artifacts
+        run: tar -xf ci-artifacts.tar
+
+      - name: Run reference-model regression
+        run: |
+          python3 scripts/sim/check_ref.py \
+            --family "${{ matrix.family }}" \
+            --sim verilator \
+            --jobs 4
+
+  testfloat:
+    name: TestFloat (${{ matrix.family }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [fmul, fadd, fdiv]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Verilator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends verilator
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-artifacts
+
+      - name: Unpack generated artifacts
+        run: tar -xf ci-artifacts.tar
+
+      - name: Run Berkeley TestFloat regression
+        run: |
+          python3 scripts/sim/check_testfloat.py \
+            --family "${{ matrix.family }}" \
+            --sim verilator \
+            --jobs 4

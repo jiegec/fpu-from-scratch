@@ -23,7 +23,7 @@ Example:
       --rtl-top <TOP> --gate-top <TOP>Reg \
       --workdir .cache/pathmap
 
-The testbench assumes the FADD wrapper interface used by this repository:
+The testbench assumes the combinational FPU wrapper interface used by this repository:
 io_a, io_b, io_roundingMode, io_tininessMode, io_res, and the five io_flags_*
 outputs.  The gate-level top is assumed to be the registered wrapper with a
 `clk` input.

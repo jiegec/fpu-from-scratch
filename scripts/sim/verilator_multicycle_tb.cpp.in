@@ -5,7 +5,6 @@
 #include <fstream>
 #include <string>
 
-#define OPERANDS @OPERANDS@
 using data_t = @TYPE@;
 
 int main(int argc, char** argv) {

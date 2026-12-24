@@ -25,7 +25,8 @@ from pathlib import Path
 
 import check_ref as base
 import fp_ref as ref
-from versions import family_info, supports_format, version_key
+from versions import (family_info, root_family, split_version, supports_format,
+                      version_key)
 
 PROFILES = {
     **base.MUL_VERSIONS, **base.FADD_VERSIONS,
@@ -101,43 +102,18 @@ def generate(binary, fmt_name, mode, n, seed, level, tininess, op="mul"):
         except ValueError:
             return None
 
-    if stream:
-        proc = subprocess.Popen(
-            cmd, text=True, bufsize=1,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    cp = subprocess.run(cmd, text=True, capture_output=True)
+    if cp.returncode != 0:
+        print(cp.stdout)
+        print(cp.stderr)
+        raise SystemExit(
+            f"testfloat_gen failed for {fmt_name}/{mode} "
+            f"(TestFloat requires at least 46464 cases at level 1)"
         )
-        for line in proc.stdout:
-            row = parse(line)
-            if row is not None:
-                rows.append(row)
-                if len(rows) >= n:
-                    break
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
-        stderr = proc.stderr.read()
-        if len(rows) < n:
-            print(stderr)
-            raise SystemExit(
-                f"testfloat_gen failed for {fmt_name}/{mode} "
-                f"(wanted {n} cases, got {len(rows)})"
-            )
-    else:
-        cp = subprocess.run(cmd, text=True, capture_output=True)
-        if cp.returncode != 0:
-            print(cp.stdout)
-            print(cp.stderr)
-            raise SystemExit(
-                f"testfloat_gen failed for {fmt_name}/{mode} "
-                f"(TestFloat requires at least 46464 cases at level 1)"
-            )
-        for line in cp.stdout.splitlines():
-            row = parse(line)
-            if row is not None:
-                rows.append(row)
+    for line in cp.stdout.splitlines():
+        row = parse(line)
+        if row is not None:
+            rows.append(row)
     return rows
 
 
@@ -204,7 +180,7 @@ def example(f, operands, mode, dut, expect, flags):
     w = f["width"] // 4
     prefix = " ".join(
         f"{name}=0x{x:0{w}x}"
-        for name, x in zip(("a", "b", "c"), operands)
+        for name, x in zip(("a", "b"), operands)
     )
     return (
         f"{prefix} {mode}: "
@@ -255,7 +231,7 @@ def run_mode(binary, version, fmt_name, mode, bit, n, seed, level, max_examples,
                     examples.append(
                         "flags " + " ".join(
                             f"{name}=0x{x:0{f['width']//4}x}"
-                            for name, x in zip(("a", "b", "c"), operands)
+                            for name, x in zip(("a", "b"), operands)
                         ) + f" {mode}: "
                         f"dut=0x{got_flags:02x} ref=0x{expected_flags:02x}"
                     )
@@ -275,6 +251,12 @@ def main():
     all_versions = sorted(PROFILES, key=version_key)
     ap.add_argument("--version", default="all",
                     help="version name, e.g. fmul.v1 or fadd.v1 (default: all)")
+    ap.add_argument(
+        "--family",
+        choices=sorted({root_family(split_version(v)[0]) for v in PROFILES}),
+        default=None,
+        help="only test versions in this family (default: all)",
+    )
     ap.add_argument(
         "--format",
         choices=["all", "fp32", "fp16", "fp64"],
@@ -325,6 +307,13 @@ def main():
     base.WORK = ROOT / "out" / "testfloat"
 
     versions = list(PROFILES) if args.version == "all" else [args.version]
+    if args.family:
+        versions = [
+            v for v in versions
+            if root_family(split_version(v)[0]) == args.family
+        ]
+        if not versions:
+            ap.error(f"no versions in family {args.family}")
     formats = (
         ["fp32", "fp16", "fp64"]
         if args.format == "all"

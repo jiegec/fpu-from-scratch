@@ -1,7 +1,6 @@
 package fpu
 
 import chisel3._
-import chisel3.util._
 import chisel3.experimental.prefix
 
 /** FAdd V1: positive normal operands and normal results only.

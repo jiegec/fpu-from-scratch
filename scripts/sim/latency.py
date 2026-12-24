@@ -420,8 +420,8 @@ _STATIC_MODELS = (
 
 # The local multi-cycle divider is not hardcoded to a version list.  Source
 # discovery uses the same FDivMultiCycleV*.scala convention as the rest of the
-# test flow (scripts/versions.py), and each discovered version is modeled in
-# the formats emitted by fpu.FDivMultiCycle.
+# test flow (scripts/versions.py).  Only the fp32/fp64 formats also covered by
+# the static external divider models are measured by default.
 MULTICYCLE_FORMATS = ("fp32", "fp64")
 
 

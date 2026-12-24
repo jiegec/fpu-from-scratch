@@ -5,7 +5,7 @@
 #include <fstream>
 #include <string>
 
-// Clocked testbench for a synthesized FMul/FAdd register wrapper.
+// Clocked testbench for a synthesized FMul/FAdd/FDiv register wrapper.
 //
 // vec.bin contains little-endian (a, b) operand pairs, each word 32 or 64 bits
 // wide depending on the format.  For each pair the testbench applies all five

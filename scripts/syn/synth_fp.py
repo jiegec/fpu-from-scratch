@@ -81,7 +81,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from versions import (FAMILIES, GENERATOR_COMMANDS, chisel_top,
+from versions import (GENERATOR_COMMANDS, chisel_top,
                       discover_versions, family_info, split_version,
                       supports_format, version_key)
 
@@ -254,7 +254,7 @@ def generate_sv():
 
 def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib,
               incdirs=(), log_path=None):
-    """Map one design (FMul/FAdd + RTL wrapper) to the target technology."""
+    """Map one FPU design (plus any RTL wrapper) to the target technology."""
     os.makedirs(outdir, exist_ok=True)
     netlist = os.path.join(outdir, "netlist.v")
     constr = os.path.join(outdir, "abc.constr")
@@ -289,7 +289,7 @@ def yosys_map(sources, top, outdir, load, driving_cell, libs, dff_lib,
     return netlist
 
 
-def write_rtl_reg_wrapper(path, top, width, operands=2):
+def write_rtl_reg_wrapper(path, top, width):
     """Input/output register wrapper written as Verilog regs.
 
     The wrapper contains no library cells.  Yosys maps its flops with
@@ -302,8 +302,6 @@ def write_rtl_reg_wrapper(path, top, width, operands=2):
         f"  input [{width - 1}:0] io_a,",
         f"  input [{width - 1}:0] io_b,",
     ]
-    if operands == 3:
-        out.append(f"  input [{width - 1}:0] io_c,")
     out += [
         "  input [2:0] io_roundingMode,",
         "  input io_tininessMode,",
@@ -315,10 +313,7 @@ def write_rtl_reg_wrapper(path, top, width, operands=2):
         "  output io_flags_inexact",
         ");",
     ]
-    if operands == 3:
-        out.append(f"  reg [{width - 1}:0] a_q, b_q, c_q, res_q;")
-    else:
-        out.append(f"  reg [{width - 1}:0] a_q, b_q, res_q;")
+    out.append(f"  reg [{width - 1}:0] a_q, b_q, res_q;")
     out += [
         "  reg [2:0] rm_q;",
         "  reg tiny_q;",
@@ -330,8 +325,6 @@ def write_rtl_reg_wrapper(path, top, width, operands=2):
         "    a_q <= io_a;",
         "    b_q <= io_b;",
     ]
-    if operands == 3:
-        out.append("    c_q <= io_c;")
     out += [
         "    rm_q <= io_roundingMode;",
         "    tiny_q <= io_tininessMode;",
@@ -354,8 +347,6 @@ def write_rtl_reg_wrapper(path, top, width, operands=2):
         "    .io_a(a_q),",
         "    .io_b(b_q),",
     ]
-    if operands == 3:
-        out.append("    .io_c(c_q),")
     out += [
         "    .io_roundingMode(rm_q),",
         "    .io_tininessMode(tiny_q),",
@@ -402,8 +393,7 @@ def openroad_one(fmt, version, args):
     top = design_top(fmt, version)
     sources = design_sources(fmt, version, args.sv)
     wrapper = os.path.join(outdir, "reg_wrapper.sv")
-    operands = family_info(split_version(version)[0])["operands"]
-    top = write_rtl_reg_wrapper(wrapper, top, width, operands)
+    top = write_rtl_reg_wrapper(wrapper, top, width)
     sources.append(wrapper)
     try:
         netlist = yosys_map(
@@ -526,14 +516,13 @@ def dc_tcl(fmt, version, args):
     info = family_info(split_version(version)[0])
     top = design_top(fmt, version)
     width = FORMAT_WIDTH[fmt]
-    operands = family_info(split_version(version)[0])["operands"]
     if info.get("native_sequential", False):
         # The generated RTL already exposes its own clock/reset and registers;
         # do not wrap it in the combinational IO register wrapper.
         sources = []
     else:
         wrapper = os.path.join(outdir, "reg_wrapper.sv")
-        top = write_rtl_reg_wrapper(wrapper, top, width, operands)
+        top = write_rtl_reg_wrapper(wrapper, top, width)
         sources = [os.path.abspath(wrapper)]
     sources += [os.path.abspath(p)
                 for p in design_sources(fmt, version, args.sv)]
@@ -588,7 +577,7 @@ def dc_tcl(fmt, version, args):
         "uniquify",
         "ungroup -flatten -all",
         # The IO wrapper registers bound every path.  Do not retime: the goal
-        # is to measure the combinational FMul between those registers.
+        # is to measure the combinational FPU logic between those registers.
         "compile_ultra",
         "",
         f"write -format ddc -hierarchy -output {top}.ddc",
@@ -799,7 +788,7 @@ def main():
                     help="floorplan utilization in percent")
     ap.add_argument("--no-plot", dest="plot", action="store_false")
     ap.add_argument("--generate", action="store_true",
-                    help="run the FMul/FAdd generators before synthesis")
+                    help="run the FPU RTL generators before synthesis")
     ap.add_argument("--plot-only", action="store_true",
                     help="replot an existing results.csv")
     ap.set_defaults(plot=True)
