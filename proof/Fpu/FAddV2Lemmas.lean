@@ -827,3 +827,49 @@ theorem FAddV2.specQ_eq (f : Format) (hf : f.Valid)
     simpa [Q, hu'] using hmod
 
 end Fpu
+
+namespace Fpu
+
+theorem FAddV2.exactSumXY_ge (f : Format) (ex ey : BitVec f.eBits)
+    (mx my : BitVec f.mBits) :
+    2 ^ (f.mBits + 1) ≤ FAddV1.exactSumXY f ex ey mx my := by
+  have hterm1 : 2 ^ f.mBits ≤ (2 ^ f.mBits + mx.toNat) * 2 ^ (ex.toNat - 1) := by
+    calc
+      2 ^ f.mBits = 2 ^ f.mBits * 1 := (Nat.mul_one _).symm
+      _ ≤ (2 ^ f.mBits + mx.toNat) * 2 ^ (ex.toNat - 1) :=
+        Nat.mul_le_mul (Nat.le_add_right _ _) (Nat.one_le_two_pow)
+  have hterm2 : 2 ^ f.mBits ≤ (2 ^ f.mBits + my.toNat) * 2 ^ (ey.toNat - 1) := by
+    calc
+      2 ^ f.mBits = 2 ^ f.mBits * 1 := (Nat.mul_one _).symm
+      _ ≤ (2 ^ f.mBits + my.toNat) * 2 ^ (ey.toNat - 1) :=
+        Nat.mul_le_mul (Nat.le_add_right _ _) (Nat.one_le_two_pow)
+  have hts := Nat.add_le_add hterm1 hterm2
+  have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits + 2 ^ f.mBits := by
+    rw [Nat.pow_succ]
+    omega
+  rw [hp]
+  exact hts
+
+theorem FAddV2.specU_pos (f : Format) (ex ey : BitVec f.eBits)
+    (mx my : BitVec f.mBits) :
+    1 ≤ FAddV2.specUXY f ex ey mx my := by
+  let V := FAddV1.exactSumXY f ex ey mx my
+  have hVlo : 2 ^ (f.mBits + 1) ≤ V := FAddV2.exactSumXY_ge f ex ey mx my
+  have hVne : V ≠ 0 := by
+    have hpos : 0 < 2 ^ (f.mBits + 1) := Nat.two_pow_pos _
+    omega
+  have hK : f.mBits + 1 ≤ Nat.log2 V := (Nat.le_log2 hVne).2 hVlo
+  dsimp [FAddV2.specUXY]
+  change 1 ≤ Nat.log2 V - f.mBits
+  omega
+
+theorem FAddV2.roundIncrement_zero (rm : RoundingMode) (q u : Nat) :
+    FAddV2.roundIncrement rm q 0 u = 0 := by
+  have hpos : 0 < 2 ^ (u - 1) := Nat.two_pow_pos _
+  have hlt : ¬ 2 ^ (u - 1) < 0 := by omega
+  have hle : ¬ 2 ^ (u - 1) ≤ 0 := by omega
+  have hne : (0 : Nat) ≠ 2 ^ (u - 1) := by omega
+  unfold FAddV2.roundIncrement FAddV2.roundIncrementBool
+  cases rm <;> simp [hlt, hle, hne]
+
+end Fpu
