@@ -2875,6 +2875,72 @@ theorem FAddV3.far_correct (f : Format) (hf : f.Valid)
     U R q hV hR hq hexp hrb hsb hnoRound
   simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, husign'] using hpack
 
+
+/-- The close-path shifted significand equals `X * 2^d` for `d ≤ 1`. -/
+theorem FAddV3.closeManXInner_toNat (f : Format) (manX : BitVec (f.mBits + 1))
+    (d : Nat) (hd : d ≤ 1) :
+    (FAddV3.closeManXInner f manX d).toNat = manX.toNat * 2 ^ d := by
+  unfold FAddV3.closeManXInner
+  by_cases hd0 : d = 0
+  · simp only [hd0, ite_true]
+    rw [Nat.pow_zero, Nat.mul_one, BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    have hlt := manX.isLt
+    have hpow : 2 ^ (f.mBits + 1) < 2 ^ (f.mBits + 2) := by
+      have h2 : 2 ^ (f.mBits + 2) = 2 * 2 ^ (f.mBits + 1) := by
+        rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
+      have hpos : 0 < 2 ^ (f.mBits + 1) := Nat.two_pow_pos _
+      omega
+    omega
+  · have hd1 : d = 1 := by omega
+    subst d
+    have hne : ¬ (1 : Nat) = 0 := by omega
+    rw [ite_eq_right hne]
+    rw [BitVec.toNat_ofNat, Nat.shiftLeft_eq]
+    simp only [Nat.pow_one]
+    apply Nat.mod_eq_of_lt
+    have hlt := manX.isLt
+    have hpow : 2 ^ (f.mBits + 2) = 2 * 2 ^ (f.mBits + 1) := by
+      rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Nat.pow_succ, Nat.mul_comm]
+    omega
+
+theorem FAddV3.closeManXSigned_toInt (f : Format) (manX : BitVec (f.mBits + 1))
+    (d : Nat) (hd : d ≤ 1) :
+    (FAddV3.closeManXSigned f manX d).toInt = manX.toNat * 2 ^ d := by
+  unfold FAddV3.closeManXSigned
+  rw [zeroExtend_toInt_of_lt (by omega : f.mBits + 2 < f.mBits + 3)]
+  exact_mod_cast FAddV3.closeManXInner_toNat f manX d hd
+
+theorem FAddV3.closeManYSigned_toInt (f : Format) (manY : BitVec (f.mBits + 1))
+    (subtract : Bool) :
+    (FAddV3.closeManYSigned f manY subtract).toInt =
+      (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) := by
+  unfold FAddV3.closeManYSigned
+  have hz : (BitVec.zeroExtend (f.mBits + 3) manY).toInt = manY.toNat := by
+    rw [zeroExtend_toInt_of_lt (by omega : f.mBits + 1 < f.mBits + 3)]
+  by_cases hsub : subtract
+  · simp only [hsub, ite_true]
+    rw [BitVec.toInt_neg, hz]
+    have hYle : (manY.toNat : Int) ≤ ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+      exact_mod_cast Nat.le_of_lt manY.isLt
+    have hpow : ((2 ^ (f.mBits + 3) : Nat) : Int) =
+        2 * ((2 ^ (f.mBits + 2) : Nat) : Int) := by
+      rw [show f.mBits + 3 = (f.mBits + 2) + 1 by omega, Nat.pow_succ]
+      rw [Nat.mul_comm]
+      rw [Int.natCast_mul]
+      simp
+    have hpow2 : ((2 ^ (f.mBits + 2) : Nat) : Int) =
+        2 * ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+      exact_mod_cast pow_two_eq_two_mul_pred (f.mBits + 2) (by omega)
+    apply Int.bmod_eq_of_le_mul_two
+    · rw [hpow, hpow2]
+      omega
+    · rw [hpow, hpow2]
+      omega
+  · have hfalse : subtract = false := by cases subtract <;> simp_all
+    simp only [hfalse, Bool.false_eq_true, ite_false]
+    exact hz
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →

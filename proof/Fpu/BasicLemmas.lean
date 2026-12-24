@@ -537,4 +537,81 @@ theorem bitvec_toNat_eq_mod_toInt {w : Nat} (x : BitVec w) :
   have h2 : (BitVec.ofInt w x.toInt).toNat = x.toNat := by rw [h]
   rw [← h2, BitVec.toNat_ofInt]
 
+
+/-- `2^w = 2 * 2^(w-1)` for positive `w`. -/
+theorem pow_two_eq_two_mul_pred (w : Nat) (hw : 1 ≤ w) :
+    2 ^ w = 2 * 2 ^ (w - 1) := by
+  calc
+    2 ^ w = 2 ^ ((w - 1) + 1) := by
+      rw [show (w - 1) + 1 = w by omega]
+    _ = 2 ^ (w - 1) * 2 := by rw [Nat.pow_succ]
+    _ = 2 * 2 ^ (w - 1) := by rw [Nat.mul_comm]
+
+/-- Sign extension preserves the signed integer value. -/
+theorem toInt_signExtend_of_le {w v : Nat} (hw : 1 ≤ w) (h : w ≤ v)
+    (x : BitVec w) :
+    (BitVec.signExtend v x).toInt = x.toInt := by
+  have hpow : 2 ^ w = 2 * 2 ^ (w - 1) := pow_two_eq_two_mul_pred w hw
+  have hpowI : (2 : Int) ^ w = 2 * (2 : Int) ^ (w - 1) := by
+    calc
+      (2 : Int) ^ w = (2 : Int) ^ ((w - 1) + 1) :=
+        congrArg (fun n : Nat => (2 : Int) ^ n) (by omega)
+      _ = (2 : Int) ^ (w - 1) * 2 := by rw [Int.pow_succ]
+      _ = 2 * (2 : Int) ^ (w - 1) := by rw [Int.mul_comm]
+  have hcast : ((2 ^ w : Nat) : Int) = (2 : Int) ^ w := Int.natCast_pow 2 w
+  rw [BitVec.toInt_signExtend, Nat.min_eq_right h]
+  apply Int.bmod_eq_of_le_mul_two (y := 2 ^ w)
+  · rw [hcast, hpowI]
+    have hle := x.le_toInt
+    omega
+  · rw [hcast, hpowI]
+    have hlt := x.toInt_lt
+    omega
+
+/-- The top bit of a bit-vector is the sign of its signed value. -/
+theorem getLsbD_last_eq_decide_toInt_neg (w : Nat) (hw : 1 ≤ w)
+    (x : BitVec w) :
+    x.getLsbD (w - 1) = decide (x.toInt < 0) := by
+  have hpow : 2 ^ w = 2 * 2 ^ (w - 1) := pow_two_eq_two_mul_pred w hw
+  rw [BitVec.getLsbD_last]
+  apply decide_eq_decide.mpr
+  unfold BitVec.toInt
+  have hx := x.isLt
+  have hxI : (x.toNat : Int) < ((2 ^ w : Nat) : Int) := by exact_mod_cast hx
+  by_cases h : 2 * x.toNat < 2 ^ w
+  · simp only [h, ite_true]
+    have hnot : ¬ 2 ^ (w - 1) ≤ x.toNat := by omega
+    constructor
+    · intro hge; exact absurd hge hnot
+    · intro hneg
+      have hnonneg : (0 : Int) ≤ (x.toNat : Int) := Int.natCast_nonneg _
+      omega
+  · simp only [h, ite_false]
+    have hle : 2 ^ (w - 1) ≤ x.toNat := by omega
+    have hneg : (x.toNat : Int) - ((2 ^ w : Nat) : Int) < 0 := by omega
+    constructor
+    · intro _; exact hneg
+    · intro _; exact hle
+
+
+/-- Zero-extending by at least one bit preserves the unsigned value as a
+nonnegative signed value. -/
+theorem zeroExtend_toInt_of_lt {w v : Nat} (h : w < v) (x : BitVec w) :
+    (BitVec.zeroExtend v x).toInt = x.toNat := by
+  have hlt : x.toNat < 2 ^ w := x.isLt
+  have hlepow : 2 ^ w ≤ 2 ^ v :=
+    Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : w ≤ v)
+  have hyNat : (BitVec.zeroExtend v x).toNat = x.toNat := by
+    rw [BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    omega
+  rw [BitVec.toInt_eq_toNat_of_lt (x := BitVec.zeroExtend v x)]
+  · exact_mod_cast hyNat
+  · -- 2 * (zeroExtend v x).toNat < 2^v
+    rw [hyNat]
+    have hpow : 2 ^ v = 2 * 2 ^ (v - 1) := pow_two_eq_two_mul_pred v (by omega)
+    have hlehalf : 2 ^ w ≤ 2 ^ (v - 1) :=
+      Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : w ≤ v - 1)
+    omega
+
 end Fpu

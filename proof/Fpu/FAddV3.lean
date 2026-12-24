@@ -118,22 +118,44 @@ def FAddV3.far (f : Format) (signX subtract : Bool)
 def FAddV3.closeLeadingZeros (f : Format) (x : BitVec (f.mBits + 3)) : Nat :=
   f.mBits - Nat.log2 (x.toNat % 2 ^ (f.mBits + 1))
 
+/-- The close path's shifted significand: one extra low zero for `d = 1`. -/
+def FAddV3.closeManXInner (f : Format) (manX : BitVec (f.mBits + 1))
+    (d : Nat) : BitVec (f.mBits + 2) :=
+  if d = 0 then BitVec.zeroExtend (f.mBits + 2) manX
+  else BitVec.ofNat (f.mBits + 2) (manX.toNat <<< 1)
+
+def FAddV3.closeManXSigned (f : Format) (manX : BitVec (f.mBits + 1))
+    (d : Nat) : BitVec (f.mBits + 3) :=
+  BitVec.zeroExtend (f.mBits + 3) (FAddV3.closeManXInner f manX d)
+
+def FAddV3.closeManYSigned (f : Format) (manY : BitVec (f.mBits + 1))
+    (subtract : Bool) : BitVec (f.mBits + 3) :=
+  if subtract then -BitVec.zeroExtend (f.mBits + 3) manY
+  else BitVec.zeroExtend (f.mBits + 3) manY
+
+/-- The exact signed sum in the close path, at width `mBits+4`. -/
+def FAddV3.closeSum (f : Format) (manX manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) : BitVec (f.mBits + 4) :=
+  BitVec.signExtend (f.mBits + 4) (FAddV3.closeManXSigned f manX d) +
+    BitVec.signExtend (f.mBits + 4) (FAddV3.closeManYSigned f manY subtract)
+
+def FAddV3.closeSumNegative (f : Format) (manX manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) : Bool :=
+  (FAddV3.closeSum f manX manY subtract d).getLsbD (f.mBits + 3)
+
+def FAddV3.closeSumAbsolute (f : Format) (manX manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) : BitVec (f.mBits + 3) :=
+  let sum := FAddV3.closeSum f manX manY subtract d
+  let neg := FAddV3.closeSumNegative f manX manY subtract d
+  (if neg then -sum else sum).extractLsb' 0 (f.mBits + 3)
+
 /-- Close path: `expDiff ≤ 1`.  The exact signed sum is computed at width
 `mBits+4`, then normalized to a normal, subnormal, or zero result. -/
 def FAddV3.close (f : Format) (rm : RoundingMode) (signX subtract : Bool)
     (expY : BitVec f.eBits)
     (manX manY : BitVec (f.mBits + 1)) (d : Nat) : FAddV3.Unrounded f :=
-  let manXInner : BitVec (f.mBits + 2) :=
-    if d = 0 then BitVec.zeroExtend (f.mBits + 2) manX
-    else BitVec.ofNat (f.mBits + 2) (manX.toNat <<< 1)
-  let manXSigned := BitVec.zeroExtend (f.mBits + 3) manXInner
-  let manYBase := BitVec.zeroExtend (f.mBits + 3) manY
-  let manYSigned := if subtract then -manYBase else manYBase
-  let sum := BitVec.signExtend (f.mBits + 4) manXSigned
-    + BitVec.signExtend (f.mBits + 4) manYSigned
-  let sumNegative := sum.getLsbD (f.mBits + 3)
-  let sumAbsolute :=
-    (if sumNegative then -sum else sum).extractLsb' 0 (f.mBits + 3)
+  let sumNegative := FAddV3.closeSumNegative f manX manY subtract d
+  let sumAbsolute := FAddV3.closeSumAbsolute f manX manY subtract d
   let sumIsZero : Bool := sumAbsolute.toNat == 0
   let resSign :=
     if sumIsZero then (subtract && decide (rm = RoundingMode.RDN))
