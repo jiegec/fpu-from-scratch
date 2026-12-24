@@ -705,3 +705,125 @@ theorem FAddV2.grs_eq (f : Format) (hf : f.Valid)
       exact ⟨hround, hsticky⟩
 
 end Fpu
+
+namespace Fpu
+
+/-- The truncated significand `specQXY` is a normal `(mBits+1)`-bit
+significand. -/
+theorem FAddV2.specQ_bounds (f : Format) (ex ey : BitVec f.eBits)
+    (mx my : BitVec f.mBits) (hx1 : 1 ≤ ex.toNat) (hy1 : 1 ≤ ey.toNat) :
+    2 ^ f.mBits ≤ FAddV2.specQXY f ex ey mx my ∧
+      FAddV2.specQXY f ex ey mx my < 2 ^ (f.mBits + 1) := by
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let K := Nat.log2 V
+  let u := K - f.mBits
+  let Q := V / 2 ^ u
+  change 2 ^ f.mBits ≤ Q ∧ Q < 2 ^ (f.mBits + 1)
+  have hterm1 : 2 ^ f.mBits ≤ (2 ^ f.mBits + mx.toNat) * 2 ^ (ex.toNat - 1) := by
+    calc
+      2 ^ f.mBits = 2 ^ f.mBits * 1 := (Nat.mul_one _).symm
+      _ ≤ (2 ^ f.mBits + mx.toNat) * 2 ^ (ex.toNat - 1) :=
+        Nat.mul_le_mul (Nat.le_add_right _ _) (Nat.one_le_two_pow)
+  have hterm2 : 2 ^ f.mBits ≤ (2 ^ f.mBits + my.toNat) * 2 ^ (ey.toNat - 1) := by
+    calc
+      2 ^ f.mBits = 2 ^ f.mBits * 1 := (Nat.mul_one _).symm
+      _ ≤ (2 ^ f.mBits + my.toNat) * 2 ^ (ey.toNat - 1) :=
+        Nat.mul_le_mul (Nat.le_add_right _ _) (Nat.one_le_two_pow)
+  have hVlo : 2 ^ (f.mBits + 1) ≤ V := by
+    have hts := Nat.add_le_add hterm1 hterm2
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits + 2 ^ f.mBits := by
+      rw [Nat.pow_succ]
+      omega
+    rw [hp]
+    simpa [V, FAddV1.exactSumXY] using hts
+  have hVne : V ≠ 0 := by
+    have hp : 0 < 2 ^ (f.mBits + 1) := Nat.two_pow_pos _
+    omega
+  have hK : f.mBits + 1 ≤ K := (Nat.le_log2 hVne).2 hVlo
+  have hKd : K = f.mBits + u := by dsimp [u]; omega
+  have hQlo : 2 ^ f.mBits ≤ Q := by
+    rw [Nat.le_div_iff_mul_le (Nat.two_pow_pos u)]
+    have hlog : 2 ^ K ≤ V := Nat.log2_self_le hVne
+    have hpow : 2 ^ f.mBits * 2 ^ u = 2 ^ K := by
+      rw [← Nat.pow_add, hKd]
+    rw [hpow]
+    exact hlog
+  have hQhi : Q < 2 ^ (f.mBits + 1) := by
+    rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos u)]
+    have hVlt : V < 2 ^ (K + 1) := Nat.lt_log2_self
+    have hpow : 2 ^ (f.mBits + 1) * 2 ^ u = 2 ^ (K + 1) := by
+      rw [← Nat.pow_add]
+      congr 1
+      omega
+    rw [hpow]
+    exact hVlt
+  exact ⟨hQlo, hQhi⟩
+
+/-- The truncated significand is the aligned sum `S`, except that on a carry
+it is `S / 2`. -/
+theorem FAddV2.specQ_eq (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    FAddV2.specQXY f ex ey mx my =
+      if (FAddV1.align f ex ey mx my).getLsbD (f.mBits + 1) then
+        (FAddV1.align f ex ey mx my).toNat / 2
+      else (FAddV1.align f ex ey mx my).toNat := by
+  let s := FAddV1.align f ex ey mx my
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let u := Nat.log2 V - f.mBits
+  let Q := V / 2 ^ u
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  let T := 2 ^ (ey.toNat - 1)
+  let Rtail := (2 ^ f.mBits + my.toNat) % 2 ^ d
+  let R' := Rtail * T
+  change Q = if s.getLsbD (f.mBits + 1) then S / 2 else S
+  have hVeq : V = S * 2 ^ (ex.toNat - 1) + R' := by
+    dsimp [V, S, s, R', Rtail, T, d]
+    simpa using
+      FAddV1.exactSumXY_decomp f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hRtail_lt : Rtail < 2 ^ d := by
+    dsimp [Rtail]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  have hpow_ex : 2 ^ (ex.toNat - 1) = 2 ^ d * T := by
+    have hex : ex.toNat = ey.toNat + d := by dsimp [d]; omega
+    rw [hex]
+    have hsub : ey.toNat + d - 1 = d + (ey.toNat - 1) := by omega
+    rw [hsub, Nat.pow_add]
+  have hR'lt : R' < 2 ^ (ex.toNat - 1) := by
+    dsimp [R']
+    rw [hpow_ex]
+    exact Nat.mul_lt_mul_of_pos_right hRtail_lt (Nat.two_pow_pos _)
+  have hu_s : u = ex.toNat - 1 + (if s.getLsbD (f.mBits + 1) then 1 else 0) := by
+    dsimp [u]
+    rw [FAddV2.u_eq f hf ex ey mx my hx1 hx2 hy1 hy2 hge]
+  by_cases hc : s.getLsbD (f.mBits + 1) = true
+  · have hu' : u = ex.toNat := by
+      rw [hu_s]
+      have hif : (if s.getLsbD (f.mBits + 1) then 1 else 0) = 1 := by
+        rw [hc]; simp
+      rw [hif]
+      omega
+    have hmod := div_scaled_two S R' (ex.toNat - 1) hR'lt
+    have hsub : (ex.toNat - 1) + 1 = ex.toNat := by omega
+    rw [hsub, ← hVeq] at hmod
+    rw [hc]
+    simpa [Q, hu'] using hmod
+  · have hcf : s.getLsbD (f.mBits + 1) = false := by
+      cases h : s.getLsbD (f.mBits + 1) with
+      | false => rfl
+      | true => exact absurd h hc
+    have hu' : u = ex.toNat - 1 := by
+      rw [hu_s]
+      have hif : (if s.getLsbD (f.mBits + 1) then 1 else 0) = 0 := by
+        rw [hcf]; simp
+      rw [hif]
+      simp
+    have hmod := div_scaled S R' (ex.toNat - 1) hR'lt
+    rw [← hVeq] at hmod
+    rw [hcf]
+    simpa [Q, hu'] using hmod
+
+end Fpu
