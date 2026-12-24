@@ -74,8 +74,16 @@ def isPosNormal (f : Format) (x : BitVec f.width) : Prop :=
     ∧ 1 ≤ (f.expField x).toNat
     ∧ (f.expField x).toNat ≤ 2 ^ f.eBits - 2
 
+/-- A finite nonzero encoding: neither zero nor infinity nor NaN. -/
+def isFiniteNonzero (f : Format) (x : BitVec f.width) : Prop :=
+  (f.expField x).toNat ≠ 2 ^ f.eBits - 1
+    ∧ ((f.expField x).toNat ≠ 0 ∨ (f.manField x).toNat ≠ 0)
+
 end Format
 
+/-- `ceil(log2 n)` for positive `n`, matching Chisel's `log2Ceil`. -/
+def log2Ceil (n : Nat) : Nat :=
+  if n ≤ 1 then 0 else Nat.log2 (n - 1) + 1
 
 /-- IEEE-754 rounding directions used by the adder versions.  The constructor
 order matches the RTL encoding (RNE = 0, RTZ = 1, RUP = 2, RDN = 3, RNA = 4). -/

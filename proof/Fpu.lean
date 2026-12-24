@@ -1,6 +1,11 @@
 import Fpu.Format
 import Fpu.BasicLemmas
 import Fpu.FAddV1
-import Fpu.FAddV1Correct
-import Fpu.FAddV2Correct
-import Fpu.FAddV2Lemmas
+import Fpu.FAddV1Spec
+import Fpu.FAddV1Proof
+import Fpu.FAddV2
+import Fpu.FAddV2Spec
+import Fpu.FAddV2Proof
+import Fpu.FAddV3
+import Fpu.FAddV3Spec
+import Fpu.FAddV3Proof
