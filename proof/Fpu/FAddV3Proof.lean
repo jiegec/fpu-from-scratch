@@ -2941,6 +2941,432 @@ theorem FAddV3.closeManYSigned_toInt (f : Format) (manY : BitVec (f.mBits + 1))
     simp only [hfalse, Bool.false_eq_true, ite_false]
     exact hz
 
+
+/-- The close-path signed sum has the exact integer value `X*2^d + signedY`. -/
+theorem FAddV3.closeSum_toInt (f : Format) (manX manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) (hd : d ≤ 1) :
+    (FAddV3.closeSum f manX manY subtract d).toInt =
+      (manX.toNat : Int) * 2 ^ d +
+        (if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) := by
+  unfold FAddV3.closeSum
+  rw [BitVec.toInt_add]
+  have hx := toInt_signExtend_of_le (w := f.mBits + 3) (v := f.mBits + 4)
+    (by omega) (by omega) (FAddV3.closeManXSigned f manX d)
+  have hy := toInt_signExtend_of_le (w := f.mBits + 3) (v := f.mBits + 4)
+    (by omega) (by omega) (FAddV3.closeManYSigned f manY subtract)
+  rw [hx, hy, FAddV3.closeManXSigned_toInt f manX d hd,
+    FAddV3.closeManYSigned_toInt f manY subtract]
+  have hpow2 : (2 : Int) ^ (f.mBits + 2) = 2 * (2 : Int) ^ (f.mBits + 1) := by
+    rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Int.pow_succ, Int.mul_comm]
+  have hpow3 : (2 : Int) ^ (f.mBits + 3) = 2 * (2 : Int) ^ (f.mBits + 2) := by
+    rw [show f.mBits + 3 = (f.mBits + 2) + 1 by omega, Int.pow_succ, Int.mul_comm]
+  have hpow4 : (2 : Int) ^ (f.mBits + 4) = 2 * (2 : Int) ^ (f.mBits + 3) := by
+    rw [show f.mBits + 4 = (f.mBits + 3) + 1 by omega, Int.pow_succ, Int.mul_comm]
+  have hcast4 : ((2 ^ (f.mBits + 4) : Nat) : Int) = (2 : Int) ^ (f.mBits + 4) :=
+    Int.natCast_pow 2 (f.mBits + 4)
+  have hXlt : (manX.toNat : Int) < (2 : Int) ^ (f.mBits + 1) := by
+    have hcast : ((2 ^ (f.mBits + 1) : Nat) : Int) = (2 : Int) ^ (f.mBits + 1) :=
+      Int.natCast_pow 2 (f.mBits + 1)
+    rw [← hcast]
+    exact_mod_cast manX.isLt
+  have hYlt : (manY.toNat : Int) < (2 : Int) ^ (f.mBits + 1) := by
+    have hcast : ((2 ^ (f.mBits + 1) : Nat) : Int) = (2 : Int) ^ (f.mBits + 1) :=
+      Int.natCast_pow 2 (f.mBits + 1)
+    rw [← hcast]
+    exact_mod_cast manY.isLt
+  have hY0 : (0 : Int) ≤ (manY.toNat : Int) := Int.natCast_nonneg _
+  apply Int.bmod_eq_of_le_mul_two (y := 2 ^ (f.mBits + 4))
+  · rw [hcast4, hpow4, hpow3, hpow2]
+    by_cases hd0 : d = 0
+    · subst d
+      by_cases hsub : subtract <;> simp [hsub] <;> omega
+    · have hd1 : d = 1 := by omega
+      subst d
+      by_cases hsub : subtract <;> simp [hsub] <;> omega
+  · rw [hcast4, hpow4, hpow3, hpow2]
+    by_cases hd0 : d = 0
+    · subst d
+      by_cases hsub : subtract <;> simp [hsub] <;> omega
+    · have hd1 : d = 1 := by omega
+      subst d
+      by_cases hsub : subtract <;> simp [hsub] <;> omega
+
+
+/-- The close-path signed sum always fits strictly inside the signed
+`mBits+4`-bit range. -/
+theorem FAddV3.closeSum_bounds (f : Format) (manX manY : BitVec (f.mBits + 1))
+    (subtract : Bool) (d : Nat) (hd : d ≤ 1) :
+    -((2 ^ (f.mBits + 3) : Nat) : Int) <
+        (FAddV3.closeSum f manX manY subtract d).toInt ∧
+      (FAddV3.closeSum f manX manY subtract d).toInt <
+        ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+  have hS := FAddV3.closeSum_toInt f manX manY subtract d hd
+  rw [hS]
+  have hpow2 : (2 : Int) ^ (f.mBits + 2) = 2 * (2 : Int) ^ (f.mBits + 1) := by
+    rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Int.pow_succ, Int.mul_comm]
+  have hpow3 : (2 : Int) ^ (f.mBits + 3) = 2 * (2 : Int) ^ (f.mBits + 2) := by
+    rw [show f.mBits + 3 = (f.mBits + 2) + 1 by omega, Int.pow_succ, Int.mul_comm]
+  have hcast3 : ((2 ^ (f.mBits + 3) : Nat) : Int) = (2 : Int) ^ (f.mBits + 3) :=
+    Int.natCast_pow 2 (f.mBits + 3)
+  have hXlt : (manX.toNat : Int) < (2 : Int) ^ (f.mBits + 1) := by
+    have hcast : ((2 ^ (f.mBits + 1) : Nat) : Int) = (2 : Int) ^ (f.mBits + 1) :=
+      Int.natCast_pow 2 (f.mBits + 1)
+    rw [← hcast]
+    exact_mod_cast manX.isLt
+  have hYlt : (manY.toNat : Int) < (2 : Int) ^ (f.mBits + 1) := by
+    have hcast : ((2 ^ (f.mBits + 1) : Nat) : Int) = (2 : Int) ^ (f.mBits + 1) :=
+      Int.natCast_pow 2 (f.mBits + 1)
+    rw [← hcast]
+    exact_mod_cast manY.isLt
+  have hY0 : (0 : Int) ≤ (manY.toNat : Int) := Int.natCast_nonneg _
+  have hX0 : (0 : Int) ≤ (manX.toNat : Int) := Int.natCast_nonneg _
+  have hd_pow_le : (2 : Int) ^ d ≤ 2 := by
+    by_cases hd0 : d = 0
+    · subst d; simp
+    · have hd1 : d = 1 := by omega
+      subst d; simp
+  have hXmul_le : (manX.toNat : Int) * (2 : Int) ^ d ≤ (manX.toNat : Int) * 2 :=
+    Int.mul_le_mul_of_nonneg_left hd_pow_le hX0
+  have hX2 : (manX.toNat : Int) * 2 < (2 : Int) ^ (f.mBits + 2) := by omega
+  have hXmul_lt : (manX.toNat : Int) * (2 : Int) ^ d < (2 : Int) ^ (f.mBits + 2) := by
+    calc
+      (manX.toNat : Int) * (2 : Int) ^ d ≤ (manX.toNat : Int) * 2 := hXmul_le
+      _ < (2 : Int) ^ (f.mBits + 2) := hX2
+  rw [hcast3, hpow3, hpow2]
+  by_cases hd0 : d = 0
+  · subst d
+    by_cases hsub : subtract <;> simp [hsub] <;> constructor <;> omega
+  · have hd1 : d = 1 := by omega
+    subst d
+    by_cases hsub : subtract <;> simp [hsub] <;> constructor <;> omega
+
+/-- The close-path sign bit is the sign of the signed sum. -/
+theorem FAddV3.closeSumNegative_eq (f : Format)
+    (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) (d : Nat) :
+    FAddV3.closeSumNegative f manX manY subtract d =
+      decide ((FAddV3.closeSum f manX manY subtract d).toInt < 0) := by
+  unfold FAddV3.closeSumNegative
+  have h := getLsbD_last_eq_decide_toInt_neg (f.mBits + 4) (by omega)
+    (FAddV3.closeSum f manX manY subtract d)
+  simpa [show f.mBits + 4 - 1 = f.mBits + 3 by omega] using h
+
+
+/-- The close-path absolute sum is the unsigned magnitude of the signed sum. -/
+theorem FAddV3.closeSumAbsolute_toNat (f : Format)
+    (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) (d : Nat) (hd : d ≤ 1) :
+    (FAddV3.closeSumAbsolute f manX manY subtract d).toNat =
+      (FAddV3.closeSum f manX manY subtract d).toInt.natAbs := by
+  let S := FAddV3.closeSum f manX manY subtract d
+  let N := FAddV3.closeSumNegative f manX manY subtract d
+  have hbounds : -((2 ^ (f.mBits + 3) : Nat) : Int) < S.toInt ∧
+      S.toInt < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+    simpa [S] using FAddV3.closeSum_bounds f manX manY subtract d hd
+  have hN : N = decide (S.toInt < 0) := by
+    dsimp [N, S]
+    exact FAddV3.closeSumNegative_eq f manX manY subtract d
+  change ((if N then -S else S).extractLsb' 0 (f.mBits + 3)).toNat = S.toInt.natAbs
+  by_cases hneg : S.toInt < 0
+  · have hNtrue : N = true := by
+      rw [hN]
+      simp [hneg]
+    rw [hNtrue]
+    simp only [ite_true]
+    rw [BitVec.extractLsb'_toNat]
+    simp only [Nat.shiftRight_zero]
+    have hnot : ¬ 2 * S.toNat < 2 ^ (f.mBits + 4) := by
+      intro hlt
+      have hto : S.toInt = (S.toNat : Int) := by
+        unfold BitVec.toInt
+        rw [ite_eq_left hlt]
+      omega
+    have hS_toInt : S.toInt = (S.toNat : Int) - ((2 ^ (f.mBits + 4) : Nat) : Int) := by
+      unfold BitVec.toInt
+      rw [ite_eq_right hnot]
+    let D := 2 ^ (f.mBits + 4) - S.toNat
+    have hDcast : (D : Int) = ((2 ^ (f.mBits + 4) : Nat) : Int) - (S.toNat : Int) := by
+      dsimp [D]
+      exact Int.natCast_sub (Nat.le_of_lt S.isLt)
+    have hDint : (D : Int) = -S.toInt := by
+      omega
+    have hDlt : D < 2 ^ (f.mBits + 3) := by
+      have hnegSlt : -S.toInt < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+        simpa using (Int.neg_lt_neg_iff.mpr hbounds.1)
+      have hDint' : (D : Int) < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+        rw [hDint]
+        exact hnegSlt
+      exact_mod_cast hDint'
+    have hpos : 0 < S.toNat := by
+      by_cases h0 : S.toNat = 0
+      · rw [h0] at hnot
+        simp at hnot
+      · omega
+    have hneg_toNat : (-S).toNat = D := by
+      rw [BitVec.toNat_neg]
+      dsimp [D]
+      apply Nat.mod_eq_of_lt
+      omega
+    rw [hneg_toNat, Nat.mod_eq_of_lt hDlt]
+    have hnatAbs : S.toInt.natAbs = D := by
+      calc
+        S.toInt.natAbs = (-S.toInt).natAbs := (Int.natAbs_neg S.toInt).symm
+        _ = D := by
+          rw [← hDint]
+          exact Int.natAbs_natCast D
+    exact hnatAbs.symm
+  · have hNfalse : N = false := by
+      rw [hN]
+      simp [hneg]
+    rw [hNfalse]
+    simp only [Bool.false_eq_true, ite_false]
+    rw [BitVec.extractLsb'_toNat]
+    simp only [Nat.shiftRight_zero]
+    have hS_toNat : S.toInt = (S.toNat : Int) := by
+      by_cases hlt : 2 * S.toNat < 2 ^ (f.mBits + 4)
+      · unfold BitVec.toInt
+        rw [ite_eq_left hlt]
+      · exfalso
+        apply hneg
+        unfold BitVec.toInt
+        rw [ite_eq_right hlt]
+        have hltNat : (S.toNat : Int) < ((2 ^ (f.mBits + 4) : Nat) : Int) := by
+          exact_mod_cast S.isLt
+        omega
+    have hSlt : S.toNat < 2 ^ (f.mBits + 3) := by
+      have hSi : (S.toNat : Int) < ((2 ^ (f.mBits + 3) : Nat) : Int) := by
+        have hb := hbounds.2
+        omega
+      exact_mod_cast hSi
+    rw [Nat.mod_eq_of_lt hSlt]
+    have hnatAbs : S.toInt.natAbs = S.toNat := by
+      rw [hS_toNat]
+      exact Int.natAbs_natCast S.toNat
+    exact hnatAbs.symm
+
+
+/-- In the close path the exact magnitude is the absolute close sum scaled by
+the smaller exponent's scale. -/
+theorem FAddV3.close_resultMagnitude_eq (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) :
+    let s := FAddV3.sortOperands f a b
+    FAddV3.resultMagnitude f a b =
+      (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat *
+        2 ^ FAddV3.scaleActual f s.expY := by
+  intro s
+  have hle' : s.d ≤ 1 := hle
+  let X := s.manX.toNat
+  let Y := s.manY.toNat
+  let Yint : Int := if s.subtract then -(Y : Int) else (Y : Int)
+  let S := FAddV3.closeSum f s.manX s.manY s.subtract s.d
+  let scaleX := FAddV3.scaleActual f s.expX
+  let scaleY := FAddV3.scaleActual f s.expY
+  let PX : Int := ((2 ^ scaleX : Nat) : Int)
+  let PY : Int := ((2 ^ scaleY : Nat) : Int)
+  let Pd : Int := ((2 ^ s.d : Nat) : Int)
+  have hscale : scaleX = scaleY + s.d := by
+    dsimp [scaleX, scaleY]
+    exact FAddV3.sortOperands_scale_diff f hf a b ha hb
+  have hP : PX = PY * Pd := by
+    dsimp [PX, PY, Pd]
+    have hnat : 2 ^ scaleX = 2 ^ scaleY * 2 ^ s.d := by
+      rw [hscale, Nat.pow_add]
+    exact_mod_cast hnat
+  have hS := FAddV3.closeSum_toInt f s.manX s.manY s.subtract s.d hle'
+  have hS' : S.toInt = (X : Int) * Pd + Yint := by
+    dsimp [S, X, Yint, Pd]
+    rw [hS]
+  have hYterm : (if s.subtract then
+        -((s.manY.toNat : Int) * ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int))
+      else
+        ((s.manY.toNat : Int) * ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int)))
+      = Yint * PY := by
+    dsimp [Yint, PY, scaleY, Y]
+    cases s.subtract <;> simp [Int.neg_mul]
+  have hs_eq : FAddV3.sortOperands f a b = s := rfl
+  have hExact : FAddV3.exactSum f a b =
+      (if s.signX then (-1 : Int) else 1) *
+        ((X : Int) * PX + Yint * PY) := by
+    have h := FAddV3.exactSum_eq_sorted_explicit f hf a b ha hb
+    rw [hs_eq] at h
+    rw [hYterm] at h
+    simpa [X, PX, PY, scaleX, scaleY] using h
+  have hExpr : (X : Int) * PX + Yint * PY = S.toInt * PY := by
+    rw [hS', hP]
+    rw [Int.add_mul]
+    ac_rfl
+  have hMag0 : FAddV3.resultMagnitude f a b =
+      S.toInt.natAbs * ((2 ^ scaleY : Nat) : Int).natAbs := by
+    unfold FAddV3.resultMagnitude
+    rw [hExact, hExpr]
+    cases s.signX
+    · simp only [Bool.false_eq_true, ite_false, Int.one_mul]
+      rw [Int.natAbs_mul]
+    · simp only [ite_true, Int.neg_one_mul]
+      rw [Int.natAbs_neg, Int.natAbs_mul]
+  have hAbs : S.toInt.natAbs =
+      (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat := by
+    simpa [S] using
+      (FAddV3.closeSumAbsolute_toNat f s.manX s.manY s.subtract s.d hle').symm
+  rw [hAbs, Int.natAbs_natCast] at hMag0
+  simpa [scaleY] using hMag0
+
+
+/-- The exact signed sum in the close path is the signed close sum scaled by
+the smaller exponent's scale. -/
+theorem FAddV3.close_exactSum_eq (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) :
+    let s := FAddV3.sortOperands f a b
+    FAddV3.exactSum f a b =
+      (if s.signX then (-1 : Int) else 1) *
+        ((FAddV3.closeSum f s.manX s.manY s.subtract s.d).toInt *
+          ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int)) := by
+  intro s
+  have hle' : s.d ≤ 1 := hle
+  let X := s.manX.toNat
+  let Y := s.manY.toNat
+  let Yint : Int := if s.subtract then -(Y : Int) else (Y : Int)
+  let S := FAddV3.closeSum f s.manX s.manY s.subtract s.d
+  let scaleX := FAddV3.scaleActual f s.expX
+  let scaleY := FAddV3.scaleActual f s.expY
+  let PX : Int := ((2 ^ scaleX : Nat) : Int)
+  let PY : Int := ((2 ^ scaleY : Nat) : Int)
+  let Pd : Int := ((2 ^ s.d : Nat) : Int)
+  have hscale : scaleX = scaleY + s.d := by
+    dsimp [scaleX, scaleY]
+    exact FAddV3.sortOperands_scale_diff f hf a b ha hb
+  have hP : PX = PY * Pd := by
+    dsimp [PX, PY, Pd]
+    have hnat : 2 ^ scaleX = 2 ^ scaleY * 2 ^ s.d := by
+      rw [hscale, Nat.pow_add]
+    exact_mod_cast hnat
+  have hS := FAddV3.closeSum_toInt f s.manX s.manY s.subtract s.d hle'
+  have hS' : S.toInt = (X : Int) * Pd + Yint := by
+    dsimp [S, X, Yint, Pd]
+    rw [hS]
+  have hYterm : (if s.subtract then
+        -((s.manY.toNat : Int) * ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int))
+      else
+        ((s.manY.toNat : Int) * ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int)))
+      = Yint * PY := by
+    dsimp [Yint, PY, scaleY, Y]
+    cases s.subtract <;> simp [Int.neg_mul]
+  have hs_eq : FAddV3.sortOperands f a b = s := rfl
+  have hExact : FAddV3.exactSum f a b =
+      (if s.signX then (-1 : Int) else 1) *
+        ((X : Int) * PX + Yint * PY) := by
+    have h := FAddV3.exactSum_eq_sorted_explicit f hf a b ha hb
+    rw [hs_eq] at h
+    rw [hYterm] at h
+    simpa [X, PX, PY, scaleX, scaleY] using h
+  have hExpr : (X : Int) * PX + Yint * PY = S.toInt * PY := by
+    rw [hS', hP]
+    rw [Int.add_mul]
+    ac_rfl
+  rw [hExact, hExpr]
+
+theorem FAddV3.close_resultSign_eq (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) (rm : RoundingMode) :
+    let s := FAddV3.sortOperands f a b
+    FAddV3.resultSign f a b rm =
+      if ((FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0) then
+        (s.subtract && decide (rm = RoundingMode.RDN))
+      else
+        (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) := by
+  intro s
+  let S := FAddV3.closeSum f s.manX s.manY s.subtract s.d
+  let N := FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d
+  let sumAbs := FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d
+  let PY : Int := ((2 ^ FAddV3.scaleActual f s.expY : Nat) : Int)
+  change FAddV3.resultSign f a b rm =
+    if (sumAbs.toNat == 0) then
+      (s.subtract && decide (rm = RoundingMode.RDN))
+    else (s.signX != N)
+  have hPYpos : 0 < PY := by
+    dsimp [PY]
+    have hpos := Nat.two_pow_pos (FAddV3.scaleActual f s.expY)
+    exact_mod_cast hpos
+  have hExact : FAddV3.exactSum f a b =
+      (if s.signX then (-1 : Int) else 1) * (S.toInt * PY) := by
+    simpa [S, PY] using FAddV3.close_exactSum_eq f hf a b ha hb hle
+  have hAbs : sumAbs.toNat = S.toInt.natAbs := by
+    simpa [sumAbs, S] using FAddV3.closeSumAbsolute_toNat f s.manX s.manY s.subtract s.d hle
+  have hN : N = decide (S.toInt < 0) := by
+    simpa [N, S] using FAddV3.closeSumNegative_eq f s.manX s.manY s.subtract s.d
+  have hzero_iff : FAddV3.exactSum f a b = 0 ↔ sumAbs.toNat = 0 := by
+    constructor
+    · intro hE
+      have hE0 : (if s.signX then (-1 : Int) else 1) * (S.toInt * PY) = 0 := by
+        rw [← hExact]
+        exact hE
+      have hfac : (if s.signX then (-1 : Int) else 1) ≠ 0 := by
+        cases s.signX <;> simp
+      have hprod : S.toInt * PY = 0 :=
+        (Int.mul_eq_zero.mp hE0).resolve_left hfac
+      have hS0 : S.toInt = 0 :=
+        (Int.mul_eq_zero.mp hprod).resolve_right (Int.ne_of_gt hPYpos)
+      rw [hAbs, Int.natAbs_eq_zero.mpr hS0]
+    · intro hsum0
+      have hAbs0 : S.toInt.natAbs = 0 := by rwa [hAbs] at hsum0
+      have hS0 : S.toInt = 0 := Int.natAbs_eq_zero.mp hAbs0
+      rw [hExact, hS0]
+      simp
+  have hsub : s.subtract = (FAddV3.operandSign f a != FAddV3.operandSign f b) := by
+    simpa [s, FAddV3.operandSign] using FAddV3.sortOperands_subtract f a b
+  by_cases hzero : FAddV3.exactSum f a b = 0
+  · have hsum0 : sumAbs.toNat = 0 := hzero_iff.mp hzero
+    have hzbool : (sumAbs.toNat == 0) = true := by
+      simp [hsum0]
+    rw [FAddV3.resultSign, ite_eq_left hzero, FAddV3.resultZeroSign, hsub]
+    simp only [hzbool, ite_true]
+  · have hsumne : sumAbs.toNat ≠ 0 := by
+      intro h0
+      exact hzero (hzero_iff.mpr h0)
+    have hzbool : (sumAbs.toNat == 0) = false := by
+      cases hb : sumAbs.toNat == 0 with
+      | false => rfl
+      | true => exact absurd (by simpa using hb) hsumne
+    have hSne : S.toInt ≠ 0 := by
+      intro hS0
+      apply hzero
+      rw [hExact, hS0]
+      simp
+    have hsign : decide (FAddV3.exactSum f a b < 0) = (s.signX != N) := by
+      rw [hN]
+      by_cases hsx : s.signX = true
+      · have hEq : FAddV3.exactSum f a b = -(S.toInt * PY) := by
+          rw [hExact, hsx]
+          simp
+        by_cases hnegS : S.toInt < 0
+        · have hprodneg : S.toInt * PY < 0 := Int.mul_neg_of_neg_of_pos hnegS hPYpos
+          have hpos : 0 < FAddV3.exactSum f a b := by rw [hEq]; omega
+          have hnotneg : ¬ FAddV3.exactSum f a b < 0 := by omega
+          simp [hsx, hnegS, hnotneg]
+        · have hSpos : 0 < S.toInt := by omega
+          have hprodpos : 0 < S.toInt * PY := Int.mul_pos hSpos hPYpos
+          have hneg : FAddV3.exactSum f a b < 0 := by rw [hEq]; omega
+          simp [hsx, hnegS, hneg]
+      · have hfalse : s.signX = false := by
+          cases h : s.signX with
+          | false => rfl
+          | true => exact absurd h hsx
+        have hEq : FAddV3.exactSum f a b = S.toInt * PY := by
+          rw [hExact, hfalse]
+          simp
+        by_cases hnegS : S.toInt < 0
+        · have hprodneg : S.toInt * PY < 0 := Int.mul_neg_of_neg_of_pos hnegS hPYpos
+          have hneg : FAddV3.exactSum f a b < 0 := by rw [hEq]; exact hprodneg
+          simp [hfalse, hnegS, hneg]
+        · have hSpos : 0 < S.toInt := by omega
+          have hprodpos : 0 < S.toInt * PY := Int.mul_pos hSpos hPYpos
+          have hnotneg : ¬ FAddV3.exactSum f a b < 0 := by rw [hEq]; omega
+          simp [hfalse, hnegS, hnotneg]
+    rw [FAddV3.resultSign, ite_eq_right hzero]
+    rw [hzbool]
+    simp only [Bool.false_eq_true, ite_false]
+    exact hsign
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
