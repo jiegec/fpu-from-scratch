@@ -478,4 +478,56 @@ theorem getLsbD_eq_decide_mod {w : Nat} (x : BitVec w) (i : Nat) :
         omega
   exact decide_eq_decide.mpr hcond
 
+/-- Arithmetic right shift by one is floor division by two. -/
+theorem int_shiftRight_one (x : Int) : x >>> 1 = x / 2 := by
+  cases x with
+  | ofNat n =>
+    change Int.ofNat (n >>> 1) = Int.ofNat n / 2
+    rw [Nat.shiftRight_eq_div_pow]
+    simp
+  | negSucc n =>
+    change Int.negSucc (n >>> 1) = Int.negSucc n / 2
+    rw [Int.negSucc_ediv n (by omega : (0 : Int) < 2)]
+    rw [Nat.shiftRight_eq_div_pow]
+    simp [Int.negSucc_eq, Int.natCast_ediv n 2]
+    rfl
+
+/-- Arithmetic right shift is floor division by the corresponding power of
+two. -/
+theorem int_shiftRight_eq_ediv (x : Int) (d : Nat) :
+    x >>> d = x / ((2 ^ d : Nat) : Int) := by
+  induction d with
+  | zero => simp [Int.shiftRight_zero]
+  | succ d ih =>
+    rw [Int.shiftRight_add x d 1, ih, int_shiftRight_one]
+    rw [Int.ediv_ediv]
+    have hnotneg : ¬ ((2 ^ d : Nat) : Int) < 0 := by
+      have := Nat.two_pow_pos d
+      have : (0 : Int) < ((2 ^ d : Nat) : Int) := by exact_mod_cast this
+      omega
+    simp only [hnotneg, false_and, ite_false]
+    have hpow : ((2 ^ d : Nat) : Int) * 2 = ((2 ^ (d + 1) : Nat) : Int) := by
+      rw [Nat.pow_succ]
+      simp
+    rw [hpow]
+    simp
+
+/-- Zero-extending a bit-vector by one bit does not change its signed value. -/
+theorem zeroExtend_toInt {w : Nat} (x : BitVec w) :
+    (BitVec.zeroExtend (w + 1) x).toInt = x.toNat := by
+  have hz : (BitVec.zeroExtend (w + 1) x).toNat = x.toNat := by
+    rw [BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    have hlt := x.isLt
+    have hpow : 2 ^ w < 2 ^ (w + 1) := by
+      have h2 : 2 ^ (w + 1) = 2 ^ w * 2 := by rw [Nat.pow_succ]
+      have hpos : 0 < 2 ^ w := Nat.two_pow_pos w
+      omega
+    omega
+  have hlt2 : 2 * x.toNat < 2 ^ (w + 1) := by
+    have hlt := x.isLt
+    have h2 : 2 ^ (w + 1) = 2 * 2 ^ w := by rw [Nat.pow_succ]; omega
+    omega
+  simp [BitVec.toInt, hz, hlt2]
+
 end Fpu

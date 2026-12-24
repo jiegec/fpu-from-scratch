@@ -1143,6 +1143,43 @@ theorem FAddV3.farStickyBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
           omega
       simp [hy0, hRmod_ne]
 
+
+/-- An arithmetic shift right of a signed bit-vector is floor division of its
+signed value. -/
+theorem FAddV3.sshiftRight_toInt {w : Nat} (y : BitVec w) (d : Nat) :
+    (BitVec.sshiftRight y d).toInt = y.toInt / ((2 ^ d : Nat) : Int) := by
+  rw [BitVec.toInt_sshiftRight, int_shiftRight_eq_ediv]
+
+
+/-- The signed alignment operand in the far path has the expected integer
+value `±Y`. -/
+theorem FAddV3.manYSigned_toInt (f : Format) (manY : BitVec (f.mBits + 1))
+    (subtract : Bool) :
+    (if subtract then -BitVec.zeroExtend (f.mBits + 2) manY
+     else BitVec.zeroExtend (f.mBits + 2) manY).toInt
+      = if subtract then -(manY.toNat : Int) else (manY.toNat : Int) := by
+  have hz : (BitVec.zeroExtend (f.mBits + 2) manY).toInt = manY.toNat := by
+    simpa using zeroExtend_toInt manY
+  by_cases hsub : subtract
+  · simp only [hsub, ite_true]
+    rw [BitVec.toInt_neg, hz]
+    have hYle : (manY.toNat : Int) ≤ ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+      exact_mod_cast Nat.le_of_lt manY.isLt
+    have hpow : ((2 ^ (f.mBits + 2) : Nat) : Int) =
+        2 * ((2 ^ (f.mBits + 1) : Nat) : Int) := by
+      rw [Nat.pow_succ]
+      rw [Nat.mul_comm]
+      rw [Int.natCast_mul]
+      simp
+    apply Int.bmod_eq_of_le_mul_two
+    · rw [hpow]
+      omega
+    · rw [hpow]
+      omega
+  · have hfalse : subtract = false := by cases subtract <;> simp_all
+    simp only [hfalse, Bool.false_eq_true, ite_false]
+    exact hz
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
