@@ -3725,12 +3725,776 @@ theorem FAddV3.close_zero_correct (f : Format) (hf : f.Valid)
     hman hu_exp hu_round hu_sticky
   simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag0, hsign] using hpack
 
+
+/-- Nonzero close result that normalizes into the subnormal range is the exact
+subnormal result. -/
+theorem FAddV3.close_subnormal_correct (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) (rm : RoundingMode) :
+    let s := FAddV3.sortOperands f a b
+    let sumAbs := FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d
+    sumAbs.toNat ≠ 0 →
+    sumAbs.getLsbD (f.mBits + 2) = false →
+    sumAbs.getLsbD (f.mBits + 1) = false →
+    FAddV3.closeOutputSubnormal f s.expY (FAddV3.closeLeadingZeros f sumAbs) = true →
+    FAddV3.roundPack f rm (FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d) =
+      FAddV3.spec f a b rm := by
+  intro s sumAbs hnonzero hbit2 hbit1 hout
+  let u := FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d
+  let A := sumAbs.toNat
+  let leadingZeros := FAddV3.closeLeadingZeros f sumAbs
+  let scaleY := FAddV3.scaleActual f s.expY
+  change FAddV3.roundPack f rm u = FAddV3.spec f a b rm
+  have hA_lt : A < 2 ^ (f.mBits + 3) := by
+    dsimp [A, sumAbs]
+    exact FAddV3.closeSumAbsolute_lt f s.manX s.manY s.subtract s.d hle
+  have hA_lt2 : A < 2 ^ (f.mBits + 2) := by
+    have hnot : ¬ 2 ^ (f.mBits + 2) ≤ A := by
+      intro hge
+      have hb := (getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 2)
+        (by simpa [A] using hA_lt)).mpr (by simpa [A] using hge)
+      rw [hbit2] at hb
+      cases hb
+    omega
+  have hA_lt1 : A < 2 ^ (f.mBits + 1) := by
+    have hnot : ¬ 2 ^ (f.mBits + 1) ≤ A := by
+      intro hge
+      have hb := (getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 1)
+        (by simpa [A] using hA_lt2)).mpr (by simpa [A] using hge)
+      rw [hbit1] at hb
+      cases hb
+    omega
+  have hApos : 0 < A := by omega
+  have hlead : leadingZeros = f.mBits - Nat.log2 A := by
+    dsimp [leadingZeros, A]
+    exact FAddV3.closeLeadingZeros_eq f sumAbs (by simpa [A] using hA_lt1)
+  have hYlo : f.eMin ≤ s.expY.toInt := by
+    simpa [s] using FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have hYhi : s.expY.toInt ≤ f.eMax := by
+    simpa [s] using FAddV3.sortOperands_expY_le_eMax f hf a b ha hb
+  have hleft : FAddV3.closeLeftShift f s.expY = scaleY := by
+    dsimp [FAddV3.closeLeftShift, scaleY, FAddV3.scaleActual]
+    exact FAddV3.close_leftShift_toNat f hf s.expY hYlo hYhi
+  have hExpNorm : (FAddV3.closeExpNorm f s.expY leadingZeros).toInt =
+      s.expY.toInt - (leadingZeros : Int) := by
+    simpa [FAddV3.closeExpNorm] using
+      (FAddV3.close_expNorm_toInt f hf s.expY leadingZeros hYlo hYhi
+        (FAddV3.closeLeadingZeros_le_mBits f sumAbs))
+  have houtI : (FAddV3.closeExpNorm f s.expY leadingZeros).toInt < f.eMin := by
+    have hb := hout
+    simp [FAddV3.closeOutputSubnormal] at hb
+    exact hb
+  have hscaleLt : scaleY < leadingZeros := by
+    have hY := FAddV3.expToInt_eq_scaleActual_add_eMin f s.expY hYlo
+    have hEN := hExpNorm
+    have hlt := houtI
+    have hInt : (scaleY : Int) < (leadingZeros : Int) := by
+      have hY' : s.expY.toInt = (scaleY : Int) + f.eMin := by simpa [scaleY] using hY
+      omega
+    exact_mod_cast hInt
+  have hlogle : Nat.log2 A ≤ f.mBits := by
+    have h := Nat.log2_lt (n := A) (k := f.mBits + 1) (by omega)
+    exact Nat.lt_succ_iff.mp (h.mpr hA_lt1)
+  have hlogscale : Nat.log2 A + scaleY < f.mBits := by
+    omega
+  have hAlog : A < 2 ^ (Nat.log2 A + 1) := by
+    have h := Nat.log2_lt (n := A) (k := Nat.log2 A + 1) (by omega)
+    exact h.mp (by omega)
+  have hVlt : A * 2 ^ scaleY < 2 ^ f.mBits := by
+    calc
+      A * 2 ^ scaleY < 2 ^ (Nat.log2 A + 1) * 2 ^ scaleY :=
+        Nat.mul_lt_mul_of_pos_right hAlog (Nat.two_pow_pos scaleY)
+      _ = 2 ^ (Nat.log2 A + 1 + scaleY) := by rw [← Nat.pow_add]
+      _ ≤ 2 ^ f.mBits := Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+  have hzfalse : ((FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0) = false := by
+    dsimp [A] at hnonzero
+    cases h : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0 with
+    | false => rfl
+    | true =>
+      have hz : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat = 0 := by
+        simpa using h
+      exact absurd hz (by simpa [A, sumAbs] using hnonzero)
+  have hbit2Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 2) = false := by
+    simpa [sumAbs] using hbit2
+  have hbit1Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 1) = false := by
+    simpa [sumAbs] using hbit1
+  have houtRaw : FAddV3.closeOutputSubnormal f s.expY
+      (FAddV3.closeLeadingZeros f (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d)) = true := by
+    simpa [sumAbs] using hout
+  have hfields : u.sign =
+        (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) ∧
+      u.exp = BitVec.ofInt f.eBits (-(f.bias : Int)) ∧
+      u.man = FAddV3.closeSubnormalMan f
+        (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat
+        (FAddV3.closeLeftShift f s.expY) ∧
+      u.roundBit = false ∧ u.stickyBit = false := by
+    dsimp only [u]
+    unfold FAddV3.close
+    simp only [hzfalse, hbit2Raw, hbit1Raw, houtRaw]
+    dsimp
+    simp
+  rcases hfields with ⟨hu_sign, hu_exp, hu_man, hu_round, hu_sticky⟩
+  have hSignSpec : FAddV3.resultSign f a b rm =
+      (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) := by
+    have h := FAddV3.close_resultSign_eq f hf a b ha hb hle rm
+    simpa [s, hzfalse] using h
+  have hsign : FAddV3.resultSign f a b rm = u.sign := hSignSpec.trans hu_sign.symm
+  have hMag : FAddV3.resultMagnitude f a b = A * 2 ^ scaleY := by
+    have h := FAddV3.close_resultMagnitude_eq f hf a b ha hb hle
+    simpa [s, sumAbs, A, scaleY] using h
+  have hman : u.man.toNat = A * 2 ^ scaleY := by
+    rw [hu_man]
+    dsimp [FAddV3.closeSubnormalMan]
+    rw [BitVec.toNat_ofNat, Nat.shiftLeft_eq]
+    have hSum : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat = A := by
+      dsimp [A, sumAbs]
+    rw [hSum, hleft]
+    have hinner : A * 2 ^ scaleY % 2 ^ f.mBits < 2 ^ f.mBits :=
+      Nat.mod_lt _ (Nat.two_pow_pos f.mBits)
+    rw [Nat.mod_eq_of_lt hinner]
+    exact Nat.mod_eq_of_lt hVlt
+  have hpack := FAddV3.roundPack_exact f u rm (A * 2 ^ scaleY) hVlt
+    hman hu_exp hu_round hu_sticky
+  simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag, hsign] using hpack
+
+theorem FAddV3.close_top2_correct (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) (rm : RoundingMode)
+    (hno : FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2) :
+    let s := FAddV3.sortOperands f a b
+    let sumAbs := FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d
+    sumAbs.getLsbD (f.mBits + 2) = true →
+    FAddV3.roundPack f rm (FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d) =
+      FAddV3.spec f a b rm := by
+  intro s sumAbs hbit2
+  have hw : 2 ≤ f.eBits := hf.1
+  let u := FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d
+  let A := sumAbs.toNat
+  let scaleY := FAddV3.scaleActual f s.expY
+  change FAddV3.roundPack f rm u = FAddV3.spec f a b rm
+  have hA_lt : A < 2 ^ (f.mBits + 3) := by
+    dsimp [A, sumAbs]
+    exact FAddV3.closeSumAbsolute_lt f s.manX s.manY s.subtract s.d hle
+  have hAlo : 2 ^ (f.mBits + 2) ≤ A := by
+    have h := getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 2)
+      (by simpa [A] using hA_lt)
+    have hb := h.mp hbit2
+    simpa [A] using hb
+  have hApos : 0 < A := by
+    have h2 : 0 < 2 ^ (f.mBits + 2) := Nat.two_pow_pos _
+    omega
+  let U := scaleY + 2
+  let R := (A % 4) * 2 ^ scaleY
+  let q := A / 4
+  have hYlo : f.eMin ≤ s.expY.toInt := by
+    simpa [s] using FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have hYhi : s.expY.toInt ≤ f.eMax := by
+    simpa [s] using FAddV3.sortOperands_expY_le_eMax f hf a b ha hb
+  have hYeq : s.expY.toInt = (scaleY : Int) + f.eMin := by
+    have h := FAddV3.expToInt_eq_scaleActual_add_eMin f s.expY hYlo
+    simpa [scaleY] using h
+  have hAlo4 : 2 ^ f.mBits ≤ A / 4 := by
+    rw [Nat.le_div_iff_mul_le (by omega : 0 < 4)]
+    have hpow4 : 2 ^ f.mBits * 4 = 2 ^ (f.mBits + 2) := by
+      rw [show (4 : Nat) = 2 ^ 2 by rfl, ← Nat.pow_add]
+    rw [hpow4]
+    exact hAlo
+  have hVge : 2 ^ f.mBits ≤ A * 2 ^ scaleY := by
+    have hpowle : 2 ^ f.mBits ≤ 2 ^ (f.mBits + 2) :=
+      Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+    have hAle : 2 ^ (f.mBits + 2) ≤ A := hAlo
+    have hAtoV : A ≤ A * 2 ^ scaleY := by
+      simpa using Nat.mul_le_mul_left A (Nat.one_le_two_pow (n := scaleY))
+    exact Nat.le_trans (Nat.le_trans hpowle hAle) hAtoV
+  have hlog : Nat.log2 (A * 2 ^ scaleY) = f.mBits + U := by
+    have hlog0 : Nat.log2 (A * 2 ^ scaleY) = f.mBits + 2 + scaleY := by
+      have h := log2_scaled A 0 scaleY (f.mBits + 2) hAlo hA_lt
+        (Nat.two_pow_pos scaleY)
+      simpa using h
+    dsimp [U]
+    omega
+  have hzfalse : ((FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0) = false := by
+    cases h : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0 with
+    | false => rfl
+    | true =>
+      have hz : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat = 0 := by
+        simpa using h
+      have hzA : A = 0 := by simpa [A, sumAbs] using hz
+      omega
+  have hbit2Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 2) = true := by
+    simpa [sumAbs] using hbit2
+  have hfields : u.sign =
+        (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) ∧
+      u.exp = s.expY + BitVec.ofNat f.eBits 2 ∧
+      u.man = sumAbs.extractLsb' 2 f.mBits ∧
+      u.roundBit = sumAbs.getLsbD 1 ∧
+      u.stickyBit = sumAbs.getLsbD 0 := by
+    dsimp only [u]
+    unfold FAddV3.close
+    simp only [hzfalse, hbit2Raw]
+    dsimp
+    simp [sumAbs]
+  rcases hfields with ⟨hu_sign, hu_exp, hu_man, hu_round, hu_sticky⟩
+  have hSignSpec : FAddV3.resultSign f a b rm =
+      (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) := by
+    have h := FAddV3.close_resultSign_eq f hf a b ha hb hle rm
+    simpa [s, hzfalse] using h
+  have hsign : FAddV3.resultSign f a b rm = u.sign := hSignSpec.trans hu_sign.symm
+  have hMag : FAddV3.resultMagnitude f a b = A * 2 ^ scaleY := by
+    have h := FAddV3.close_resultMagnitude_eq f hf a b ha hb hle
+    simpa [s, sumAbs, A, scaleY] using h
+  have hman : u.man.toNat = A / 4 - 2 ^ f.mBits := by
+    rw [hu_man]
+    exact FAddV3.close_extract_top2 f sumAbs A (by dsimp [A]) hbit2 hA_lt
+  have hq : q = 2 ^ f.mBits + u.man.toNat := by
+    dsimp [q]
+    rw [hman]
+    omega
+  have hV : A * 2 ^ scaleY = q * 2 ^ U + R := by
+    dsimp [q, R, U]
+    exact FAddV3.mul_two_pow_eq_div_four A scaleY
+  have hRlt : R < 2 ^ U := by
+    dsimp [R, U]
+    have hmodlt : A % 4 < 4 := Nat.mod_lt _ (by omega : 0 < 4)
+    have hmul := Nat.mul_lt_mul_of_pos_right hmodlt (Nat.two_pow_pos scaleY)
+    have hpow : 2 ^ (scaleY + 2) = 4 * 2 ^ scaleY := by
+      rw [Nat.pow_add]
+      rw [show (2 : Nat) ^ 2 = 4 by rfl]
+      ac_rfl
+    rw [hpow]
+    exact hmul
+  have hnoRound : FAddV3.roundExp f (A * 2 ^ scaleY) u.sign rm ≤ 2 ^ f.eBits - 2 := by
+    have h := hno
+    have h' : FAddV3.roundExp f (FAddV3.resultMagnitude f a b)
+        (FAddV3.resultSign f a b rm) rm ≤ 2 ^ f.eBits - 2 := by
+      simpa [FAddV3.specExp] using h
+    simpa [hMag, hsign] using h'
+  have hroundge := FAddV3.roundExp_ge_of_log2 f (A * 2 ^ scaleY) U u.sign rm hVge hlog
+  have hUle : U + 1 ≤ 2 ^ f.eBits - 2 := Nat.le_trans hroundge hnoRound
+  have hUleNat : U ≤ 2 ^ f.eBits - 3 := by
+    have hpow4 : 4 ≤ 2 ^ f.eBits := by
+      have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2) (by omega : 2 ≤ f.eBits)
+      simpa using h
+    omega
+  have hUleInt : (U : Int) ≤ ((2 ^ f.eBits - 3 : Nat) : Int) := by
+    exact_mod_cast hUleNat
+  have hYplus : s.expY.toInt + 2 = (U : Int) + f.eMin := by
+    dsimp [U]
+    omega
+  have hspan := FAddV3.eMax_eq_eMin_add f hf
+  have hhi : s.expY.toInt + 2 ≤ f.eMax := by omega
+  have hadd := FAddV3.actualExp_add_two_toInt f hf s.expY hYlo hhi
+  have hexp : u.exp.toInt = (U : Int) + f.eMin := by
+    rw [hu_exp, hadd]
+    exact hYplus
+  have hUminus : U - 1 = scaleY + 1 := by dsimp [U]
+  have hbit1dec : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD 1 =
+      decide (2 ≤ A % 4) := by
+    have h := getLsbD_eq_decide_mod (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d) 1
+    simpa [A, sumAbs] using h
+  have hIff : (2 ^ (U - 1) ≤ R) ↔ (2 ≤ A % 4) := by
+    rw [hUminus]
+    have hpow2 : 2 ^ (scaleY + 1) = 2 * 2 ^ scaleY := by
+      rw [Nat.pow_succ]
+      ac_rfl
+    rw [hpow2]
+    dsimp [R]
+    constructor
+    · intro h
+      exact Nat.le_of_mul_le_mul_right h (Nat.two_pow_pos scaleY)
+    · intro h
+      exact Nat.mul_le_mul_right (2 ^ scaleY) h
+  have hrb : u.roundBit = decide (2 ^ (U - 1) ≤ R) := by
+    rw [hu_round, hbit1dec]
+    exact decide_eq_decide.mpr hIff.symm
+  have hbit0 : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD 0 =
+      decide (A % 2 = 1) := by
+    have h := getLsbD_zero_decide (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d)
+    simpa [A, sumAbs] using h
+  have hRmod : R % 2 ^ (U - 1) = (A % 2) * 2 ^ scaleY := by
+    rw [hUminus]
+    have hpow2 : 2 ^ (scaleY + 1) = 2 * 2 ^ scaleY := by
+      rw [Nat.pow_succ]
+      ac_rfl
+    rw [hpow2]
+    dsimp [R]
+    rw [Nat.mul_mod_mul_right]
+    have hdvd : 2 ∣ 4 := ⟨2, by rfl⟩
+    rw [Nat.mod_mod_of_dvd A hdvd]
+  have hprodne : (A % 2) * 2 ^ scaleY ≠ 0 ↔ A % 2 = 1 := by
+    have hlt : A % 2 < 2 := Nat.mod_lt _ (by omega : 0 < 2)
+    have htpos : 0 < 2 ^ scaleY := Nat.two_pow_pos scaleY
+    constructor
+    · intro hne
+      by_cases h0 : A % 2 = 0
+      · rw [h0, Nat.zero_mul] at hne
+        exact absurd rfl hne
+      · omega
+    · intro h1
+      rw [h1]
+      exact Nat.mul_ne_zero (by omega) (Nat.ne_of_gt htpos)
+  have hsb : u.stickyBit = decide (R % 2 ^ (U - 1) ≠ 0) := by
+    rw [hu_sticky, hbit0, hRmod]
+    exact decide_eq_decide.mpr hprodne.symm
+  have hpack := FAddV3.roundPack_normal f hf u rm (A * 2 ^ scaleY) U R q
+    hV hRlt hq hexp hrb hsb hnoRound
+  simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag, hsign] using hpack
+
+theorem FAddV3.close_top1_correct (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) (rm : RoundingMode)
+    (hno : FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2) :
+    let s := FAddV3.sortOperands f a b
+    let sumAbs := FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d
+    sumAbs.getLsbD (f.mBits + 2) = false →
+    sumAbs.getLsbD (f.mBits + 1) = true →
+    FAddV3.roundPack f rm (FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d) =
+      FAddV3.spec f a b rm := by
+  intro s sumAbs hbit2 hbit1
+  have hw : 2 ≤ f.eBits := hf.1
+  let u := FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d
+  let A := sumAbs.toNat
+  let scaleY := FAddV3.scaleActual f s.expY
+  change FAddV3.roundPack f rm u = FAddV3.spec f a b rm
+  have hA_lt : A < 2 ^ (f.mBits + 3) := by
+    dsimp [A, sumAbs]
+    exact FAddV3.closeSumAbsolute_lt f s.manX s.manY s.subtract s.d hle
+  have hA_lt2 : A < 2 ^ (f.mBits + 2) := by
+    have hnot : ¬ 2 ^ (f.mBits + 2) ≤ A := by
+      intro hge
+      have hb := (getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 2)
+        (by simpa [A] using hA_lt)).mpr (by simpa [A] using hge)
+      rw [hbit2] at hb
+      cases hb
+    omega
+  have hAlo : 2 ^ (f.mBits + 1) ≤ A := by
+    have h := getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 1)
+      (by simpa [A] using hA_lt2)
+    have hb := h.mp hbit1
+    simpa [A] using hb
+  have hApos : 0 < A := by
+    have h2 : 0 < 2 ^ (f.mBits + 1) := Nat.two_pow_pos _
+    omega
+  let U := scaleY + 1
+  let R := (A % 2) * 2 ^ scaleY
+  let q := A / 2
+  have hYlo : f.eMin ≤ s.expY.toInt := by
+    simpa [s] using FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have hYhi : s.expY.toInt ≤ f.eMax := by
+    simpa [s] using FAddV3.sortOperands_expY_le_eMax f hf a b ha hb
+  have hYeq : s.expY.toInt = (scaleY : Int) + f.eMin := by
+    have h := FAddV3.expToInt_eq_scaleActual_add_eMin f s.expY hYlo
+    simpa [scaleY] using h
+  have hAlo2 : 2 ^ f.mBits ≤ A / 2 := by
+    rw [Nat.le_div_iff_mul_le (by omega : 0 < 2)]
+    have hpow2 : 2 ^ f.mBits * 2 = 2 ^ (f.mBits + 1) := by
+      rw [show (2 : Nat) = 2 ^ 1 by rfl, ← Nat.pow_add]
+    rw [hpow2]
+    exact hAlo
+  have hVge : 2 ^ f.mBits ≤ A * 2 ^ scaleY := by
+    have hpowle : 2 ^ f.mBits ≤ 2 ^ (f.mBits + 1) :=
+      Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
+    have hAtoV : A ≤ A * 2 ^ scaleY := by
+      simpa using Nat.mul_le_mul_left A (Nat.one_le_two_pow (n := scaleY))
+    exact Nat.le_trans (Nat.le_trans hpowle hAlo) hAtoV
+  have hlog : Nat.log2 (A * 2 ^ scaleY) = f.mBits + U := by
+    have hlog0 : Nat.log2 (A * 2 ^ scaleY) = f.mBits + 1 + scaleY := by
+      have h := log2_scaled A 0 scaleY (f.mBits + 1) hAlo hA_lt2
+        (Nat.two_pow_pos scaleY)
+      simpa using h
+    dsimp [U]
+    omega
+  have hzfalse : ((FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0) = false := by
+    cases h : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0 with
+    | false => rfl
+    | true =>
+      have hz : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat = 0 := by
+        simpa using h
+      have hzA : A = 0 := by simpa [A, sumAbs] using hz
+      omega
+  have hbit2Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 2) = false := by
+    simpa [sumAbs] using hbit2
+  have hbit1Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 1) = true := by
+    simpa [sumAbs] using hbit1
+  have hfields : u.sign =
+        (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) ∧
+      u.exp = s.expY + BitVec.ofNat f.eBits 1 ∧
+      u.man = sumAbs.extractLsb' 1 f.mBits ∧
+      u.roundBit = sumAbs.getLsbD 0 ∧
+      u.stickyBit = false := by
+    dsimp only [u]
+    unfold FAddV3.close
+    simp only [hzfalse, hbit2Raw, hbit1Raw]
+    dsimp
+    simp [sumAbs]
+  rcases hfields with ⟨hu_sign, hu_exp, hu_man, hu_round, hu_sticky⟩
+  have hSignSpec : FAddV3.resultSign f a b rm =
+      (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) := by
+    have h := FAddV3.close_resultSign_eq f hf a b ha hb hle rm
+    simpa [s, hzfalse] using h
+  have hsign : FAddV3.resultSign f a b rm = u.sign := hSignSpec.trans hu_sign.symm
+  have hMag : FAddV3.resultMagnitude f a b = A * 2 ^ scaleY := by
+    have h := FAddV3.close_resultMagnitude_eq f hf a b ha hb hle
+    simpa [s, sumAbs, A, scaleY] using h
+  have hman : u.man.toNat = A / 2 - 2 ^ f.mBits := by
+    rw [hu_man]
+    exact FAddV3.close_extract_top1 f sumAbs A (by dsimp [A]) hbit2 hbit1 hA_lt
+  have hq : q = 2 ^ f.mBits + u.man.toNat := by
+    dsimp [q]
+    rw [hman]
+    omega
+  have hV : A * 2 ^ scaleY = q * 2 ^ U + R := by
+    dsimp [q, R, U]
+    exact FAddV3.mul_two_pow_eq_div_two A scaleY
+  have hRlt : R < 2 ^ U := by
+    dsimp [R, U]
+    have hmodlt : A % 2 < 2 := Nat.mod_lt _ (by omega : 0 < 2)
+    have hmul := Nat.mul_lt_mul_of_pos_right hmodlt (Nat.two_pow_pos scaleY)
+    have hpow : 2 ^ (scaleY + 1) = 2 * 2 ^ scaleY := by
+      rw [Nat.pow_succ]
+      ac_rfl
+    rw [hpow]
+    exact hmul
+  have hnoRound : FAddV3.roundExp f (A * 2 ^ scaleY) u.sign rm ≤ 2 ^ f.eBits - 2 := by
+    have h := hno
+    have h' : FAddV3.roundExp f (FAddV3.resultMagnitude f a b)
+        (FAddV3.resultSign f a b rm) rm ≤ 2 ^ f.eBits - 2 := by
+      simpa [FAddV3.specExp] using h
+    simpa [hMag, hsign] using h'
+  have hroundge := FAddV3.roundExp_ge_of_log2 f (A * 2 ^ scaleY) U u.sign rm hVge hlog
+  have hUle : U + 1 ≤ 2 ^ f.eBits - 2 := Nat.le_trans hroundge hnoRound
+  have hUleNat : U ≤ 2 ^ f.eBits - 3 := by
+    have hpow4 : 4 ≤ 2 ^ f.eBits := by
+      have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2) (by omega : 2 ≤ f.eBits)
+      simpa using h
+    omega
+  have hUleInt : (U : Int) ≤ ((2 ^ f.eBits - 3 : Nat) : Int) := by
+    exact_mod_cast hUleNat
+  have hYplus : s.expY.toInt + 1 = (U : Int) + f.eMin := by
+    dsimp [U]
+    omega
+  have hspan := FAddV3.eMax_eq_eMin_add f hf
+  have hhi : s.expY.toInt + 1 ≤ f.eMax := by omega
+  have hadd := FAddV3.actualExp_add_one_toInt f hf s.expY hYlo hhi
+  have hexp : u.exp.toInt = (U : Int) + f.eMin := by
+    rw [hu_exp, hadd]
+    exact hYplus
+  have hUminus : U - 1 = scaleY := by dsimp [U]
+  have hbit0 : sumAbs.getLsbD 0 = decide (A % 2 = 1) := by
+    have h := getLsbD_zero_decide sumAbs
+    simpa [A] using h
+  have hIff : (2 ^ (U - 1) ≤ R) ↔ (A % 2 = 1) := by
+    rw [hUminus]
+    dsimp [R]
+    constructor
+    · intro h
+      have hle : 1 ≤ A % 2 := by
+        rcases Nat.eq_zero_or_pos (A % 2) with h0 | hpos
+        · rw [h0, Nat.zero_mul] at h
+          have := Nat.two_pow_pos scaleY
+          omega
+        · omega
+      have hlt : A % 2 < 2 := Nat.mod_lt _ (by omega : 0 < 2)
+      omega
+    · intro h
+      rw [h]
+      simp
+  have hrb : u.roundBit = decide (2 ^ (U - 1) ≤ R) := by
+    rw [hu_round, hbit0]
+    exact decide_eq_decide.mpr hIff.symm
+  have hRmod : R % 2 ^ (U - 1) = 0 := by
+    rw [hUminus]
+    dsimp [R]
+    rw [Nat.mul_comm]
+    exact Nat.mul_mod_right (2 ^ scaleY) (A % 2)
+  have hsb : u.stickyBit = decide (R % 2 ^ (U - 1) ≠ 0) := by
+    rw [hu_sticky, hRmod]
+    simp
+  have hpack := FAddV3.roundPack_normal f hf u rm (A * 2 ^ scaleY) U R q
+    hV hRlt hq hexp hrb hsb hnoRound
+  simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag, hsign] using hpack
+
+theorem FAddV3.close_normal_correct (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) (rm : RoundingMode)
+    (hno : FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2) :
+    let s := FAddV3.sortOperands f a b
+    let sumAbs := FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d
+    sumAbs.toNat ≠ 0 →
+    sumAbs.getLsbD (f.mBits + 2) = false →
+    sumAbs.getLsbD (f.mBits + 1) = false →
+    FAddV3.closeOutputSubnormal f s.expY (FAddV3.closeLeadingZeros f sumAbs) = false →
+    FAddV3.roundPack f rm (FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d) =
+      FAddV3.spec f a b rm := by
+  intro s sumAbs hnonzero hbit2 hbit1 hnotsub
+  have hw : 2 ≤ f.eBits := hf.1
+  let u := FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d
+  let A := sumAbs.toNat
+  let leadingZeros := FAddV3.closeLeadingZeros f sumAbs
+  let scaleY := FAddV3.scaleActual f s.expY
+  change FAddV3.roundPack f rm u = FAddV3.spec f a b rm
+  have hA_lt : A < 2 ^ (f.mBits + 3) := by
+    dsimp [A, sumAbs]
+    exact FAddV3.closeSumAbsolute_lt f s.manX s.manY s.subtract s.d hle
+  have hA_lt2 : A < 2 ^ (f.mBits + 2) := by
+    have hnot : ¬ 2 ^ (f.mBits + 2) ≤ A := by
+      intro hge
+      have hb := (getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 2)
+        (by simpa [A] using hA_lt)).mpr (by simpa [A] using hge)
+      rw [hbit2] at hb
+      cases hb
+    omega
+  have hA_lt1 : A < 2 ^ (f.mBits + 1) := by
+    have hnot : ¬ 2 ^ (f.mBits + 1) ≤ A := by
+      intro hge
+      have hb := (getLsbD_eq_true_iff_two_pow_le sumAbs (f.mBits + 1)
+        (by simpa [A] using hA_lt2)).mpr (by simpa [A] using hge)
+      rw [hbit1] at hb
+      cases hb
+    omega
+  have hApos : 0 < A := by omega
+  have hlead : leadingZeros = f.mBits - Nat.log2 A := by
+    dsimp [leadingZeros, A]
+    exact FAddV3.closeLeadingZeros_eq f sumAbs (by simpa [A] using hA_lt1)
+  have hYlo : f.eMin ≤ s.expY.toInt := by
+    simpa [s] using FAddV3.sortOperands_expY_ge_eMin f hf a b ha hb
+  have hYhi : s.expY.toInt ≤ f.eMax := by
+    simpa [s] using FAddV3.sortOperands_expY_le_eMax f hf a b ha hb
+  have hYeq : s.expY.toInt = (scaleY : Int) + f.eMin := by
+    have h := FAddV3.expToInt_eq_scaleActual_add_eMin f s.expY hYlo
+    simpa [scaleY] using h
+  have hExpNorm : (FAddV3.closeExpNorm f s.expY leadingZeros).toInt =
+      s.expY.toInt - (leadingZeros : Int) := by
+    simpa [FAddV3.closeExpNorm] using
+      (FAddV3.close_expNorm_toInt f hf s.expY leadingZeros hYlo hYhi
+        (FAddV3.closeLeadingZeros_le_mBits f sumAbs))
+  have hnotsubI : f.eMin ≤ (FAddV3.closeExpNorm f s.expY leadingZeros).toInt := by
+    have hb := hnotsub
+    simp [FAddV3.closeOutputSubnormal] at hb
+    omega
+  have hscaleGe : leadingZeros ≤ scaleY := by
+    have hEN := hExpNorm
+    have hlt := hnotsubI
+    have hInt : (leadingZeros : Int) ≤ (scaleY : Int) := by
+      have hY' : s.expY.toInt = (scaleY : Int) + f.eMin := hYeq
+      omega
+    exact_mod_cast hInt
+  let U := scaleY - leadingZeros
+  let q := A * 2 ^ leadingZeros
+  have hAlog := (Nat.log2_eq_iff (n := A) (k := Nat.log2 A) (by omega)).mp rfl
+  rcases hAlog with ⟨hAlogLo, hAlogHi⟩
+  have hkle : Nat.log2 A ≤ f.mBits := by
+    have h := Nat.log2_lt (n := A) (k := f.mBits + 1) (by omega)
+    exact Nat.lt_succ_iff.mp (h.mpr hA_lt1)
+  have hqlo : 2 ^ f.mBits ≤ q := by
+    dsimp [q]
+    rw [hlead]
+    have hpowm : 2 ^ f.mBits = 2 ^ Nat.log2 A * 2 ^ (f.mBits - Nat.log2 A) := by
+      rw [← Nat.pow_add]
+      congr 1
+      omega
+    rw [hpowm]
+    exact Nat.mul_le_mul_right (2 ^ (f.mBits - Nat.log2 A)) hAlogLo
+  have hqhi : q < 2 ^ (f.mBits + 1) := by
+    dsimp [q]
+    rw [hlead]
+    have hpowm : 2 ^ (f.mBits + 1) =
+        2 ^ (Nat.log2 A + 1) * 2 ^ (f.mBits - Nat.log2 A) := by
+      rw [← Nat.pow_add]
+      congr 1
+      omega
+    calc
+      A * 2 ^ (f.mBits - Nat.log2 A) <
+          2 ^ (Nat.log2 A + 1) * 2 ^ (f.mBits - Nat.log2 A) :=
+        Nat.mul_lt_mul_of_pos_right hAlogHi (Nat.two_pow_pos (f.mBits - Nat.log2 A))
+      _ = 2 ^ (f.mBits + 1) := hpowm.symm
+  have hzfalse : ((FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0) = false := by
+    cases h : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat == 0 with
+    | false => rfl
+    | true =>
+      have hz : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).toNat = 0 := by
+        simpa using h
+      have hzA : A = 0 := by simpa [A, sumAbs] using hz
+      omega
+  have hbit2Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 2) = false := by
+    simpa [sumAbs] using hbit2
+  have hbit1Raw : (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d).getLsbD (f.mBits + 1) = false := by
+    simpa [sumAbs] using hbit1
+  have hnotsubRaw : FAddV3.closeOutputSubnormal f s.expY
+      (FAddV3.closeLeadingZeros f (FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d)) = false := by
+    simpa [sumAbs] using hnotsub
+  have hfields : u.sign =
+        (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) ∧
+      u.exp = BitVec.setWidth f.eBits (FAddV3.closeExpNorm f s.expY leadingZeros) ∧
+      u.man = FAddV3.closeNormalMan f A leadingZeros ∧
+      u.roundBit = false ∧ u.stickyBit = false := by
+    dsimp only [u]
+    unfold FAddV3.close
+    simp only [hzfalse, hbit2Raw, hbit1Raw, hnotsubRaw]
+    dsimp
+    simp [sumAbs, leadingZeros, A]
+  rcases hfields with ⟨hu_sign, hu_exp, hu_man, hu_round, hu_sticky⟩
+  have hSignSpec : FAddV3.resultSign f a b rm =
+      (s.signX != FAddV3.closeSumNegative f s.manX s.manY s.subtract s.d) := by
+    have h := FAddV3.close_resultSign_eq f hf a b ha hb hle rm
+    simpa [s, hzfalse] using h
+  have hsign : FAddV3.resultSign f a b rm = u.sign := hSignSpec.trans hu_sign.symm
+  have hMag : FAddV3.resultMagnitude f a b = A * 2 ^ scaleY := by
+    have h := FAddV3.close_resultMagnitude_eq f hf a b ha hb hle
+    simpa [s, sumAbs, A, scaleY] using h
+  have hman : u.man.toNat = q - 2 ^ f.mBits := by
+    rw [hu_man]
+    dsimp [FAddV3.closeNormalMan]
+    rw [BitVec.toNat_ofNat, Nat.shiftLeft_eq]
+    have hqhi2 : A * 2 ^ leadingZeros < 2 * 2 ^ f.mBits := by
+      have h := hqhi
+      have hp : 2 ^ (f.mBits + 1) = 2 * 2 ^ f.mBits := by
+        rw [Nat.pow_succ]
+        ac_rfl
+      rw [hp] at h
+      simpa [q] using h
+    have hinner : A * 2 ^ leadingZeros % 2 ^ f.mBits = q - 2 ^ f.mBits := by
+      exact mod_eq_sub_of_half_le (A * 2 ^ leadingZeros) (2 ^ f.mBits)
+        (by simpa [q] using hqlo) hqhi2
+    rw [hinner]
+    have hlt : q - 2 ^ f.mBits < 2 ^ f.mBits := by omega
+    rw [Nat.mod_eq_of_lt hlt]
+  have hq : q = 2 ^ f.mBits + u.man.toNat := by
+    rw [hman]
+    omega
+  have hV : A * 2 ^ scaleY = q * 2 ^ U + 0 := by
+    dsimp [q, U]
+    rw [Nat.mul_assoc, ← Nat.pow_add]
+    have hsum : leadingZeros + (scaleY - leadingZeros) = scaleY :=
+      Nat.add_sub_of_le hscaleGe
+    simp [hsum]
+  have hRlt : 0 < 2 ^ U := Nat.two_pow_pos U
+  have hnoRound : FAddV3.roundExp f (A * 2 ^ scaleY) u.sign rm ≤ 2 ^ f.eBits - 2 := by
+    have h := hno
+    have h' : FAddV3.roundExp f (FAddV3.resultMagnitude f a b)
+        (FAddV3.resultSign f a b rm) rm ≤ 2 ^ f.eBits - 2 := by
+      simpa [FAddV3.specExp] using h
+    simpa [hMag, hsign] using h'
+  have hExpNormU : (FAddV3.closeExpNorm f s.expY leadingZeros).toInt =
+      (U : Int) + f.eMin := by
+    have hUcast : (U : Int) = (scaleY : Int) - (leadingZeros : Int) := by
+      dsimp [U]
+      exact Int.natCast_sub hscaleGe
+    have hEN := hExpNorm
+    omega
+  have heMaxEq : f.eMax = (2 : Int) ^ (f.eBits - 1) - 1 := by
+    simpa [Format.eMax] using bias_intCast f
+  have heMinEq : f.eMin = 2 - (2 : Int) ^ (f.eBits - 1) := by
+    unfold Format.eMin
+    have hb := bias_intCast f
+    omega
+  have hENle : (FAddV3.closeExpNorm f s.expY leadingZeros).toInt ≤ f.eMax := by
+    rw [hExpNorm]
+    have hlead0 : (0 : Int) ≤ (leadingZeros : Int) := Int.natCast_nonneg _
+    omega
+  have hENge : -((2 ^ (f.eBits - 1) : Nat) : Int) ≤
+      (FAddV3.closeExpNorm f s.expY leadingZeros).toInt := by
+    have hpowcast : ((2 ^ (f.eBits - 1) : Nat) : Int) = (2 : Int) ^ (f.eBits - 1) :=
+      Int.natCast_pow 2 (f.eBits - 1)
+    have hminGe : -((2 ^ (f.eBits - 1) : Nat) : Int) ≤ f.eMin := by
+      rw [heMinEq, hpowcast]
+      omega
+    omega
+  have hENlt : (FAddV3.closeExpNorm f s.expY leadingZeros).toInt <
+      ((2 ^ (f.eBits - 1) : Nat) : Int) := by
+    have hpowcast : ((2 ^ (f.eBits - 1) : Nat) : Int) = (2 : Int) ^ (f.eBits - 1) :=
+      Int.natCast_pow 2 (f.eBits - 1)
+    have hmaxlt : f.eMax < ((2 ^ (f.eBits - 1) : Nat) : Int) := by
+      rw [heMaxEq, hpowcast]
+      omega
+    omega
+  have hset : (BitVec.setWidth f.eBits
+      (FAddV3.closeExpNorm f s.expY leadingZeros)).toInt =
+      (FAddV3.closeExpNorm f s.expY leadingZeros).toInt := by
+    apply toInt_setWidth_eq (x := FAddV3.closeExpNorm f s.expY leadingZeros)
+    · omega
+    · exact Nat.le_trans (Nat.le_max_left _ _) (Nat.le_succ _)
+    · exact hENge
+    · exact hENlt
+  have hexp : u.exp.toInt = (U : Int) + f.eMin := by
+    rw [hu_exp, hset]
+    exact hExpNormU
+  have hrb : u.roundBit = decide (2 ^ (U - 1) ≤ 0) := by
+    rw [hu_round]
+    have hpos : 0 < 2 ^ (U - 1) := Nat.two_pow_pos _
+    have hnotle : ¬ 2 ^ (U - 1) ≤ 0 := by omega
+    simp [hnotle]
+  have hsb : u.stickyBit = decide (0 % 2 ^ (U - 1) ≠ 0) := by
+    rw [hu_sticky]
+    simp
+  have hpack := FAddV3.roundPack_normal f hf u rm (A * 2 ^ scaleY) U 0 q
+    hV hRlt hq hexp hrb hsb hnoRound
+  simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag, hsign] using hpack
+
+
+/-- Close-path correctness: combines the zero, subnormal, both top-bit normal,
+and leading-zero-normal branches. -/
+theorem FAddV3.close_correct (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (hle : (FAddV3.sortOperands f a b).d ≤ 1) (rm : RoundingMode)
+    (hno : FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2) :
+    let s := FAddV3.sortOperands f a b
+    FAddV3.roundPack f rm (FAddV3.close f rm s.signX s.subtract s.expY s.manX s.manY s.d) =
+      FAddV3.spec f a b rm := by
+  intro s
+  let sumAbs := FAddV3.closeSumAbsolute f s.manX s.manY s.subtract s.d
+  by_cases hzero : sumAbs.toNat = 0
+  · exact FAddV3.close_zero_correct f hf a b ha hb hle rm
+      (by simpa [sumAbs, s] using hzero)
+  · by_cases hbit2 : sumAbs.getLsbD (f.mBits + 2) = true
+    · exact FAddV3.close_top2_correct f hf a b ha hb hle rm hno
+        (by simpa [sumAbs, s] using hbit2)
+    · have hbit2f : sumAbs.getLsbD (f.mBits + 2) = false := by
+        cases h : sumAbs.getLsbD (f.mBits + 2) <;> simp_all
+      by_cases hbit1 : sumAbs.getLsbD (f.mBits + 1) = true
+      · exact FAddV3.close_top1_correct f hf a b ha hb hle rm hno
+          (by simpa [sumAbs, s] using hbit2f)
+          (by simpa [sumAbs, s] using hbit1)
+      · have hbit1f : sumAbs.getLsbD (f.mBits + 1) = false := by
+          cases h : sumAbs.getLsbD (f.mBits + 1) <;> simp_all
+        by_cases hsub : FAddV3.closeOutputSubnormal f s.expY
+            (FAddV3.closeLeadingZeros f sumAbs) = true
+        · exact FAddV3.close_subnormal_correct f hf a b ha hb hle rm
+            (by simpa [sumAbs] using hzero)
+            (by simpa [sumAbs, s] using hbit2f)
+            (by simpa [sumAbs, s] using hbit1f)
+            (by simpa [sumAbs] using hsub)
+        · have hsubf : FAddV3.closeOutputSubnormal f s.expY
+              (FAddV3.closeLeadingZeros f sumAbs) = false := by
+            cases h : FAddV3.closeOutputSubnormal f s.expY
+                (FAddV3.closeLeadingZeros f sumAbs) <;> simp_all
+          exact FAddV3.close_normal_correct f hf a b ha hb hle rm hno
+            (by simpa [sumAbs] using hzero)
+            (by simpa [sumAbs, s] using hbit2f)
+            (by simpa [sumAbs, s] using hbit1f)
+            (by simpa [sumAbs] using hsubf)
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
       f.isFiniteNonzero b →
       FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2 →
       FAddV3 f a b rm tm = (FAddV3.spec f a b rm, Flags.zero) := by
-  sorry
+  intro a b rm tm ha hb hno
+  let s := FAddV3.sortOperands f a b
+  have hround : FAddV3.roundPack f rm (FAddV3.unrounded f rm a b) =
+      FAddV3.spec f a b rm := by
+    by_cases hfar : 2 ≤ s.d
+    · have hfarRaw : 2 ≤ (FAddV3.sortOperands f a b).d := by simpa [s] using hfar
+      have hfarC := FAddV3.far_correct f hf a b ha hb hfarRaw rm hno
+      simpa [FAddV3.unrounded, s, hfarRaw] using hfarC
+    · have hle : s.d ≤ 1 := by omega
+      have hleRaw : (FAddV3.sortOperands f a b).d ≤ 1 := by simpa [s] using hle
+      have hfarRaw : ¬ 2 ≤ (FAddV3.sortOperands f a b).d := by simpa [s] using hfar
+      have hcloseC := FAddV3.close_correct f hf a b ha hb hleRaw rm hno
+      simpa [FAddV3.unrounded, s, hfarRaw] using hcloseC
+  change (FAddV3.roundPack f rm (FAddV3.unrounded f rm a b), Flags.zero) =
+    (FAddV3.spec f a b rm, Flags.zero)
+  rw [hround]
 
 end Fpu
