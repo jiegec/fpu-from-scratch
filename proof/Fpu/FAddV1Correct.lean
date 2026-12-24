@@ -227,6 +227,67 @@ theorem FAddV1_core (f : Format) (hf : f.Valid)
     rw [hcf]
     exact ⟨hExpEq, hManEq⟩
 
+
+/-- The aligned sum in natural-number form. -/
+theorem FAddV1.align_toNat (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    (FAddV1.align f ex ey mx my).toNat =
+      (2 ^ f.mBits + mx.toNat)
+        + (2 ^ f.mBits + my.toNat) / 2 ^ (ex.toNat - ey.toNat) := by
+  have halign : FAddV1.align f ex ey mx my =
+      BitVec.zeroExtend (f.mBits + 2) (f.manWithOne mx)
+        + BitVec.zeroExtend (f.mBits + 2)
+            ((f.manWithOne my) >>> (f.expActual ex - f.expActual ey)) := rfl
+  rw [halign, sum_toNat f hf mx my (f.expActual ex - f.expActual ey)]
+  rw [expActual_sub_toNat f hf ex ey hx1 hx2 hy1 hy2 hge]
+
+/-- Exact-sum decomposition used by the rounding proofs: the rejected part of
+Y is `R * 2^(ey-1)` with `R = Y % 2^(ex-ey)`. -/
+theorem FAddV1.exactSumXY_decomp (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    FAddV1.exactSumXY f ex ey mx my =
+      (FAddV1.align f ex ey mx my).toNat * 2 ^ (ex.toNat - 1)
+        + ((2 ^ f.mBits + my.toNat) % 2 ^ (ex.toNat - ey.toNat))
+          * 2 ^ (ey.toNat - 1) := by
+  let s := FAddV1.align f ex ey mx my
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let X := 2 ^ f.mBits + mx.toNat
+  let Y := 2 ^ f.mBits + my.toNat
+  let d := ex.toNat - ey.toNat
+  let R := Y % 2 ^ d
+  have hS : s.toNat = X + Y / 2 ^ d :=
+    FAddV1.align_toNat f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hYdecomp : Y = 2 ^ d * (Y / 2 ^ d) + R := by
+    dsimp [R]
+    exact (Nat.div_add_mod Y (2 ^ d)).symm
+  have hex : ex.toNat = ey.toNat + d := by
+    dsimp [d]
+    omega
+  have hpow : 2 ^ (ex.toNat - 1) = 2 ^ (ey.toNat - 1) * 2 ^ d := by
+    rw [hex]
+    have hsub : ey.toNat + d - 1 = (ey.toNat - 1) + d := by omega
+    rw [hsub, Nat.pow_add]
+  have hVexpr : V = X * 2 ^ (ex.toNat - 1) + Y * 2 ^ (ey.toNat - 1) := by
+    dsimp [V, FAddV1.exactSumXY, X, Y]
+  have hV1 : V = (X * 2 ^ d + Y) * 2 ^ (ey.toNat - 1) := by
+    rw [hVexpr, hpow]
+    exact mul_add_swap X Y (2 ^ (ey.toNat - 1)) (2 ^ d)
+  have hXY : X * 2 ^ d + Y = s.toNat * 2 ^ d + R := by
+    rw [hYdecomp, hS, Nat.mul_comm (2 ^ d) (Y / 2 ^ d)]
+    rw [← Nat.add_assoc, ← Nat.add_mul]
+  calc
+    V = (X * 2 ^ d + Y) * 2 ^ (ey.toNat - 1) := hV1
+    _ = (s.toNat * 2 ^ d + R) * 2 ^ (ey.toNat - 1) := by rw [hXY]
+    _ = s.toNat * 2 ^ (ex.toNat - 1) + R * 2 ^ (ey.toNat - 1) := by
+      rw [Nat.add_mul, Nat.mul_assoc,
+        Nat.mul_comm (2 ^ d) (2 ^ (ey.toNat - 1)), ← hpow]
+
 /-- FAddV1 computes the correctly rounded (toward zero) exact sum of two
 positive normal operands, provided the rounded result does not overflow.
 
