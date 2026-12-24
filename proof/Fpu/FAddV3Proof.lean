@@ -20,6 +20,177 @@ theorem FAddV3.ofNat_one_toNat (f : Format) (hf : f.Valid) :
   have hge : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hf.1
   omega
 
+
+/-- The signed value of the subnormal exponent literal `eMin`. -/
+theorem FAddV3.ofInt_eMin_toInt (f : Format) (hf : f.Valid) :
+    (BitVec.ofInt f.eBits f.eMin).toInt = f.eMin := by
+  rw [BitVec.toInt_ofInt]
+  apply Int.bmod_eq_of_le_mul_two
+  · unfold Format.eMin
+    have hw : 2 ≤ f.eBits := hf.1
+    have hw1 : 1 ≤ f.eBits := by omega
+    have hbI : (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := bias_intCast f
+    have hpowI : ((2 ^ f.eBits : Nat) : Int) =
+        2 * (2 : Int) ^ (f.eBits - 1) :=
+      two_pow_intCast_eq_mul f.eBits hw1
+    have hX : (2 : Int) ≤ (2 : Int) ^ (f.eBits - 1) := by
+      have hNat : 2 ≤ 2 ^ (f.eBits - 1) := by
+        have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
+          (show 1 ≤ f.eBits - 1 by omega)
+        simpa using h
+      exact_mod_cast hNat
+    rw [hbI, hpowI]
+    omega
+  · unfold Format.eMin
+    have hw : 2 ≤ f.eBits := hf.1
+    have hw1 : 1 ≤ f.eBits := by omega
+    have hbI : (f.bias : Int) = (2 : Int) ^ (f.eBits - 1) - 1 := bias_intCast f
+    have hpowI : ((2 ^ f.eBits : Nat) : Int) =
+        2 * (2 : Int) ^ (f.eBits - 1) :=
+      two_pow_intCast_eq_mul f.eBits hw1
+    have hX : (2 : Int) ≤ (2 : Int) ^ (f.eBits - 1) := by
+      have hNat : 2 ≤ 2 ^ (f.eBits - 1) := by
+        have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
+          (show 1 ≤ f.eBits - 1 by omega)
+        simpa using h
+      exact_mod_cast hNat
+    rw [hbI, hpowI]
+    omega
+
+/-- The RTL's actual exponent for a subnormal field. -/
+theorem FAddV3.expActualOf_toInt_subnormal (f : Format) (hf : f.Valid)
+    (e : BitVec f.eBits) (m : BitVec f.mBits)
+    (hsub : FAddV3.isSubnormalField f e m = true) :
+    (FAddV3.expActualOf f e m).toInt = f.eMin := by
+  unfold FAddV3.expActualOf
+  rw [ite_eq_left hsub]
+  exact FAddV3.ofInt_eMin_toInt f hf
+
+/-- The RTL's actual exponent for a normal field. -/
+theorem FAddV3.expActualOf_toInt_normal (f : Format) (hf : f.Valid)
+    (e : BitVec f.eBits) (m : BitVec f.mBits)
+    (hsub : FAddV3.isSubnormalField f e m = false)
+    (hx1 : 1 ≤ e.toNat) (hx2 : e.toNat ≤ 2 ^ f.eBits - 2) :
+    (FAddV3.expActualOf f e m).toInt = (e.toNat : Int) - (f.bias : Int) := by
+  unfold FAddV3.expActualOf
+  simp only [hsub, Bool.false_eq_true, ite_false]
+  exact expActual_toInt f hf e hx1 hx2
+
+/-- The significand with the implicit leading one restored. -/
+theorem FAddV3.manActualOf_toNat (f : Format)
+    (e : BitVec f.eBits) (m : BitVec f.mBits) :
+    (FAddV3.manActualOf f e m).toNat =
+      if FAddV3.isSubnormalField f e m then m.toNat
+      else 2 ^ f.mBits + m.toNat := by
+  unfold FAddV3.manActualOf
+  by_cases hsub : FAddV3.isSubnormalField f e m = true
+  · simp only [hsub, ite_true]
+    rw [BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    have hlt := m.isLt
+    have hp : 2 ^ f.mBits < 2 ^ (f.mBits + 1) := by
+      have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+      omega
+    omega
+  · have hfalse : FAddV3.isSubnormalField f e m = false := by
+      cases h : FAddV3.isSubnormalField f e m <;> simp_all
+    simp only [hfalse, Bool.false_eq_true, ite_false]
+    have hzero : (BitVec.zeroExtend (f.mBits + 1) m).toNat = m.toNat := by
+      rw [BitVec.toNat_setWidth]
+      apply Nat.mod_eq_of_lt
+      have hp : 2 ^ f.mBits < 2 ^ (f.mBits + 1) := by
+        have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+        have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+        omega
+      have hlt := m.isLt
+      omega
+    have hof : (BitVec.ofNat (f.mBits + 1) (2 ^ f.mBits)).toNat = 2 ^ f.mBits := by
+      rw [BitVec.toNat_ofNat]
+      apply Nat.mod_eq_of_lt
+      have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+      omega
+    have hsumlt : (BitVec.zeroExtend (f.mBits + 1) m).toNat
+        + (BitVec.ofNat (f.mBits + 1) (2 ^ f.mBits)).toNat
+        < 2 ^ (f.mBits + 1) := by
+      rw [hzero, hof]
+      have hlt := m.isLt
+      have h2 : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      omega
+    rw [BitVec.toNat_add_of_lt hsumlt, hzero, hof, Nat.add_comm]
+
+/-- The exponent difference, in units of the smallest subnormal quantum, that
+a normal significand must be shifted by. -/
+def FAddV3.actualScale (f : Format) (e : BitVec f.eBits)
+    (m : BitVec f.mBits) : Nat :=
+  ((FAddV3.expActualOf f e m).toInt - f.eMin).toNat
+
+/-- The specification's magnitude equals the restored significand scaled by
+the actual exponent. -/
+theorem FAddV3.magnitudeUnits_eq (f : Format) (hf : f.Valid)
+    (x : BitVec f.width) (hx : f.isFiniteNonzero x) :
+    FAddV3.magnitudeUnits f x =
+      (FAddV3.manActualOf f (f.expField x) (f.manField x)).toNat
+        * 2 ^ FAddV3.actualScale f (f.expField x) (f.manField x) := by
+  let e := f.expField x
+  let m := f.manField x
+  have hman := FAddV3.manActualOf_toNat f e m
+  by_cases hsub : FAddV3.isSubnormalField f e m = true
+  · have hsub' := hsub
+    unfold FAddV3.isSubnormalField at hsub'
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hsub'
+    have he0 : e.toNat = 0 := hsub'.1
+    have hman' : (FAddV3.manActualOf f e m).toNat = m.toNat := by
+      rw [hman]
+      simp [hsub]
+    have hexp' : (FAddV3.expActualOf f e m).toInt = f.eMin :=
+      FAddV3.expActualOf_toInt_subnormal f hf e m hsub
+    have hscale : FAddV3.actualScale f e m = 0 := by
+      dsimp [FAddV3.actualScale]
+      rw [hexp']
+      simp
+    have hmag : FAddV3.magnitudeUnits f x = m.toNat := by
+      dsimp [FAddV3.magnitudeUnits]
+      simp [e, m, he0]
+    rw [hmag, hman', hscale]
+    simp
+  · have hfalse : FAddV3.isSubnormalField f e m = false := by
+      cases h : FAddV3.isSubnormalField f e m <;> simp_all
+    have hene : e.toNat ≠ 0 := by
+      intro he0
+      have hmne : m.toNat ≠ 0 := by
+        rcases hx.2 with h | h
+        · exact (h (by simpa [e] using he0)).elim
+        · exact h
+      have htrue : FAddV3.isSubnormalField f e m = true := by
+        unfold FAddV3.isSubnormalField
+        simp [he0, hmne]
+      rw [htrue] at hfalse
+      contradiction
+    have hx1 : 1 ≤ e.toNat := by omega
+    have hx2 : e.toNat ≤ 2 ^ f.eBits - 2 := by
+      have hne : e.toNat ≠ 2 ^ f.eBits - 1 := by
+        simpa [e] using hx.1
+      omega
+    have hman' : (FAddV3.manActualOf f e m).toNat =
+        2 ^ f.mBits + m.toNat := by
+      rw [hman]
+      simp [hfalse]
+    have hexp' : (FAddV3.expActualOf f e m).toInt =
+        (e.toNat : Int) - (f.bias : Int) :=
+      FAddV3.expActualOf_toInt_normal f hf e m hfalse hx1 hx2
+    have hscale : FAddV3.actualScale f e m = e.toNat - 1 := by
+      dsimp [FAddV3.actualScale]
+      rw [hexp']
+      unfold Format.eMin
+      omega
+    have hmag : FAddV3.magnitudeUnits f x =
+        (2 ^ f.mBits + m.toNat) * 2 ^ (e.toNat - 1) := by
+      dsimp [FAddV3.magnitudeUnits]
+      simp [e, m, hene]
+    rw [hmag, hman', hscale]
+
 /-- Adding the bias to an unbiased exponent produces the biased exponent
 field.  The hypothesis `hx` is the signed value of the unbiased exponent. -/
 theorem FAddV3.expField_of_unbiased (f : Format) (hf : f.Valid)
