@@ -149,6 +149,29 @@ def FAddV3.closeSumAbsolute (f : Format) (manX manY : BitVec (f.mBits + 1))
   let neg := FAddV3.closeSumNegative f manX manY subtract d
   (if neg then -sum else sum).extractLsb' 0 (f.mBits + 3)
 
+/-- Normalized exponent in the close path before truncating to the output
+exponent width. -/
+def FAddV3.closeExpNorm (f : Format) (expY : BitVec f.eBits)
+    (leadingZeros : Nat) :
+    BitVec (Nat.max f.eBits (log2Ceil (f.mBits + 2) + 1) + 1) :=
+  let L := log2Ceil (f.mBits + 2)
+  let lzVec := BitVec.ofNat (L + 1) leadingZeros
+  let w := Nat.max f.eBits (L + 1) + 1
+  BitVec.signExtend w expY - BitVec.signExtend w lzVec
+
+def FAddV3.closeLeftShift (f : Format) (expY : BitVec f.eBits) : Nat :=
+  (expY - BitVec.ofInt f.eBits f.eMin).toNat
+
+def FAddV3.closeOutputSubnormal (f : Format) (expY : BitVec f.eBits)
+    (leadingZeros : Nat) : Bool :=
+  decide ((FAddV3.closeExpNorm f expY leadingZeros).toInt < f.eMin)
+
+def FAddV3.closeSubnormalMan (f : Format) (A leftShift : Nat) : BitVec f.mBits :=
+  BitVec.ofNat f.mBits ((A <<< leftShift) % 2 ^ f.mBits)
+
+def FAddV3.closeNormalMan (f : Format) (A leadingZeros : Nat) : BitVec f.mBits :=
+  BitVec.ofNat f.mBits ((A <<< leadingZeros) % 2 ^ f.mBits)
+
 /-- Close path: `expDiff ≤ 1`.  The exact signed sum is computed at width
 `mBits+4`, then normalized to a normal, subnormal, or zero result. -/
 def FAddV3.close (f : Format) (rm : RoundingMode) (signX subtract : Bool)
@@ -161,18 +184,12 @@ def FAddV3.close (f : Format) (rm : RoundingMode) (signX subtract : Bool)
     if sumIsZero then (subtract && decide (rm = RoundingMode.RDN))
     else (signX != sumNegative)
   let leadingZeros := FAddV3.closeLeadingZeros f sumAbsolute
-  let L := log2Ceil (f.mBits + 2)
-  let lzVec := BitVec.ofNat (L + 1) leadingZeros
-  let w := Nat.max f.eBits (L + 1) + 1
-  let expNorm : BitVec w :=
-    BitVec.signExtend w expY - BitVec.signExtend w lzVec
-  let outputSubnormal := expNorm.toInt < f.eMin
-  let leftShift := (expY - BitVec.ofInt f.eBits f.eMin).toNat
+  let expNorm := FAddV3.closeExpNorm f expY leadingZeros
+  let outputSubnormal := FAddV3.closeOutputSubnormal f expY leadingZeros
+  let leftShift := FAddV3.closeLeftShift f expY
   let resExpSubnormal := BitVec.ofInt f.eBits (-(f.bias : Int))
-  let resManSubnormal :=
-    BitVec.ofNat f.mBits ((sumAbsolute.toNat <<< leftShift) % 2 ^ f.mBits)
-  let resManNormal :=
-    BitVec.ofNat f.mBits ((sumAbsolute.toNat <<< leadingZeros) % 2 ^ f.mBits)
+  let resManSubnormal := FAddV3.closeSubnormalMan f sumAbsolute.toNat leftShift
+  let resManNormal := FAddV3.closeNormalMan f sumAbsolute.toNat leadingZeros
   if sumIsZero then
     { sign := resSign, exp := resExpSubnormal,
       man := BitVec.ofNat f.mBits 0,

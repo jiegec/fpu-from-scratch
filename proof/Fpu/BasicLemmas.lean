@@ -664,4 +664,14 @@ theorem toInt_setWidth_eq {w v : Nat} (hv : 1 ≤ v) (hvw : v ≤ w)
     _ = x.toInt.bmod (2 ^ v) := Int.emod_bmod x.toInt (2 ^ v)
     _ = x.toInt := hbmod
 
+
+/-- Reducing a number that lies in one half-step of `h` subtracts `h`. -/
+theorem mod_eq_sub_of_half_le (q h : Nat) (hlo : h ≤ q) (hhi : q < 2 * h) :
+    q % h = q - h := by
+  have hdiv : q / h = 1 := by
+    apply Nat.div_eq_of_lt_le
+    · simpa using hlo
+    · simpa [Nat.mul_comm] using hhi
+  rw [Nat.mod_eq_sub, hdiv, Nat.mul_one]
+
 end Fpu
