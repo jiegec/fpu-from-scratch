@@ -3367,6 +3367,61 @@ theorem FAddV3.close_resultSign_eq (f : Format) (hf : f.Valid)
     simp only [Bool.false_eq_true, ite_false]
     exact hsign
 
+
+theorem FAddV3.mBits_lt_two_log2Ceil (f : Format) (hf : f.Valid) :
+    f.mBits < 2 ^ (log2Ceil (f.mBits + 2)) := by
+  have hm1 : 1 ≤ f.mBits := hf.2
+  have hn : ¬ f.mBits + 2 ≤ 1 := by omega
+  unfold log2Ceil
+  rw [ite_eq_right hn]
+  have hxne : f.mBits + 1 ≠ 0 := by omega
+  have hlog : f.mBits + 1 < 2 ^ (Nat.log2 (f.mBits + 1) + 1) := by
+    have h := Nat.log2_lt (n := f.mBits + 1) (k := Nat.log2 (f.mBits + 1) + 1) hxne
+    exact h.mp (by omega)
+  have hsub : f.mBits + 2 - 1 = f.mBits + 1 := by omega
+  rw [hsub]
+  omega
+
+theorem FAddV3.closeLeadingZeros_le_mBits (f : Format) (x : BitVec (f.mBits + 3)) :
+    FAddV3.closeLeadingZeros f x ≤ f.mBits := by
+  unfold FAddV3.closeLeadingZeros
+  omega
+
+theorem FAddV3.closeLeadingZeros_eq (f : Format) (x : BitVec (f.mBits + 3))
+    (hxlt : x.toNat < 2 ^ (f.mBits + 1)) :
+    FAddV3.closeLeadingZeros f x = f.mBits - Nat.log2 x.toNat := by
+  unfold FAddV3.closeLeadingZeros
+  rw [Nat.mod_eq_of_lt hxlt]
+
+theorem FAddV3.close_leftShift_toNat (f : Format) (hf : f.Valid)
+    (expY : BitVec f.eBits) (hlo : f.eMin ≤ expY.toInt)
+    (hhi : expY.toInt ≤ f.eMax) :
+    (expY - BitVec.ofInt f.eBits f.eMin).toNat =
+      (expY.toInt - f.eMin).toNat := by
+  let scale := (expY.toInt - f.eMin).toNat
+  have hdiffnonneg : 0 ≤ expY.toInt - f.eMin := by omega
+  have hscaleInt : (scale : Int) = expY.toInt - f.eMin := Int.toNat_of_nonneg hdiffnonneg
+  have hspan := FAddV3.eMax_eq_eMin_add f hf
+  have hpowlt : ((2 ^ f.eBits - 3 : Nat) : Int) < ((2 ^ f.eBits : Nat) : Int) := by
+    have hw : 2 ≤ f.eBits := hf.1
+    have h4 : 4 ≤ 2 ^ f.eBits := by
+      have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2) (by omega : 2 ≤ f.eBits)
+      omega
+    omega
+  have hdiffLt : expY.toInt - f.eMin < ((2 ^ f.eBits : Nat) : Int) := by
+    have hYhi := hhi
+    omega
+  have hscaleLt : scale < 2 ^ f.eBits := by
+    have hscaleIntLt : (scale : Int) < ((2 ^ f.eBits : Nat) : Int) := by
+      rw [hscaleInt]
+      exact hdiffLt
+    exact (Int.toNat_lt (n := 2 ^ f.eBits) hdiffnonneg).mpr hdiffLt
+  have hsubInt : (expY - BitVec.ofInt f.eBits f.eMin).toInt =
+      Int.bmod (scale : Int) (2 ^ f.eBits) := by
+    rw [BitVec.toInt_sub, FAddV3.ofInt_eMin_toInt f hf, hscaleInt]
+  exact toNat_eq_of_toInt_bmod (x := expY - BitVec.ofInt f.eBits f.eMin)
+    (d := scale) hscaleLt hsubInt
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →
