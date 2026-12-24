@@ -1180,6 +1180,40 @@ theorem FAddV3.manYSigned_toInt (f : Format) (manY : BitVec (f.mBits + 1))
     simp only [hfalse, Bool.false_eq_true, ite_false]
     exact hz
 
+
+/-- The modular form of the far-path sum: it equals `X` plus the shifted signed
+`Y`, all modulo the `mBits+2`-bit width. -/
+theorem FAddV3.far_sum_mod (f : Format)
+    (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) (d : Nat) :
+    let w := f.mBits + 2
+    let x := BitVec.zeroExtend w manX
+    let y := BitVec.sshiftRight
+      (if subtract then -BitVec.zeroExtend w manY else BitVec.zeroExtend w manY) d
+    (x + y).toNat =
+      (manX.toNat +
+        (((if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+            ((2 ^ d : Nat) : Int)) % ((2 ^ w : Nat) : Int)).toNat) % 2 ^ w := by
+  dsimp
+  have hx : (BitVec.zeroExtend (f.mBits + 2) manX).toNat = manX.toNat := by
+    rw [BitVec.toNat_setWidth]
+    apply Nat.mod_eq_of_lt
+    have hlt := manX.isLt
+    have hpow : 2 ^ (f.mBits + 1) < 2 ^ (f.mBits + 2) := by
+      have h2 : 2 ^ (f.mBits + 2) = 2 ^ (f.mBits + 1) * 2 := by rw [Nat.pow_succ]
+      have hpos : 0 < 2 ^ (f.mBits + 1) := Nat.two_pow_pos _
+      omega
+    omega
+  have hy : (BitVec.sshiftRight
+      (if subtract then -BitVec.zeroExtend (f.mBits + 2) manY
+       else BitVec.zeroExtend (f.mBits + 2) manY) d).toNat =
+      (((if subtract then -(manY.toNat : Int) else (manY.toNat : Int)) /
+        ((2 ^ d : Nat) : Int)) % ((2 ^ (f.mBits + 2) : Nat) : Int)).toNat := by
+    rw [bitvec_toNat_eq_mod_toInt]
+    congr 1
+    rw [FAddV3.sshiftRight_toInt, FAddV3.manYSigned_toInt]
+  rw [hx, hy]
+  simp
+
 theorem FAddV3_correct (f : Format) (hf : f.Valid) :
     ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
       f.isFiniteNonzero a →

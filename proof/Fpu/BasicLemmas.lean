@@ -530,4 +530,11 @@ theorem zeroExtend_toInt {w : Nat} (x : BitVec w) :
     omega
   simp [BitVec.toInt, hz, hlt2]
 
+/-- A bit-vector's unsigned value is its signed value reduced modulo `2^w`. -/
+theorem bitvec_toNat_eq_mod_toInt {w : Nat} (x : BitVec w) :
+    x.toNat = (x.toInt % ((2 ^ w : Nat) : Int)).toNat := by
+  have h : BitVec.ofInt w x.toInt = x := BitVec.ofInt_toInt
+  have h2 : (BitVec.ofInt w x.toInt).toNat = x.toNat := by rw [h]
+  rw [← h2, BitVec.toNat_ofInt]
+
 end Fpu
