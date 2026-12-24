@@ -873,3 +873,199 @@ theorem FAddV2.roundIncrement_zero (rm : RoundingMode) (q u : Nat) :
   cases rm <;> simp [hlt, hle, hne]
 
 end Fpu
+
+namespace Fpu
+
+/-- The aligned significand sum always lies below twice the normal maximum
+significand. -/
+theorem FAddV2.alignS_le (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    (FAddV1.align f ex ey mx my).toNat ≤ 2 ^ (f.mBits + 2) - 2 := by
+  let s := FAddV1.align f ex ey mx my
+  let X := 2 ^ f.mBits + mx.toNat
+  let Y := 2 ^ f.mBits + my.toNat
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  have hS : S = X + Y / 2 ^ d :=
+    FAddV1.align_toNat f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hXhi : X < 2 ^ (f.mBits + 1) := by
+    dsimp [X]
+    have h := mx.isLt
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hYhi : Y < 2 ^ (f.mBits + 1) := by
+    dsimp [Y]
+    have h := my.isLt
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hXle : X ≤ 2 ^ (f.mBits + 1) - 1 := by omega
+  have hYle : Y ≤ 2 ^ (f.mBits + 1) - 1 := by omega
+  have hdiv : Y / 2 ^ d ≤ Y := Nat.div_le_self _ _
+  have hp2 : 2 ^ (f.mBits + 2) = 2 * 2 ^ (f.mBits + 1) := by
+    have h1 : 2 ^ ((f.mBits + 1) + 1) = 2 ^ (f.mBits + 2) := by
+      rw [show (f.mBits + 1) + 1 = f.mBits + 2 by omega]
+    rw [← h1, Nat.pow_succ, Nat.mul_comm]
+  change S ≤ 2 ^ (f.mBits + 2) - 2
+  rw [hS]
+  omega
+
+/-- When the exponent difference is positive, the aligned sum is even smaller. -/
+theorem FAddV2.alignS_le_d_pos (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) (hd : 1 ≤ ex.toNat - ey.toNat) :
+    (FAddV1.align f ex ey mx my).toNat ≤ 3 * 2 ^ f.mBits - 2 := by
+  let s := FAddV1.align f ex ey mx my
+  let X := 2 ^ f.mBits + mx.toNat
+  let Y := 2 ^ f.mBits + my.toNat
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  have hS : S = X + Y / 2 ^ d :=
+    FAddV1.align_toNat f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hXhi : X < 2 ^ (f.mBits + 1) := by
+    dsimp [X]
+    have h := mx.isLt
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hYhi : Y < 2 ^ (f.mBits + 1) := by
+    dsimp [Y]
+    have h := my.isLt
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hXle : X ≤ 2 ^ (f.mBits + 1) - 1 := by omega
+  have hYdiv : Y / 2 ^ d < 2 ^ f.mBits := by
+    have hpowd : 0 < 2 ^ d := Nat.two_pow_pos _
+    rw [Nat.div_lt_iff_lt_mul hpowd]
+    have hpow : 2 ^ f.mBits * 2 ^ d = 2 ^ (f.mBits + d) := (Nat.pow_add 2 f.mBits d).symm
+    have hle : 2 ^ (f.mBits + 1) ≤ 2 ^ (f.mBits + d) :=
+      Nat.pow_le_pow_right (by omega) (by omega)
+    rw [hpow]
+    omega
+  change S ≤ 3 * 2 ^ f.mBits - 2
+  rw [hS]
+  omega
+
+end Fpu
+
+namespace Fpu
+
+/-- Moving one normalization bit across the scaling factor. -/
+theorem two_mul_shift (Q ex : Nat) (hex : 1 ≤ ex) :
+    (2 * Q) * 2 ^ (ex - 1) = Q * 2 ^ ex := by
+  have hpow : 2 ^ (ex - 1) * 2 = 2 ^ ex := by
+    have h1 : 2 ^ ((ex - 1) + 1) = 2 ^ ex := by
+      rw [show (ex - 1) + 1 = ex by omega]
+    rw [← h1, Nat.pow_succ, Nat.mul_comm]
+  calc
+    (2 * Q) * 2 ^ (ex - 1) = 2 * (Q * 2 ^ (ex - 1)) := by rw [Nat.mul_assoc]
+    _ = (Q * 2 ^ (ex - 1)) * 2 := by rw [Nat.mul_comm]
+    _ = Q * (2 ^ (ex - 1) * 2) := by rw [Nat.mul_assoc]
+    _ = Q * 2 ^ ex := by rw [hpow]
+
+/-- If the aligned sum carried, then rounding cannot carry the significand
+again.  This is exactly the fact that `carry || carryAfterPlus` may be treated
+as a single normalization step. -/
+theorem FAddV2.carry_imp_q_lt (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) (rm : RoundingMode) :
+    (FAddV1.align f ex ey mx my).getLsbD (f.mBits + 1) = true →
+      let u := FAddV2.specUXY f ex ey mx my
+      let Q := FAddV2.specQXY f ex ey mx my
+      let R := FAddV2.specRXY f ex ey mx my
+      Q + FAddV2.roundIncrement rm Q R u < 2 ^ (f.mBits + 1) := by
+  intro hc
+  let s := FAddV1.align f ex ey mx my
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let u := Nat.log2 V - f.mBits
+  let Q := V / 2 ^ u
+  let R := V % 2 ^ u
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  change Q + FAddV2.roundIncrement rm Q R u < 2 ^ (f.mBits + 1)
+  have hQeq : Q = S / 2 := by
+    have h := FAddV2.specQ_eq f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+    rw [hc] at h
+    have hQspec : Q = FAddV2.specQXY f ex ey mx my := rfl
+    rw [hQspec]
+    simpa [S, s] using h
+  have hinc_le : FAddV2.roundIncrement rm Q R u ≤ 1 := by
+    unfold FAddV2.roundIncrement
+    by_cases h : FAddV2.roundIncrementBool rm Q R u
+    · simp [h]
+    · simp [h]
+  have hSle : S ≤ 2 ^ (f.mBits + 2) - 2 :=
+    FAddV2.alignS_le f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hSdecomp : S = 2 * Q + S % 2 := by
+    rw [hQeq]
+    exact (Nat.div_add_mod S 2).symm
+  have hp2 : 2 * 2 ^ (f.mBits + 1) = 2 ^ (f.mBits + 2) := by
+    have h1 : 2 ^ (f.mBits + 2) = 2 ^ (f.mBits + 1) * 2 := by
+      rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Nat.pow_succ]
+    rw [h1]
+    exact Nat.mul_comm _ _
+  by_cases hqge : 2 ^ (f.mBits + 1) ≤ Q + FAddV2.roundIncrement rm Q R u
+  · have hQge : 2 ^ (f.mBits + 1) - 1 ≤ Q := by omega
+    have hSge : 2 ^ (f.mBits + 2) - 2 ≤ S := by
+      rw [hSdecomp]
+      omega
+    by_cases hd0 : d = 0
+    · have hdpos : ¬ 1 ≤ d := by omega
+      have hSle' : S ≤ 2 ^ (f.mBits + 2) - 2 := hSle
+      have hSval : S = 2 ^ (f.mBits + 2) - 2 := by omega
+      have hQmax : Q = 2 ^ (f.mBits + 1) - 1 := by
+        rw [hQeq, hSval]
+        have hnum : 2 ^ (f.mBits + 2) - 2 = 2 * (2 ^ (f.mBits + 1) - 1) := by
+          rw [← hp2]
+          omega
+        rw [hnum, Nat.mul_div_right _ (by omega : 0 < 2)]
+      have hS2Q : S = 2 * Q := by
+        rw [hSval, hQmax]
+        rw [← hp2]
+        have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+        omega
+      have hd0' : ex.toNat - ey.toNat = 0 := by simpa [d] using hd0
+      have hVeq : V = S * 2 ^ (ex.toNat - 1) := by
+        have h := FAddV1.exactSumXY_decomp f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+        rw [hd0'] at h
+        simpa [V, S, s, Nat.mod_one] using h
+      have hu_eq := FAddV2.u_eq f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+      have hu' : u = ex.toNat := by
+        dsimp [u]
+        rw [hu_eq]
+        have hif : (if (FAddV1.align f ex ey mx my).getLsbD (f.mBits + 1)
+            then 1 else 0) = 1 := by
+          rw [hc]
+          simp
+        rw [hif]
+        omega
+      have hV2 : V = Q * 2 ^ u := by
+        rw [hVeq, hS2Q, hu']
+        exact two_mul_shift Q ex.toNat hx1
+      have hR0 : R = 0 := by
+        dsimp [R]
+        rw [hV2, Nat.mul_comm Q (2 ^ u), Nat.mul_mod_right]
+      have hinc0 : FAddV2.roundIncrement rm Q R u = 0 := by
+        rw [hR0]
+        exact FAddV2.roundIncrement_zero rm Q u
+      rw [hinc0] at hqge
+      omega
+    · have hd1 : 1 ≤ d := by omega
+      have hd1' : 1 ≤ ex.toNat - ey.toNat := by simpa [d] using hd1
+      have hSle1 : S ≤ 3 * 2 ^ f.mBits - 2 :=
+        FAddV2.alignS_le_d_pos f hf ex ey mx my hx1 hx2 hy1 hy2 hge hd1'
+      have hp4 : 2 ^ (f.mBits + 2) = 4 * 2 ^ f.mBits := by
+        rw [Nat.pow_add, Nat.mul_comm]
+      have hlt : 3 * 2 ^ f.mBits - 2 < 2 ^ (f.mBits + 2) - 2 := by
+        rw [hp4]
+        have hpos : 0 < 2 ^ f.mBits := Nat.two_pow_pos _
+        omega
+      omega
+  · omega
+
+end Fpu
