@@ -467,3 +467,241 @@ theorem FAddV2.rem_eq (f : Format) (hf : f.Valid)
     exact hmod
 
 end Fpu
+
+namespace Fpu
+
+/-- The least significant bit of a bit vector is the parity of its natural
+value. -/
+theorem getLsbD_zero_decide (x : BitVec w) :
+    x.getLsbD 0 = decide (x.toNat % 2 = 1) := by
+  rw [BitVec.getLsbD]
+  exact Nat.testBit_zero x.toNat
+
+/-- Comparing a bit at the half value in a two-bit significand. -/
+theorem decide_half_le_add (s r H : Nat) (hs : s < 2) (hr : r < H) :
+    decide (H ≤ s * H + r) = decide (s = 1) := by
+  have hs' : s = 0 ∨ s = 1 := by omega
+  rcases hs' with h | h
+  · subst s
+    have hnot : ¬ H ≤ r := by omega
+    simp [hnot]
+  · subst s
+    simp
+
+theorem mul_le_mul_iff_right (a b T : Nat) (hT : 0 < T) :
+    a * T ≤ b * T ↔ a ≤ b := by
+  constructor
+  · intro h
+    exact Nat.le_of_mul_le_mul_right h hT
+  · intro h
+    exact Nat.mul_le_mul_right T h
+
+theorem mul_mod_mul_ne_zero_iff (a b T : Nat) (hT : 0 < T) :
+    (a * T % (b * T) ≠ 0) ↔ (a % b ≠ 0) := by
+  rw [Nat.mul_mod_mul_right T a b]
+  constructor
+  · intro h h0
+    apply h
+    rw [h0, Nat.zero_mul]
+  · intro h h0
+    rcases Nat.mul_eq_zero.mp h0 with h1 | h1
+    · exact h h1
+    · omega
+
+theorem or_decide_eq_decide_or (P Q : Prop) [Decidable P] [Decidable Q] :
+    (decide P || decide Q) = decide (P ∨ Q) := by
+  by_cases hp : P <;> by_cases hq : Q <;> simp [hp, hq]
+
+end Fpu
+
+namespace Fpu
+
+theorem mod_ne_or_half_le_iff_ne_zero (h r : Nat) (hpos : 0 < h) (hr : r < 2 * h) :
+    (r % h ≠ 0 ∨ h ≤ r) ↔ r ≠ 0 := by
+  have h1 := half_le_or_mod_ne_iff_pos h r hpos hr
+  rw [or_comm]
+  exact h1.trans Nat.pos_iff_ne_zero
+
+theorem mul_ne_zero_iff_right (a T : Nat) (hT : 0 < T) :
+    a * T ≠ 0 ↔ a ≠ 0 := by
+  constructor
+  · intro h h0
+    apply h
+    rw [h0, Nat.zero_mul]
+  · intro h h0
+    rcases Nat.mul_eq_zero.mp h0 with h1 | h1
+    · exact h h1
+    · omega
+
+end Fpu
+
+namespace Fpu
+
+/-- The guard and sticky bits computed by the FAddV2 alignment are exactly the
+bits of the exact remainder after truncation. -/
+theorem FAddV2.grs_eq (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    let s := FAddV1.align f ex ey mx my
+    let V := FAddV1.exactSumXY f ex ey mx my
+    let u := Nat.log2 V - f.mBits
+    let R := V % 2 ^ u
+    let rd := f.expActual ex - f.expActual ey
+    (if s.getLsbD (f.mBits + 1) then s.getLsbD 0
+        else FAddV2.roundBitOf f my rd) = decide (2 ^ (u - 1) ≤ R) ∧
+    (if s.getLsbD (f.mBits + 1) then
+        (FAddV2.stickyBitOf f my rd || FAddV2.roundBitOf f my rd)
+      else FAddV2.stickyBitOf f my rd) = decide (R % 2 ^ (u - 1) ≠ 0) := by
+  let s := FAddV1.align f ex ey mx my
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let u := Nat.log2 V - f.mBits
+  let R := V % 2 ^ u
+  let rd := f.expActual ex - f.expActual ey
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  let T := 2 ^ (ey.toNat - 1)
+  let Rtail := (2 ^ f.mBits + my.toNat) % 2 ^ d
+  let R' := Rtail * T
+  change
+    (if s.getLsbD (f.mBits + 1) then s.getLsbD 0
+        else FAddV2.roundBitOf f my rd) = decide (2 ^ (u - 1) ≤ R) ∧
+    (if s.getLsbD (f.mBits + 1) then
+        (FAddV2.stickyBitOf f my rd || FAddV2.roundBitOf f my rd)
+      else FAddV2.stickyBitOf f my rd) = decide (R % 2 ^ (u - 1) ≠ 0)
+  have hY : (f.manWithOne my).toNat = 2 ^ f.mBits + my.toNat :=
+    manWithOne_toNat f hf my
+  have hrd : rd.toNat = d :=
+    expActual_sub_toNat f hf ex ey hx1 hx2 hy1 hy2 hge
+  have hT : 0 < T := Nat.two_pow_pos _
+  have hRtail_lt : Rtail < 2 ^ d := by
+    dsimp [Rtail]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  have hpow_ex : 2 ^ (ex.toNat - 1) = 2 ^ d * T := by
+    have hex : ex.toNat = ey.toNat + d := by dsimp [d]; omega
+    rw [hex]
+    have hsub : ey.toNat + d - 1 = d + (ey.toNat - 1) := by omega
+    rw [hsub, Nat.pow_add]
+  have hR'lt : R' < 2 ^ (ex.toNat - 1) := by
+    dsimp [R']
+    rw [hpow_ex]
+    exact Nat.mul_lt_mul_of_pos_right hRtail_lt hT
+  have hrem : R =
+      if s.getLsbD (f.mBits + 1) then
+        (S % 2) * 2 ^ (ex.toNat - 1) + R'
+      else R' := by
+    dsimp [R, u, V, s, S, R', Rtail, T, d]
+    simpa [Rtail, R', T, d] using
+      FAddV2.rem_eq f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hu := FAddV2.u_eq f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hu_s : u = ex.toNat - 1 + (if s.getLsbD (f.mBits + 1) then 1 else 0) := by
+    dsimp [u]
+    rw [hu]
+  have hrd_eq : FAddV2.roundBitOf f my rd = decide (2 ^ (d - 1) ≤ Rtail) := by
+    have h := FAddV2.roundBitOf_eq f my rd
+    rw [hrd, hY] at h
+    simpa [Rtail] using h
+  have hstk_eq : FAddV2.stickyBitOf f my rd =
+      decide (Rtail % 2 ^ (d - 1) ≠ 0) := by
+    have h := FAddV2.stickyBitOf_eq f my rd
+    rw [hrd, hY] at h
+    simpa [Rtail] using h
+  by_cases hc : s.getLsbD (f.mBits + 1) = true
+  · have hu' : u = ex.toNat := by
+      rw [hu_s]
+      have hif : (if s.getLsbD (f.mBits + 1) then 1 else 0) = 1 := by
+        rw [hc]; simp
+      rw [hif]
+      omega
+    have hRtm : R = (S % 2) * 2 ^ (ex.toNat - 1) + R' := by
+      rw [hrem]
+      simp only [hc, ite_true]
+    have hlsb : s.getLsbD 0 = decide (S % 2 = 1) := by
+      dsimp [S]
+      exact getLsbD_zero_decide s
+    have hround : s.getLsbD 0 = decide (2 ^ (u - 1) ≤ R) := by
+      rw [hu', hlsb, hRtm]
+      exact (decide_half_le_add (S % 2) R' (2 ^ (ex.toNat - 1))
+        (Nat.mod_lt _ (by omega)) hR'lt).symm
+    have hRmod : R % 2 ^ (ex.toNat - 1) = R' := by
+      rw [hRtm]
+      rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hR'lt]
+    have hRtail_lt2 : Rtail < 2 * 2 ^ (d - 1) := by
+      by_cases hd0 : d = 0
+      · have hlt1 : Rtail < 1 := by simpa [hd0] using hRtail_lt
+        simp [hd0]
+        omega
+      · have hdpos : 1 ≤ d := by omega
+        have hp : 2 ^ d = 2 * 2 ^ (d - 1) := by
+          have h1 : 2 ^ ((d - 1) + 1) = 2 ^ d := by
+            rw [show (d - 1) + 1 = d by omega]
+          rw [← h1, Nat.pow_succ, Nat.mul_comm]
+        simpa [hp] using hRtail_lt
+    have hor : (decide (Rtail % 2 ^ (d - 1) ≠ 0) || decide (2 ^ (d - 1) ≤ Rtail)) =
+        decide (Rtail ≠ 0) := by
+      rw [or_decide_eq_decide_or]
+      exact decide_eq_decide.mpr
+        (mod_ne_or_half_le_iff_ne_zero (2 ^ (d - 1)) Rtail
+          (Nat.two_pow_pos _) hRtail_lt2)
+    have hsticky : (FAddV2.stickyBitOf f my rd || FAddV2.roundBitOf f my rd) =
+        decide (R % 2 ^ (u - 1) ≠ 0) := by
+      rw [hu', hstk_eq, hrd_eq, hor]
+      apply decide_eq_decide.mpr
+      rw [hRmod]
+      simpa [R'] using (mul_ne_zero_iff_right Rtail T hT).symm
+    rw [hc]
+    exact ⟨hround, hsticky⟩
+  · have hcf : s.getLsbD (f.mBits + 1) = false := by
+      cases h : s.getLsbD (f.mBits + 1) with
+      | false => rfl
+      | true => exact absurd h hc
+    have hu' : u = ex.toNat - 1 := by
+      rw [hu_s]
+      have hif : (if s.getLsbD (f.mBits + 1) then 1 else 0) = 0 := by
+        rw [hcf]; simp
+      rw [hif]
+      simp
+    have hR : R = R' := by
+      rw [hrem]
+      simp only [hcf, Bool.false_eq_true, ite_false]
+    by_cases hd0 : d = 0
+    · have hRtail0 : Rtail = 0 := by
+        dsimp [Rtail]
+        rw [hd0]
+        change (2 ^ f.mBits + my.toNat) % 1 = 0
+        rw [Nat.mod_one]
+      have hR'0 : R' = 0 := by
+        dsimp [R']
+        rw [hRtail0, Nat.zero_mul]
+      have hR0 : R = 0 := by rw [hR, hR'0]
+      have hHd1 : 2 ^ (d - 1) = 1 := by
+        simp [hd0]
+      have hround : FAddV2.roundBitOf f my rd = decide (2 ^ (u - 1) ≤ R) := by
+        rw [hrd_eq, hHd1, hRtail0, hR0]
+        have hpos : 0 < 2 ^ (u - 1) := Nat.two_pow_pos _
+        have hnot : ¬ 2 ^ (u - 1) ≤ 0 := by omega
+        simp [hnot]
+      have hsticky : FAddV2.stickyBitOf f my rd = decide (R % 2 ^ (u - 1) ≠ 0) := by
+        rw [hstk_eq, hHd1, hRtail0, hR0]
+        simp
+      rw [hcf]
+      exact ⟨hround, hsticky⟩
+    · have hdpos : 1 ≤ d := by omega
+      have hpow_u : 2 ^ (u - 1) = 2 ^ (d - 1) * T := by
+        have hu_minus : u - 1 = (d - 1) + (ey.toNat - 1) := by
+          rw [hu']
+          omega
+        rw [hu_minus, Nat.pow_add]
+      have hround : FAddV2.roundBitOf f my rd = decide (2 ^ (u - 1) ≤ R) := by
+        rw [hrd_eq, hR, hpow_u]
+        apply decide_eq_decide.mpr
+        exact (mul_le_mul_iff_right (2 ^ (d - 1)) Rtail T hT).symm
+      have hsticky : FAddV2.stickyBitOf f my rd = decide (R % 2 ^ (u - 1) ≠ 0) := by
+        rw [hstk_eq, hR, hpow_u]
+        apply decide_eq_decide.mpr
+        exact (mul_mod_mul_ne_zero_iff Rtail (2 ^ (d - 1)) T hT).symm
+      rw [hcf]
+      exact ⟨hround, hsticky⟩
+
+end Fpu
