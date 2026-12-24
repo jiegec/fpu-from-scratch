@@ -332,3 +332,138 @@ theorem FAddV2.u_eq (f : Format) (hf : f.Valid)
     omega
 
 end Fpu
+
+namespace Fpu
+
+/-- Taking the remainder at the lower scale `2^(ex-1)` drops the aligned high
+part. -/
+theorem mod_scaled (S R ex : Nat) (hR : R < 2 ^ (ex - 1)) :
+    (S * 2 ^ (ex - 1) + R) % 2 ^ (ex - 1) = R := by
+  rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hR]
+
+/-- Removing one normalization bit from `S` leaves `S % 2` at the new scale. -/
+theorem mod_add_scaled (S R ex : Nat) (hex : 1 ≤ ex) (hR : R < 2 ^ (ex - 1)) :
+    (S * 2 ^ (ex - 1) + R) % 2 ^ ex =
+      (S % 2) * 2 ^ (ex - 1) + R := by
+  let q := S / 2
+  let r := S % 2
+  have hSdecomp : S = 2 * q + r := by
+    dsimp [q, r]
+    exact (Nat.div_add_mod S 2).symm
+  have hpow : 2 ^ (ex - 1) * 2 = 2 ^ ex := by
+    have h1 : 2 ^ ((ex - 1) + 1) = 2 ^ (ex - 1) * 2 := Nat.pow_succ _ _
+    have h2 : (ex - 1) + 1 = ex := by omega
+    rw [h2] at h1
+    exact h1.symm
+  have hdouble : (2 * q) * 2 ^ (ex - 1) = q * 2 ^ ex := by
+    calc
+      (2 * q) * 2 ^ (ex - 1) = 2 * (q * 2 ^ (ex - 1)) := by rw [Nat.mul_assoc]
+      _ = (q * 2 ^ (ex - 1)) * 2 := by rw [Nat.mul_comm]
+      _ = q * (2 ^ (ex - 1) * 2) := by rw [Nat.mul_assoc]
+      _ = q * 2 ^ ex := by rw [hpow]
+  have hVeq : S * 2 ^ (ex - 1) + R = q * 2 ^ ex + (r * 2 ^ (ex - 1) + R) := by
+    change S * 2 ^ (ex - 1) + R = q * 2 ^ ex + (r * 2 ^ (ex - 1) + R)
+    rw [hSdecomp, Nat.add_mul, hdouble]
+    ac_rfl
+  have hXlt : r * 2 ^ (ex - 1) + R < 2 ^ ex := by
+    have hsmod : r < 2 := by
+      dsimp [r]
+      exact Nat.mod_lt _ (by omega)
+    have hsle : r ≤ 1 := by omega
+    have hmul : r * 2 ^ (ex - 1) ≤ 2 ^ (ex - 1) := by
+      simpa using Nat.mul_le_mul_right (2 ^ (ex - 1)) hsle
+    rw [← hpow]
+    omega
+  change (S * 2 ^ (ex - 1) + R) % 2 ^ ex = r * 2 ^ (ex - 1) + R
+  calc
+    (S * 2 ^ (ex - 1) + R) % 2 ^ ex =
+        (q * 2 ^ ex + (r * 2 ^ (ex - 1) + R)) % 2 ^ ex := by
+      rw [hVeq]
+    _ = ((r * 2 ^ (ex - 1) + R) + q * 2 ^ ex) % 2 ^ ex := by
+      rw [Nat.add_comm]
+    _ = (r * 2 ^ (ex - 1) + R) % 2 ^ ex := by
+      rw [Nat.add_mul_mod_self_right]
+    _ = r * 2 ^ (ex - 1) + R := Nat.mod_eq_of_lt hXlt
+
+end Fpu
+
+namespace Fpu
+
+/-- The exact remainder after truncation is the low part of the aligned sum,
+with an extra bit only when normalization carried. -/
+theorem FAddV2.rem_eq (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    let s := FAddV1.align f ex ey mx my
+    let V := FAddV1.exactSumXY f ex ey mx my
+    let u := Nat.log2 V - f.mBits
+    V % 2 ^ u =
+      if s.getLsbD (f.mBits + 1) then
+        (s.toNat % 2) * 2 ^ (ex.toNat - 1)
+          + ((2 ^ f.mBits + my.toNat) % 2 ^ (ex.toNat - ey.toNat))
+            * 2 ^ (ey.toNat - 1)
+      else
+        ((2 ^ f.mBits + my.toNat) % 2 ^ (ex.toNat - ey.toNat))
+          * 2 ^ (ey.toNat - 1) := by
+  let s := FAddV1.align f ex ey mx my
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let u := Nat.log2 V - f.mBits
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  let Rtail := (2 ^ f.mBits + my.toNat) % 2 ^ d
+  let R' := Rtail * 2 ^ (ey.toNat - 1)
+  change V % 2 ^ u =
+    if s.getLsbD (f.mBits + 1) then
+      (S % 2) * 2 ^ (ex.toNat - 1) + R'
+    else R'
+  have hVeq : V = S * 2 ^ (ex.toNat - 1) + R' := by
+    dsimp [V, S, s, R', Rtail, d]
+    simpa using
+      FAddV1.exactSumXY_decomp f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hRtail_lt : Rtail < 2 ^ d := by
+    dsimp [Rtail]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  have hpow_ex : 2 ^ (ex.toNat - 1) = 2 ^ d * 2 ^ (ey.toNat - 1) := by
+    have hex : ex.toNat = ey.toNat + d := by dsimp [d]; omega
+    rw [hex]
+    have hsub : ey.toNat + d - 1 = d + (ey.toNat - 1) := by omega
+    rw [hsub, Nat.pow_add]
+  have hR'lt : R' < 2 ^ (ex.toNat - 1) := by
+    dsimp [R']
+    rw [hpow_ex]
+    exact Nat.mul_lt_mul_of_pos_right hRtail_lt (Nat.two_pow_pos _)
+  have hu := FAddV2.u_eq f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hu_s : u = ex.toNat - 1 + (if s.getLsbD (f.mBits + 1) then 1 else 0) := by
+    dsimp [u]
+    rw [hu]
+  by_cases hc : s.getLsbD (f.mBits + 1) = true
+  · have hu' : u = ex.toNat := by
+      rw [hu_s]
+      have hif : (if s.getLsbD (f.mBits + 1) then 1 else 0) = 1 := by
+        rw [hc]
+        simp
+      rw [hif]
+      omega
+    have hmod := mod_add_scaled S R' ex.toNat hx1 hR'lt
+    simp only [hc, ite_true]
+    rw [hu', hVeq]
+    exact hmod
+  · have hcf : s.getLsbD (f.mBits + 1) = false := by
+      cases h : s.getLsbD (f.mBits + 1) with
+      | false => rfl
+      | true => exact absurd h hc
+    have hu' : u = ex.toNat - 1 := by
+      rw [hu_s]
+      have hif : (if s.getLsbD (f.mBits + 1) then 1 else 0) = 0 := by
+        rw [hcf]
+        simp
+      rw [hif]
+      simp
+    have hmod := mod_scaled S R' ex.toNat hR'lt
+    simp only [hcf, Bool.false_eq_true, ite_false]
+    rw [hu', hVeq]
+    exact hmod
+
+end Fpu
