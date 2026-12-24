@@ -1,4 +1,5 @@
 import Fpu.FAddV2
+import Fpu.FAddV1Correct
 import Lean.Elab.Tactic.Omega
 
 namespace Fpu
@@ -228,5 +229,106 @@ theorem FAddV2.roundingLogic_grs (rm : RoundingMode) (q r u : Nat)
     exact half_le_or_mod_ne_iff_pos h r hpos hr'
   | RTZ => rfl
   | RDN => rfl
+
+end Fpu
+
+namespace Fpu
+
+/-- The leading-bit position of the exact sum, after subtracting the mantissa
+width, is the normalized exponent position of the aligned sum. -/
+theorem FAddV2.u_eq (f : Format) (hf : f.Valid)
+    (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)
+    (hx1 : 1 ≤ ex.toNat) (hx2 : ex.toNat ≤ 2 ^ f.eBits - 2)
+    (hy1 : 1 ≤ ey.toNat) (hy2 : ey.toNat ≤ 2 ^ f.eBits - 2)
+    (hge : ey.toNat ≤ ex.toNat) :
+    Nat.log2 (FAddV1.exactSumXY f ex ey mx my) - f.mBits =
+      ex.toNat - 1 +
+        (if (FAddV1.align f ex ey mx my).getLsbD (f.mBits + 1) then 1 else 0) := by
+  let s := FAddV1.align f ex ey mx my
+  let V := FAddV1.exactSumXY f ex ey mx my
+  let X := 2 ^ f.mBits + mx.toNat
+  let Y := 2 ^ f.mBits + my.toNat
+  let d := ex.toNat - ey.toNat
+  let S := s.toNat
+  let Rtail := Y % 2 ^ d
+  let R' := Rtail * 2 ^ (ey.toNat - 1)
+  change Nat.log2 V - f.mBits =
+    ex.toNat - 1 + (if s.getLsbD (f.mBits + 1) then 1 else 0)
+  have hS : S = X + Y / 2 ^ d :=
+    FAddV1.align_toNat f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hXlo : 2 ^ f.mBits ≤ X := by dsimp [X]; omega
+  have hYlo : 2 ^ f.mBits ≤ Y := by dsimp [Y]; omega
+  have hXhi : X < 2 ^ (f.mBits + 1) := by
+    dsimp [X]
+    have h := mx.isLt
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hYhi : Y < 2 ^ (f.mBits + 1) := by
+    dsimp [Y]
+    have h := my.isLt
+    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+    omega
+  have hSlo : 2 ^ f.mBits ≤ S := by
+    rw [hS]
+    have hz : 0 ≤ Y / 2 ^ d := Nat.zero_le _
+    omega
+  have hShi : S < 2 ^ (f.mBits + 2) := by
+    rw [hS]
+    have hdiv : Y / 2 ^ d ≤ Y := Nat.div_le_self _ _
+    have hp : 2 ^ (f.mBits + 2) = 2 ^ (f.mBits + 1) * 2 := by
+      rw [show f.mBits + 2 = (f.mBits + 1) + 1 by omega, Nat.pow_succ]
+    omega
+  have hcarry : s.getLsbD (f.mBits + 1) = true ↔ 2 ^ (f.mBits + 1) ≤ S := by
+    have hh : s.toNat < 2 ^ ((f.mBits + 1) + 1) := by
+      have h : 2 ^ ((f.mBits + 1) + 1) = 2 ^ (f.mBits + 2) := by
+        rw [show (f.mBits + 1) + 1 = f.mBits + 2 by omega]
+      rw [h]
+      exact hShi
+    have h := getLsbD_eq_true_iff_two_pow_le s (f.mBits + 1) hh
+    simpa [S] using h
+  have hVeq : V = S * 2 ^ (ex.toNat - 1) + R' := by
+    dsimp [V, S, s, R']
+    simpa [X, Y, d, Rtail] using
+      FAddV1.exactSumXY_decomp f hf ex ey mx my hx1 hx2 hy1 hy2 hge
+  have hRtail_lt : Rtail < 2 ^ d := by
+    dsimp [Rtail]
+    exact Nat.mod_lt _ (Nat.two_pow_pos _)
+  have hpow_ex : 2 ^ (ex.toNat - 1) = 2 ^ d * 2 ^ (ey.toNat - 1) := by
+    have hex : ex.toNat = ey.toNat + d := by dsimp [d]; omega
+    rw [hex]
+    have hsub : ey.toNat + d - 1 = d + (ey.toNat - 1) := by omega
+    rw [hsub, Nat.pow_add]
+  have hR'lt : R' < 2 ^ (ex.toNat - 1) := by
+    dsimp [R']
+    rw [hpow_ex]
+    exact Nat.mul_lt_mul_of_pos_right hRtail_lt (Nat.two_pow_pos _)
+  by_cases hc : s.getLsbD (f.mBits + 1) = true
+  · have hSlo2 : 2 ^ (f.mBits + 1) ≤ S := hcarry.mp hc
+    have hShi2 : S < 2 ^ ((f.mBits + 1) + 1) := by
+      have h : 2 ^ ((f.mBits + 1) + 1) = 2 ^ (f.mBits + 2) := by
+        rw [show (f.mBits + 1) + 1 = f.mBits + 2 by omega]
+      rw [h]
+      exact hShi
+    have hK := log2_scaled S R' (ex.toNat - 1) (f.mBits + 1) hSlo2 hShi2 hR'lt
+    have hK' : Nat.log2 V = (f.mBits + 1) + (ex.toNat - 1) := by
+      rw [hVeq]
+      exact hK
+    simp only [hc, ite_true]
+    rw [hK']
+    omega
+  · have hcf : s.getLsbD (f.mBits + 1) = false := by
+      cases h : s.getLsbD (f.mBits + 1) with
+      | false => rfl
+      | true => exact absurd h hc
+    have hSlt : S < 2 ^ (f.mBits + 1) := by
+      have hnot : ¬ 2 ^ (f.mBits + 1) ≤ S := fun hle => hc (hcarry.mpr hle)
+      omega
+    have hK := log2_scaled S R' (ex.toNat - 1) f.mBits hSlo hSlt hR'lt
+    have hK' : Nat.log2 V = f.mBits + (ex.toNat - 1) := by
+      rw [hVeq]
+      exact hK
+    simp only [hcf, Bool.false_eq_true, ite_false]
+    rw [hK']
+    omega
 
 end Fpu
