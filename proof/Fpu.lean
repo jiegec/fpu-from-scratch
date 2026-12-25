@@ -24,6 +24,9 @@ import Fpu.FMulV2Proof
 import Fpu.FMulV3
 import Fpu.FMulV3Spec
 import Fpu.FMulV3Proof
+import Fpu.FMulV4
+import Fpu.FMulV4Spec
+import Fpu.FMulV4Proof
 import Fpu.FDivV1
 import Fpu.FDivV1Spec
 import Fpu.FDivV1Proof
