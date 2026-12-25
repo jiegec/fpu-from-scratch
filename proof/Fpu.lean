@@ -59,3 +59,6 @@ import Fpu.FDivMultiCycleV1Proof
 import Fpu.FDivMultiCycleV2
 import Fpu.FDivMultiCycleV2Spec
 import Fpu.FDivMultiCycleV2Proof
+import Fpu.FDivMultiCycleV3
+import Fpu.FDivMultiCycleV3Spec
+import Fpu.FDivMultiCycleV3Proof
