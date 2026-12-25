@@ -9,3 +9,6 @@ import Fpu.FAddV2Proof
 import Fpu.FAddV3
 import Fpu.FAddV3Spec
 import Fpu.FAddV3Proof
+import Fpu.FAddV4
+import Fpu.FAddV4Spec
+import Fpu.FAddV4Proof

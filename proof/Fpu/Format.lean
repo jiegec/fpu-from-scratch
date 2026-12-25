@@ -79,6 +79,21 @@ def isFiniteNonzero (f : Format) (x : BitVec f.width) : Prop :=
   (f.expField x).toNat ≠ 2 ^ f.eBits - 1
     ∧ ((f.expField x).toNat ≠ 0 ∨ (f.manField x).toNat ≠ 0)
 
+
+/-- Whether the exponent and mantissa fields are both zero. -/
+def isZero (f : Format) (x : BitVec f.width) : Bool :=
+  decide ((f.expField x).toNat = 0) && decide ((f.manField x).toNat = 0)
+
+/-- Whether the exponent field is all ones and the mantissa field is zero. -/
+def isInf (f : Format) (x : BitVec f.width) : Bool :=
+  decide ((f.expField x).toNat = 2 ^ f.eBits - 1)
+    && decide ((f.manField x).toNat = 0)
+
+/-- Whether the exponent field is all ones and the mantissa field is nonzero. -/
+def isNaN (f : Format) (x : BitVec f.width) : Bool :=
+  decide ((f.expField x).toNat = 2 ^ f.eBits - 1)
+    && decide ((f.manField x).toNat ≠ 0)
+
 end Format
 
 /-- `ceil(log2 n)` for positive `n`, matching Chisel's `log2Ceil`. -/
