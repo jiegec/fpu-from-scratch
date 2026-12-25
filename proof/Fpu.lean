@@ -39,6 +39,9 @@ import Fpu.FMulV7Proof
 import Fpu.FMulV8
 import Fpu.FMulV8Spec
 import Fpu.FMulV8Proof
+import Fpu.FMulV9
+import Fpu.FMulV9Spec
+import Fpu.FMulV9Proof
 import Fpu.FDivV1
 import Fpu.FDivV1Spec
 import Fpu.FDivV1Proof
