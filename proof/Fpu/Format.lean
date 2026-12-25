@@ -74,6 +74,12 @@ def isPosNormal (f : Format) (x : BitVec f.width) : Prop :=
     ∧ 1 ≤ (f.expField x).toNat
     ∧ (f.expField x).toNat ≤ 2 ^ f.eBits - 2
 
+/-- A normal encoding of either sign: an exponent field in
+`[1, 2^eBits - 2]`. -/
+def isNormal (f : Format) (x : BitVec f.width) : Prop :=
+  1 ≤ (f.expField x).toNat
+    ∧ (f.expField x).toNat ≤ 2 ^ f.eBits - 2
+
 /-- A finite nonzero encoding: neither zero nor infinity nor NaN. -/
 def isFiniteNonzero (f : Format) (x : BitVec f.width) : Prop :=
   (f.expField x).toNat ≠ 2 ^ f.eBits - 1
@@ -93,6 +99,14 @@ def isInf (f : Format) (x : BitVec f.width) : Bool :=
 def isNaN (f : Format) (x : BitVec f.width) : Bool :=
   decide ((f.expField x).toNat = 2 ^ f.eBits - 1)
     && decide ((f.manField x).toNat ≠ 0)
+
+/-- Whether the encoding is a signaling NaN: a NaN whose quiet bit is clear. -/
+def isSNaN (f : Format) (x : BitVec f.width) : Bool :=
+  f.isNaN x && !((f.manField x).getLsbD (f.mBits - 1))
+
+/-- Boolean characterization of finite nonzero encodings (normal or subnormal). -/
+def isFiniteNonzeroB (f : Format) (x : BitVec f.width) : Bool :=
+  !(f.isZero x) && !(f.isInf x) && !(f.isNaN x)
 
 end Format
 

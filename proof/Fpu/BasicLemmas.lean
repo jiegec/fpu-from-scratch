@@ -674,4 +674,20 @@ theorem mod_eq_sub_of_half_le (q h : Nat) (hlo : h ≤ q) (hhi : q < 2 * h) :
     · simpa [Nat.mul_comm] using hhi
   rw [Nat.mod_eq_sub, hdiv, Nat.mul_one]
 
+
+theorem Format.isFiniteNonzeroB_eq_true_iff (f : Format) (x : BitVec f.width) :
+    f.isFiniteNonzeroB x = true ↔ f.isFiniteNonzero x := by
+  unfold isFiniteNonzeroB isFiniteNonzero isZero isInf isNaN
+  by_cases he : (f.expField x).toNat = 2 ^ f.eBits - 1
+  · by_cases hm : (f.manField x).toNat = 0
+    · simp [he, hm]
+    · simp [he, hm]
+  · by_cases he0 : (f.expField x).toNat = 0
+    · by_cases hm : (f.manField x).toNat = 0
+      · simp [he0, hm]
+      · simp [he0, hm]
+    · by_cases hm : (f.manField x).toNat = 0
+      · simp [he, he0, hm]
+      · simp [he, he0, hm]
+
 end Fpu

@@ -1979,4 +1979,118 @@ theorem FAddV4_correct : FAddV4_correct_statement := by
       (FAddV4.finiteResult f rm a b) (FAddV4.finiteSpec f a b rm) hfin
     simp [FAddV4, FAddV4.spec, hsel]
 
+
+theorem FAddV4.round_sticky_iff_R (f : Format) (u : FAddV3.Unrounded f)
+    (U R : Nat) (hR : R < 2 ^ U)
+    (hrb : u.roundBit = decide (2 ^ (U - 1) ≤ R))
+    (hsb : u.stickyBit = decide (R % 2 ^ (U - 1) ≠ 0)) :
+    (u.roundBit || u.stickyBit) ↔ R ≠ 0 := by
+  by_cases hR0 : R = 0
+  · subst R
+    have hmod0 : (0 : Nat) % 2 ^ (U - 1) = 0 := Nat.zero_mod _
+    simp [hrb, hsb, hmod0]
+  · have hpos : 0 < R := Nat.pos_of_ne_zero hR0
+    by_cases hhalf : 2 ^ (U - 1) ≤ R
+    · have hrbT : u.roundBit = true := by rw [hrb]; simp [hhalf]
+      simp [hrbT, hR0]
+    · have hrbF : u.roundBit = false := by rw [hrb]; simp [hhalf]
+      have hmod : R % 2 ^ (U - 1) ≠ 0 := by
+        have hlt : R < 2 ^ (U - 1) := by omega
+        rw [Nat.mod_eq_of_lt hlt]
+        exact hR0
+      have hsbT : u.stickyBit = true := by rw [hsb]; simp [hmod]
+      simp [hrbF, hsbT, hR0]
+
+theorem FAddV4.overflow_iff_of_state (f : Format) (hf : f.Valid)
+    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (rm : RoundingMode) (u : FAddV3.Unrounded f) (w : FAddV4.Unrounded f)
+    (U R q : Nat)
+    (hV : FAddV3.resultMagnitude f a b = q * 2 ^ U + R)
+    (hR : R < 2 ^ U)
+    (hq : q = 2 ^ f.mBits + u.man.toNat)
+    (hWexp : w.exp.toInt = (U : Int) + f.eMin)
+    (hSign : u.sign = FAddV3.resultSign f a b rm)
+    (hrb : u.roundBit = decide (2 ^ (U - 1) ≤ R))
+    (hsb : u.stickyBit = decide (R % 2 ^ (U - 1) ≠ 0)) :
+    f.eMax < (if FAddV4.roundCarry f rm u then
+        w.exp + BitVec.ofNat (f.eBits + 1) 1 else w.exp).toInt ↔
+      FAddV3.specExp f a b rm > 2 ^ f.eBits - 2 := by
+  have hw : 2 ≤ f.eBits := hf.1
+  have hw4 : 4 ≤ 2 ^ f.eBits := by
+    have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2) hw
+    simpa using h
+  let carry := FAddV4.roundCarry f rm u
+  let expAdj := if carry then w.exp + BitVec.ofNat (f.eBits + 1) 1 else w.exp
+  change f.eMax < expAdj.toInt ↔ FAddV3.specExp f a b rm > 2 ^ f.eBits - 2
+  have hcarry := FAddV4.roundCarry_iff f hf u rm U R q hR hq hrb hsb
+  have hspecE := FAddV4.specExp_eq_of_state f a b rm u U R q hV hR hq hSign
+  have hcarrySpec : FAddV3.specExp f a b rm =
+      U + 1 + (if carry then 1 else 0) := by
+    rw [hspecE]
+    by_cases hc : q + FAddV3.roundIncrement rm u.sign q R U = 2 ^ (f.mBits + 1)
+    · have hct : carry = true := hcarry.mpr hc
+      simp [hc, hct]
+    · have hcf : carry = false := by
+        cases h : carry
+        · rfl
+        · exfalso
+          exact hc (hcarry.mp h)
+      simp [hc, hcf]
+  have hVmax := FAddV4.resultMagnitude_lt f hf a b ha hb
+  have hUle : U ≤ 2 ^ f.eBits - 2 := by
+    by_cases hle : U ≤ 2 ^ f.eBits - 2
+    · exact hle
+    · exfalso
+      have hUge : 2 ^ f.eBits - 1 ≤ U := by omega
+      have hqlo : 2 ^ f.mBits ≤ q := by rw [hq]; omega
+      have hVbig : 2 ^ (f.mBits + 2 ^ f.eBits - 1) ≤ FAddV3.resultMagnitude f a b := by
+        rw [hV]
+        have h1 : 2 ^ f.mBits * 2 ^ (2 ^ f.eBits - 1) ≤ q * 2 ^ U := by
+          have hml : 2 ^ f.mBits * 2 ^ (2 ^ f.eBits - 1) ≤ q * 2 ^ (2 ^ f.eBits - 1) :=
+            Nat.mul_le_mul_right _ hqlo
+          have hpow : 2 ^ (2 ^ f.eBits - 1) ≤ 2 ^ U :=
+            Nat.pow_le_pow_right (by omega : 0 < 2) hUge
+          have hmr : q * 2 ^ (2 ^ f.eBits - 1) ≤ q * 2 ^ U :=
+            Nat.mul_le_mul_left _ hpow
+          exact Nat.le_trans hml hmr
+        have hexp : f.mBits + 2 ^ f.eBits - 1 = f.mBits + (2 ^ f.eBits - 1) := by omega
+        rw [hexp, Nat.pow_add]
+        omega
+      omega
+  have hspan := FAddV3.eMax_eq_eMin_add f hf
+  have hWle : w.exp.toInt ≤ f.eMax + 1 := by
+    rw [hWexp]
+    have hUleInt : (U : Int) ≤ ((2 ^ f.eBits - 2 : Nat) : Int) := by exact_mod_cast hUle
+    omega
+  have hWlo : f.eMin ≤ w.exp.toInt := by
+    rw [hWexp]
+    have hU0 : (0 : Int) ≤ (U : Int) := Int.natCast_nonneg U
+    omega
+  have hexpAdj : expAdj.toInt = (U : Int) + f.eMin + (if carry then 1 else 0) := by
+    dsimp [expAdj]
+    by_cases hc : carry
+    · simp only [hc, ite_true]
+      rw [FAddV4.wideAddOne_toInt_of_range f hf w.exp hWlo hWle, hWexp]
+    · have hcf : carry = false := by
+        cases h : carry
+        · rfl
+        · exact absurd h hc
+      simp [hcf, hWexp]
+  have hspecInt : (FAddV3.specExp f a b rm : Int) =
+      (U : Int) + 1 + (if carry then 1 else 0) := by
+    rw [hcarrySpec]
+    by_cases hc : carry <;> simp [hc]
+  rw [hexpAdj]
+  constructor
+  · intro h
+    have hInt : ((2 ^ f.eBits - 2 : Nat) : Int) < (FAddV3.specExp f a b rm : Int) := by
+      rw [hspecInt]
+      omega
+    exact_mod_cast hInt
+  · intro h
+    have hInt : ((2 ^ f.eBits - 2 : Nat) : Int) < (FAddV3.specExp f a b rm : Int) := by
+      exact_mod_cast h
+    rw [hspecInt] at hInt
+    omega
+
 end Fpu

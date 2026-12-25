@@ -12,6 +12,11 @@ import Fpu.FAddV3Proof
 import Fpu.FAddV4
 import Fpu.FAddV4Spec
 import Fpu.FAddV4Proof
+import Fpu.FAddV5
+import Fpu.FAddV5Spec
+import Fpu.FAddV5Proof
 import Fpu.FDivV1
 import Fpu.FDivV1Spec
 import Fpu.FDivV1Proof
+import Fpu.FDivV2
+import Fpu.FDivV2Spec

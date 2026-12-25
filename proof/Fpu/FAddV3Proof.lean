@@ -4502,4 +4502,77 @@ theorem FAddV3.specExp_eq_zero_of_lt (f : Format) (a b : BitVec f.width)
   · simp [h0]
   · simp [h0, h]
 
+
+/-- The remainder in the specification equals the normalization remainder. -/
+theorem FAddV3.specR_eq_of_state (f : Format) (a b : BitVec f.width)
+    (u : FAddV3.Unrounded f) (U R q : Nat)
+    (hV : FAddV3.resultMagnitude f a b = q * 2 ^ U + R)
+    (hR : R < 2 ^ U)
+    (hq : q = 2 ^ f.mBits + u.man.toNat) :
+    FAddV3.specR f a b = R := by
+  let V := FAddV3.resultMagnitude f a b
+  have hVV : V = q * 2 ^ U + R := hV
+  have hman_lt : u.man.toNat < 2 ^ f.mBits := u.man.isLt
+  have hqlo : 2 ^ f.mBits ≤ q := by rw [hq]; omega
+  have hVlo : 2 ^ f.mBits ≤ V := by
+    have hpowU : 1 ≤ 2 ^ U := Nat.one_le_two_pow
+    have hqpow : 2 ^ f.mBits ≤ 2 ^ f.mBits * 2 ^ U := by
+      simpa using Nat.mul_le_mul_left (2 ^ f.mBits) hpowU
+    have hqpow2 : 2 ^ f.mBits * 2 ^ U ≤ q * 2 ^ U :=
+      Nat.mul_le_mul_right (2 ^ U) hqlo
+    rw [hVV]
+    omega
+  have hVlt : V < 2 ^ (f.mBits + U + 1) := by
+    have hqhi : q < 2 ^ (f.mBits + 1) := by
+      rw [hq]
+      have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
+      omega
+    have h1 : q * 2 ^ U + R < (q + 1) * 2 ^ U := by
+      calc
+        q * 2 ^ U + R < q * 2 ^ U + 2 ^ U :=
+          Nat.add_lt_add_left hR (q * 2 ^ U)
+        _ = (q + 1) * 2 ^ U := by rw [Nat.succ_mul]
+    have h2 : (q + 1) * 2 ^ U ≤ 2 ^ (f.mBits + 1) * 2 ^ U :=
+      Nat.mul_le_mul_right (2 ^ U) (by omega)
+    have h3 : 2 ^ (f.mBits + 1) * 2 ^ U = 2 ^ (f.mBits + U + 1) := by
+      rw [← Nat.pow_add]
+      congr 1
+      omega
+    rw [hVV]
+    omega
+  have hVne : V ≠ 0 := by omega
+  have hlog : Nat.log2 V = f.mBits + U := by
+    apply (Nat.log2_eq_iff hVne).2
+    constructor
+    · rw [hVV]
+      have hpow : 2 ^ (f.mBits + U) = 2 ^ f.mBits * 2 ^ U := Nat.pow_add 2 f.mBits U
+      rw [hpow]
+      have h1 : 2 ^ f.mBits * 2 ^ U ≤ q * 2 ^ U :=
+        Nat.mul_le_mul_right (2 ^ U) hqlo
+      omega
+    · exact hVlt
+  have hspecU : FAddV3.specU f a b = U := by
+    dsimp [FAddV3.specU]
+    have hlog' : Nat.log2 (FAddV3.resultMagnitude f a b) = f.mBits + U := by
+      simpa [V] using hlog
+    rw [hlog']
+    omega
+  dsimp [FAddV3.specR]
+  rw [hspecU]
+  rw [hV, Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hR]
+
+/-- A magnitude below the smallest normal significand has no discarded bits. -/
+theorem FAddV3.specR_eq_zero_of_lt (f : Format) (a b : BitVec f.width)
+    (h : FAddV3.resultMagnitude f a b < 2 ^ f.mBits) :
+    FAddV3.specR f a b = 0 := by
+  dsimp [FAddV3.specR]
+  have hU0 : FAddV3.specU f a b = 0 := by
+    dsimp [FAddV3.specU]
+    by_cases h0 : FAddV3.resultMagnitude f a b = 0
+    · simp [h0]
+    · have hlog : Nat.log2 (FAddV3.resultMagnitude f a b) < f.mBits :=
+        (Nat.log2_lt h0).mpr h
+      omega
+  rw [hU0, Nat.pow_zero, Nat.mod_one]
+
 end Fpu
