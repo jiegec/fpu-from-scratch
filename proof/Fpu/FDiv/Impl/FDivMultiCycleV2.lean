@@ -61,14 +61,6 @@ def srtResult (f : Format) (a b : BitVec f.width) : Int × Int :=
   srt2Cycles B (FDivV7.u f) (iterCycles f) (oddDigits f)
     ((A : Int) - (B : Int)) 1
 
-/-- Final SRT residual. -/
-def finalRem (f : Format) (a b : BitVec f.width) : Int :=
-  (srtResult f a b).1
-
-/-- Signed digit word including the peeled leading digit. -/
-def signedWord (f : Format) (a b : BitVec f.width) : Int :=
-  (srtResult f a b).2
-
 /-- One radix-2 hardware step on the carry-save state. -/
 def hwStep (f : Format) (B sum carry pos neg : Nat) :
     Nat × Nat × Nat × Nat :=

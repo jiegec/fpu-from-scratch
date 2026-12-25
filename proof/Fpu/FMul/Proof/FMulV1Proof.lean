@@ -83,22 +83,6 @@ private theorem ofNat_bias_toInt_gen (f : Format) (hf : f.Valid) :
   have hp := Nat.two_pow_pos (f.eBits - 1)
   omega
 
-private theorem nat_sub_eq_of_int {n b : Nat} {J : Int}
-    (h : J = (n : Int) - (b : Int)) (h0 : 0 ≤ J) :
-    n - b = J.toNat := by
-  have hbank : b ≤ n := by
-    by_cases hle : b ≤ n
-    · exact hle
-    · have hlt : n < b := Nat.lt_of_not_le hle
-      have hlt' : (n : Int) < (b : Int) := by exact_mod_cast hlt
-      omega
-  have hcast : ((n - b : Nat) : Int) = (n : Int) - (b : Int) :=
-    Int.ofNat_sub hbank
-  have hJ : ((n - b : Nat) : Int) = J := by rw [hcast, ← h]
-  have hJtoNat : (J.toNat : Int) = J := Int.toNat_of_nonneg h0
-  exact_mod_cast (show ((n - b : Nat) : Int) = (J.toNat : Int) by
-    rw [hJ, hJtoNat])
-
 /-! ## The significand product -/
 
 /-- The exact product of two restored significands is a

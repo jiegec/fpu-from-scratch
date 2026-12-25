@@ -33,7 +33,6 @@ selection are shared with FMulV4/V5; the exception flags are transcribed from
 
 namespace Fpu
 
-
 /-! ## step 1: classify and prepare operands -/
 
 /-- Chisel `step1.isSubnormalA`. -/

@@ -382,7 +382,6 @@ theorem FDivV3.step3Man_toNat (f : Format) (hf : f.Valid)
     have h1 : 2 ^ 1 = 2 := by rfl
     rw [h1, hQdiv2, ← hq_eq, hmod]
 
-
 /-- The round bit is the first discarded bit of the exact quotient
 significand, i.e. `(B <= 2 * remainder)`. -/
 theorem FDivV3.oldRoundBit_eq (f : Format) (hf : f.Valid)
@@ -578,7 +577,6 @@ theorem FDivV3.oldStickyBit_eq (f : Format) (hf : f.Valid)
         Nat.mul_comm (A * 2 ^ (f.mBits + 1)) 2]
     rw [hpow, ← Nat.mul_mod_mod 2 (A * 2 ^ (f.mBits + 1)) B]
 
-
 /-- The normalized significand with its leading one equals the specification's
 `specQ`. -/
 theorem FDivV3.normalizedQ_eq_specQ (f : Format) (hf : f.Valid)
@@ -589,15 +587,6 @@ theorem FDivV3.normalizedQ_eq_specQ (f : Format) (hf : f.Valid)
   have hq := (FDivV3.specQ_bounds f hf a b ha hb).1
   unfold FDivV3.normalizedQ
   omega
-
-/-- Bounds on the normalized significand with its leading one. -/
-theorem FDivV3.normalizedQ_bounds (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width)
-    (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    2 ^ f.mBits ≤ FDivV3.normalizedQ f a b ∧
-      FDivV3.normalizedQ f a b < 2 ^ (f.mBits + 1) := by
-  rw [FDivV3.normalizedQ_eq_specQ f hf a b ha hb]
-  exact FDivV3.specQ_bounds f hf a b ha hb
 
 /-- The normalized exponent equal the specification's `specExpAdj`. -/
 theorem FDivV3.expAdj_eq_spec (f : Format) (hf : f.Valid)
@@ -660,7 +649,6 @@ theorem FDivV3.step3ManLsb_eq (f : Format) (hf : f.Valid)
         rw [heven, Nat.add_zero, Nat.mod_mod]
   rw [FDivV2.getLsbD_zero_decide, hto]
   rw [← hpar]
-
 
 /-- Every normalized finite nonzero operand significand is positive. -/
 theorem FDivV3.manActual_pos (f : Format) (hf : f.Valid)
@@ -1206,7 +1194,6 @@ theorem FDivV3.incrementNat_eq_subnormal (f : Format) (hf : f.Valid)
   rw [FDivV3.incrementOf_subnormal f hf a b ha hb rm hsub]
   unfold FDivV3.subnormalIncrement FDivV2.roundIncrement
   rfl
-
 
 /-- The mantissa after subnormal alignment has value `specSubMan` or
 `specQ - 2^mBits` depending on the output-subnormal branch. -/

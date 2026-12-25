@@ -225,7 +225,6 @@ theorem FAddV7.close_fields_eq_of_step1_eq (f : Format) (hf : f.Valid)
       hExpNorm, hEY]
   exact ⟨hResSign, hResMan, hResExp, hRound⟩
 
-
 theorem FAddV7.step3_fields_eq_of_finiteNonzero (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) (rm : RoundingMode) :
@@ -305,7 +304,6 @@ theorem FAddV7.step3_fields_eq_of_finiteNonzero (f : Format) (hf : f.Valid)
       FAddV7.step2Close, FAddV6.step2Close, hF7, hF6,
       hCsign, hCman, hCexp, hCround]
 
-
 theorem FAddV7.step4_eq_of_common (f : Format)
     (s7 : FAddV7.Step1 f) (s6 : FAddV6.Step1 f)
     (st7 : FAddV7.Step3 f) (st6 : FAddV6.Step3 f) (rm : RoundingMode)
@@ -351,7 +349,6 @@ theorem FAddV7.step1_isZeroA (f : Format) (a b : BitVec f.width) :
 
 theorem FAddV7.step1_isZeroB (f : Format) (a b : BitVec f.width) :
     (FAddV7.step1 f a b).isZeroB = f.isZero b := rfl
-
 
 theorem FAddV7.special_condition_of_not_finiteNonzero (f : Format)
     (a b : BitVec f.width)

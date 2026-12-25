@@ -4,6 +4,13 @@ import Fpu.FDiv.Proof.FDivMultiCycleProof
 import Fpu.FDiv.Proof.FDivMultiCycleV3Proof
 import Fpu.FDiv.Proof.FDivMultiCycleV1Proof
 
+/-!
+FDivMultiCycleV4 cascades a radix-4 SRT step with a radix-2 SRT step,
+producing three quotient bits per cycle.  The proof shows that the cascaded
+hardware step and loop compute the same quotient and remainder as FDivV6 and
+concludes protocol and implementation correctness.
+-/
+
 namespace Fpu
 
 namespace FDivMultiCycleV4
@@ -111,7 +118,6 @@ theorem hwStep_spec (f : Format) (hf : f.Valid)
   refine ⟨hSo, hCo, r2, k2, hr2lo, hr2hi, hrepo', hSacc2, ?_⟩
   omega
 
-
 end FDivMultiCycleV4
 
 namespace FDivMultiCycleV4
@@ -162,7 +168,6 @@ theorem hwLoop_spec (f : Format) (hf : f.Valid) (B : Nat)
       have hIH := ih st1.1 st1.2.1 st1.2.2.1 st1.2.2.2 (8 * P) r1 k1
         hS1 hC1 hrep1 hr1lo hr1hi hP1 hSacc1
       simpa [hwLoop, st1, Nat.pow_succ, Int.mul_assoc, Int.mul_comm, Int.mul_left_comm] using hIH
-
 
 end FDivMultiCycleV4
 
@@ -267,7 +272,6 @@ theorem hwComputed (f : Format) (hf : f.Valid)
           && decide (FDivV7.hwFinalResidual f st.1 st.2.1 ≠ -(B : Int))) := by
       rfl
     rw [hrem, hfinal, hconv.2]
-
 
 end FDivMultiCycleV4
 

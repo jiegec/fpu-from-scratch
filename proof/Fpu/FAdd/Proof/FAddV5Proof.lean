@@ -161,7 +161,6 @@ theorem FAddV5.finite_flags_relations (f : Format) (hf : f.Valid)
             exact FAddV5.finite_flags_of_state f hf a b ha hb rm u w U R q
               hV hR hq hWexp hSign hrb hsb
 
-
 theorem FAddV5.flags_eq_specFlags (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (rm : RoundingMode) :
     FAddV5.flags f a b rm = FAddV5.specFlags f a b rm := by

@@ -129,29 +129,6 @@ end Fpu
 
 namespace Fpu
 
-/-- For a remainder `r < 2h`, being at or above half and having a nonzero
-lower part is the same as being strictly above half. -/
-theorem half_le_and_mod_ne_iff_lt (h r : Nat) (_hpos : 0 < h) (hr : r < 2 * h) :
-    (h ≤ r ∧ r % h ≠ 0) ↔ h < r := by
-  by_cases hle : h ≤ r
-  · have hdiv : r / h = 1 := by
-      apply Nat.div_eq_of_lt_le
-      · omega
-      · omega
-    have hmod : r % h = r - h := by
-      rw [Nat.mod_eq_sub, hdiv, Nat.mul_one]
-    constructor
-    · rintro ⟨_, hne⟩
-      rw [hmod] at hne
-      omega
-    · intro hlt
-      exact ⟨hle, by rw [hmod]; omega⟩
-  · have hlt : r < h := by omega
-    constructor
-    · rintro ⟨hle', _⟩; exact absurd hle' hle
-    · intro hlt'
-      exact absurd (by omega : h ≤ r) hle
-
 /-- For a remainder `r < 2h`, being at or above half or having a nonzero lower
 part is the same as being nonzero. -/
 theorem half_le_or_mod_ne_iff_pos (h r : Nat) (_hpos : 0 < h) (hr : r < 2 * h) :

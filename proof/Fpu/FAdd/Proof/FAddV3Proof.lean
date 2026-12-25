@@ -21,7 +21,6 @@ theorem FAddV3.ofNat_one_toNat (f : Format) (hf : f.Valid) :
   have hge : 2 ≤ 2 ^ f.eBits := pow_two_ge_two f.eBits hf.1
   omega
 
-
 /-- The signed value of the subnormal exponent literal `eMin`. -/
 theorem FAddV3.ofInt_eMin_toInt (f : Format) (hf : f.Valid) :
     (BitVec.ofInt f.eBits f.eMin).toInt = f.eMin := by
@@ -290,7 +289,6 @@ theorem FAddV2.roundingLogic_grs_signed (rm : RoundingMode) (sign : Bool)
     | RTZ =>
       simp [FAddV2.roundingLogic, FAddV3.roundIncrementBool]
 
-
 /-- If a pre-round state represents a normal truncated value `V = q * 2^U + R`,
 with the expected guard/sticky bits and exponent, then step 3 rounds it exactly
 as `roundExp`/`roundMant` prescribe. -/
@@ -537,7 +535,6 @@ theorem FAddV3.roundPack_normal (f : Format) (hf : f.Valid)
       rw [Nat.mod_eq_of_lt hlt]
   rw [hman_final, hexp_final]
 
-
 /-- For a subnormal or zero pre-round state (no rounding bits and exponent
 `-bias`), step 3 and the packing step are exact and return the magnitude `V`. -/
 theorem FAddV3.roundPack_exact (f : Format)
@@ -654,7 +651,6 @@ theorem FAddV3.roundPack_exact (f : Format)
     exact hman_final
   rw [hExpEq, hManEq]
 
-
 /-- The actual exponent as a function of the exponent field alone, for finite
 nonzero operands.  Subnormal and minimum-normal fields both map to `eMin`. -/
 def FAddV3.actualFieldExp (f : Format) (e : BitVec f.eBits) : Int :=
@@ -736,7 +732,6 @@ theorem FAddV3.bitvec_sub_toNat_of_nonneg (w : Nat) (x y : BitVec w)
   apply toNat_eq_of_toInt_bmod (x := x - y) (d := d) hdlt
   rw [BitVec.toInt_sub, hx, hy, ← hdInt]
 
-
 /-- The nonnegative remainder of a signed bit-vector value modulo `2^d`. -/
 def FAddV3.remOf {w : Nat} (y : BitVec w) (d : Nat) : Nat :=
   (y.toInt % ((2 ^ d : Nat) : Int)).toNat
@@ -803,7 +798,6 @@ theorem FAddV3.remOf_ge {w : Nat} (y : BitVec w) {d : Nat} (hd : w ≤ d) :
   have hle := FAddV3.remOf_le y (d := w) (by omega : w ≤ w)
   simpa [FAddV3.remOf] using hle
 
-
 /-- For a nonnegative signed bit-vector value, the remainder is the ordinary
 low-bit remainder for every shift amount. -/
 theorem FAddV3.remOf_of_nonneg {w : Nat} (y : BitVec w) (d : Nat)
@@ -850,7 +844,6 @@ theorem FAddV3.remOf_of_neg_ge {w : Nat} (y : BitVec w) {d : Nat}
   change (((2 ^ d : Nat) : Int) - (((2 ^ w - y.toNat : Nat)) : Int)).toNat =
     2 ^ d - (2 ^ w - y.toNat)
   rw [← Int.natCast_sub hWNleM, Int.toNat_natCast]
-
 
 /-- When the shift amount is greater than the width, the highest bit of the
 signed remainder is the sign bit of the original bit-vector. -/
@@ -931,7 +924,6 @@ theorem FAddV3.farGuardBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
       simp only [hd0, hle, ite_false]
       have hw : 1 ≤ f.mBits + 2 := by omega
       simpa [eq_comm] using FAddV3.remOf_top_gt y (d := d) hw hgt
-
 
 /-- When the shift is at least `w+1`, the second discarded bit is the sign bit
 of the original signed bit-vector. -/
@@ -1063,7 +1055,6 @@ theorem FAddV3.farRoundBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
       have hw : 1 ≤ f.mBits + 2 := by omega
       exact (FAddV3.remOf_top2_gt y hw (by omega : f.mBits + 2 + 1 ≤ d)).symm
 
-
 /-- The far-path sticky bit is the OR of the bits below the round bit. -/
 theorem FAddV3.farStickyBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
     (hd : 2 ≤ d) :
@@ -1152,13 +1143,11 @@ theorem FAddV3.farStickyBit_eq (f : Format) (y : BitVec (f.mBits + 2)) {d : Nat}
           omega
       simp [hy0, hRmod_ne]
 
-
 /-- An arithmetic shift right of a signed bit-vector is floor division of its
 signed value. -/
 theorem FAddV3.sshiftRight_toInt {w : Nat} (y : BitVec w) (d : Nat) :
     (BitVec.sshiftRight y d).toInt = y.toInt / ((2 ^ d : Nat) : Int) := by
   rw [BitVec.toInt_sshiftRight, int_shiftRight_eq_ediv]
-
 
 /-- The signed alignment operand in the far path has the expected integer
 value `±Y`. -/
@@ -1188,7 +1177,6 @@ theorem FAddV3.manYSigned_toInt (f : Format) (manY : BitVec (f.mBits + 1))
   · have hfalse : subtract = false := by cases subtract <;> simp_all
     simp only [hfalse, Bool.false_eq_true, ite_false]
     exact hz
-
 
 /-- The modular form of the far-path sum: it equals `X` plus the shifted signed
 `Y`, all modulo the `mBits+2`-bit width. -/
@@ -1222,7 +1210,6 @@ theorem FAddV3.far_sum_mod (f : Format)
     rw [FAddV3.sshiftRight_toInt, FAddV3.manYSigned_toInt]
   rw [hx, hy]
   simp
-
 
 /-- Bounds for the signed quotient `±Y / 2^d` in the far path. -/
 theorem FAddV3.far_q_bounds (f : Format)
@@ -1270,7 +1257,6 @@ theorem FAddV3.far_q_bounds (f : Format)
     · omega
     · have hYnonneg : (0 : Int) ≤ (manY.toNat : Int) := Int.natCast_nonneg _
       omega
-
 
 /-- In the far path, the width-`mBits+2` sum has the exact integer value
 `X + (±Y) / 2^d`. -/
@@ -1375,7 +1361,6 @@ theorem FAddV3.far_sum_toInt (f : Format)
   dsimp [N, X, r, q, Yint, MD, MWint, MW]
   exact hNmod
 
-
 /-- The actual exponent of a finite nonzero operand lies between `eMin` and
 `eMax`. -/
 theorem FAddV3.actualFieldExp_bounds (f : Format) (hf : f.Valid)
@@ -1424,13 +1409,7 @@ theorem FAddV3.actualFieldExp_bounds (f : Format) (hf : f.Valid)
         omega
       omega
 
-
 /-- Projection lemmas for the sorted operand bundle. -/
-theorem FAddV3.sortOperands_signX (f : Format) (a b : BitVec f.width) :
-    (FAddV3.sortOperands f a b).signX =
-      (if f.expField a < f.expField b then (f.signField b).getLsbD 0
-       else (f.signField a).getLsbD 0) := rfl
-
 theorem FAddV3.sortOperands_subtract (f : Format) (a b : BitVec f.width) :
     (FAddV3.sortOperands f a b).subtract =
       ((f.signField a).getLsbD 0 != (f.signField b).getLsbD 0) := rfl
@@ -1463,7 +1442,6 @@ theorem FAddV3.sortOperands_d (f : Format) (a b : BitVec f.width) :
     (FAddV3.sortOperands f a b).d =
       ((FAddV3.sortOperands f a b).expX -
         (FAddV3.sortOperands f a b).expY).toNat := rfl
-
 
 /-- The sorted operands have `expY ≤ expX` as signed actual exponents. -/
 theorem FAddV3.sortOperands_exp_order (f : Format) (hf : f.Valid)
@@ -1503,7 +1481,6 @@ theorem FAddV3.eMax_sub_eMin_lt (f : Format) (hf : f.Valid) :
   have hb : f.bias = 2 ^ (f.eBits - 1) - 1 := rfl
   unfold Format.eMax Format.eMin
   omega
-
 
 /-- The sorted exponent difference is the ordinary integer difference. -/
 theorem FAddV3.sortOperands_d_eq (f : Format) (hf : f.Valid)
@@ -1583,7 +1560,6 @@ theorem FAddV3.sortOperands_scale_diff (f : Format) (hf : f.Valid)
   dsimp [FAddV3.scaleActual]
   rw [hd_eq, hXeq, Int.toNat_add h1 h2]
 
-
 /-- Combining two signed magnitudes into the sorted-mixture form used by the
 far and close paths. -/
 theorem FAddV3.signed_sum_eq (sa sb : Bool) (Ua Ub : Int) :
@@ -1591,7 +1567,6 @@ theorem FAddV3.signed_sum_eq (sa sb : Bool) (Ua Ub : Int) :
       = (if sa then (-1 : Int) else 1) *
           (Ua + (if sa != sb then -Ub else Ub)) := by
   cases sa <;> cases sb <;> simp <;> omega
-
 
 /-- The exact signed sum, expressed in terms of the raw operand fields and the
 field comparison used by step 1. -/
@@ -1639,7 +1614,6 @@ theorem FAddV3.exactSum_eq_if (f : Format) (hf : f.Valid)
       cases signA <;> cases signB <;> simp
     rw [hcond]
 
-
 /-- The exact signed sum in terms of the sorted operand bundle. -/
 theorem FAddV3.exactSum_eq_sorted (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
@@ -1660,7 +1634,6 @@ theorem FAddV3.exactSum_eq_sorted (f : Format) (hf : f.Valid)
   by_cases hlt : f.expField a < f.expField b
   · simp [hlt, FAddV3.scaleActual_expActualOf]
   · simp [hlt, FAddV3.scaleActual_expActualOf]
-
 
 /-- The far-path sum lies in `[2^(mBits-1), 2^(mBits+2))`. -/
 theorem FAddV3.far_sum_bounds (f : Format) (hf : f.Valid)
@@ -1723,7 +1696,6 @@ theorem FAddV3.far_sum_bounds (f : Format) (hf : f.Valid)
   · exact_mod_cast hAloInt
   · exact_mod_cast hAhiInt
 
-
 /-- The signed alignment operand and its quotient/remainder decomposition. -/
 theorem FAddV3.far_rem_decomp (f : Format) (manY : BitVec (f.mBits + 1))
     (subtract : Bool) (d : Nat) :
@@ -1747,7 +1719,6 @@ theorem FAddV3.far_rem_decomp (f : Format) (manY : BitVec (f.mBits + 1))
   · rw [hrem]
     exact hdec.symm
   · exact FAddV3.remOf_lt ySigned d
-
 
 /-- The lower sorted actual exponent is never below `eMin`. -/
 theorem FAddV3.sortOperands_expY_ge_eMin (f : Format) (hf : f.Valid)
@@ -1829,7 +1800,6 @@ theorem FAddV3.sortOperands_far_X_normal (f : Format) (hf : f.Valid)
     rw [hman, FAddV3.manActualOf_toNat, hfalse]
     simp
 
-
 /-- Explicit-field form of `exactSum_eq_sorted`. -/
 theorem FAddV3.exactSum_eq_sorted_explicit (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
@@ -1844,7 +1814,6 @@ theorem FAddV3.exactSum_eq_sorted_explicit (f : Format) (hf : f.Valid)
             (((FAddV3.sortOperands f a b).manY.toNat : Int) *
                 ((2 ^ FAddV3.scaleActual f (FAddV3.sortOperands f a b).expY : Nat) : Int)))) := by
   simpa using FAddV3.exactSum_eq_sorted f hf a b ha hb
-
 
 /-- In the far path the rounded magnitude equals `A * 2^scaleX + rem *
 2^scaleY`, where `A` is the width-`mBits+2` sum and `rem` is the discarded
@@ -1935,7 +1904,6 @@ theorem FAddV3.far_magnitude_eq (f : Format) (hf : f.Valid)
       rw [hVcast, Int.natAbs_natCast]
   exact hMag
 
-
 /-- The exact signed sum in the far path is the sign of the larger operand
 times `V = A * 2^scaleX + rem * 2^scaleY`. -/
 theorem FAddV3.far_exactSum_eq_signed (f : Format) (hf : f.Valid)
@@ -2013,7 +1981,6 @@ theorem FAddV3.far_exactSum_eq_signed (f : Format) (hf : f.Valid)
             rw [← Int.add_mul]
   rw [hExact, hExpr, hVcast]
 
-
 /-- The far-path result sign is the sign of the larger operand. -/
 theorem FAddV3.far_resultSign_eq (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -2060,7 +2027,6 @@ theorem FAddV3.far_resultSign_eq (f : Format) (hf : f.Valid)
     have hneg : FAddV3.exactSum f a b < 0 := by omega
     rw [FAddV3.resultSign]
     simp [hne, hneg]
-
 
 /-- Recovering an actual exponent from its scale and `eMin`. -/
 theorem FAddV3.expToInt_eq_scaleActual_add_eMin (f : Format)
@@ -2141,7 +2107,6 @@ theorem FAddV3.roundExp_ge_of_log2 (f : Format) (V U : Nat) (sign : Bool)
   rw [hsub]
   exact Nat.le_add_right _ _
 
-
 /-- Sticky-or-round equals the nonzero test of the bit just below the guard
 bit, and sticky-or-round-or-guard equals the nonzero test of the full
 remainder. -/
@@ -2186,7 +2151,6 @@ theorem FAddV3.sticky_round_guard_eq_decide (h r : Nat) (hpos : 0 < h) :
     have hiff' : (r % h ≠ 0 ∨ h ≤ r) ↔ r ≠ 0 := by
       rw [or_comm, hiff, Nat.pos_iff_ne_zero]
     exact hiff'
-
 
 /-- Sorted actual exponents lie in `[eMin, eMax]`. -/
 theorem FAddV3.sortOperands_expX_ge_eMin (f : Format) (hf : f.Valid)
@@ -2244,7 +2208,6 @@ theorem FAddV3.sortOperands_far_expX_ge_eMin_two (f : Format) (hf : f.Valid)
   have hfarInt : (2 : Int) ≤ (s.d : Int) := by exact_mod_cast hfar'
   omega
 
-
 /-- The total actual-exponent span is exactly `2^eBits - 3`. -/
 theorem FAddV3.eMax_eq_eMin_add (f : Format) (hf : f.Valid) :
     f.eMax = f.eMin + ((2 ^ f.eBits - 3 : Nat) : Int) := by
@@ -2269,7 +2232,6 @@ theorem FAddV3.eMax_eq_eMin_add (f : Format) (hf : f.Valid) :
   rw [hcast, hpowI]
   omega
 
-
 /-- Splitting a scaled integer by its low bit. -/
 theorem FAddV3.mul_two_pow_eq_div_two (A i : Nat) :
     A * 2 ^ i = (A / 2) * 2 ^ (i + 1) + (A % 2) * 2 ^ i := by
@@ -2281,7 +2243,6 @@ theorem FAddV3.mul_two_pow_eq_div_two (A i : Nat) :
     _ = (A / 2) * 2 ^ (i + 1) + (A % 2) * 2 ^ i := by
       rw [Nat.pow_succ]
       ac_rfl
-
 
 /-- Below `2*H`, the guard bit and the remainder below it reconstruct the
 remainder. -/
@@ -2875,7 +2836,6 @@ theorem FAddV3.far_correct (f : Format) (hf : f.Valid)
     U R q hV hR hq hexp hrb hsb hnoRound
   simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, husign'] using hpack
 
-
 /-- The close-path shifted significand equals `X * 2^d` for `d ≤ 1`. -/
 theorem FAddV3.closeManXInner_toNat (f : Format) (manX : BitVec (f.mBits + 1))
     (d : Nat) (hd : d ≤ 1) :
@@ -2941,7 +2901,6 @@ theorem FAddV3.closeManYSigned_toInt (f : Format) (manY : BitVec (f.mBits + 1))
     simp only [hfalse, Bool.false_eq_true, ite_false]
     exact hz
 
-
 /-- The close-path signed sum has the exact integer value `X*2^d + signedY`. -/
 theorem FAddV3.closeSum_toInt (f : Format) (manX manY : BitVec (f.mBits + 1))
     (subtract : Bool) (d : Nat) (hd : d ≤ 1) :
@@ -2990,7 +2949,6 @@ theorem FAddV3.closeSum_toInt (f : Format) (manX manY : BitVec (f.mBits + 1))
     · have hd1 : d = 1 := by omega
       subst d
       by_cases hsub : subtract <;> simp [hsub] <;> omega
-
 
 /-- The close-path signed sum always fits strictly inside the signed
 `mBits+4`-bit range. -/
@@ -3049,7 +3007,6 @@ theorem FAddV3.closeSumNegative_eq (f : Format)
   have h := getLsbD_last_eq_decide_toInt_neg (f.mBits + 4) (by omega)
     (FAddV3.closeSum f manX manY subtract d)
   simpa [show f.mBits + 4 - 1 = f.mBits + 3 by omega] using h
-
 
 /-- The close-path absolute sum is the unsigned magnitude of the signed sum. -/
 theorem FAddV3.closeSumAbsolute_toNat (f : Format)
@@ -3142,7 +3099,6 @@ theorem FAddV3.closeSumAbsolute_toNat (f : Format)
       exact Int.natAbs_natCast S.toNat
     exact hnatAbs.symm
 
-
 /-- In the close path the exact magnitude is the absolute close sum scaled by
 the smaller exponent's scale. -/
 theorem FAddV3.close_resultMagnitude_eq (f : Format) (hf : f.Valid)
@@ -3209,7 +3165,6 @@ theorem FAddV3.close_resultMagnitude_eq (f : Format) (hf : f.Valid)
       (FAddV3.closeSumAbsolute_toNat f s.manX s.manY s.subtract s.d hle').symm
   rw [hAbs, Int.natAbs_natCast] at hMag0
   simpa [scaleY] using hMag0
-
 
 /-- The exact signed sum in the close path is the signed close sum scaled by
 the smaller exponent's scale. -/
@@ -3367,7 +3322,6 @@ theorem FAddV3.close_resultSign_eq (f : Format) (hf : f.Valid)
     simp only [Bool.false_eq_true, ite_false]
     exact hsign
 
-
 theorem FAddV3.mBits_lt_two_log2Ceil (f : Format) (hf : f.Valid) :
     f.mBits < 2 ^ (log2Ceil (f.mBits + 2)) := by
   have hm1 : 1 ≤ f.mBits := hf.2
@@ -3520,7 +3474,6 @@ theorem FAddV3.close_expNorm_toInt (f : Format) (hf : f.Valid) (expY : BitVec f.
   · rw [hcastw, hpowWeq]
     omega
 
-
 /-- The close-path absolute sum lies below `2^(mBits+3)`. -/
 theorem FAddV3.closeSumAbsolute_lt (f : Format)
     (manX manY : BitVec (f.mBits + 1)) (subtract : Bool) (d : Nat) (hd : d ≤ 1) :
@@ -3543,7 +3496,6 @@ theorem FAddV3.closeSumAbsolute_lt (f : Format)
         simpa using (Int.neg_lt_neg_iff.mpr hbounds.1)
       exact hneg
   exact_mod_cast hnatAbs
-
 
 /-- Adding two to an actual exponent under the no-overflow bound adds two to
 its integer value. -/
@@ -3589,7 +3541,6 @@ theorem FAddV3.actualExp_add_two_toInt (f : Format) (hf : f.Valid)
     rw [hpowI]
     omega
 
-
 theorem FAddV3.mul_two_pow_eq_div_four (A i : Nat) :
     A * 2 ^ i = (A / 4) * 2 ^ (i + 2) + (A % 4) * 2 ^ i := by
   have h : 4 * (A / 4) + A % 4 = A := Nat.div_add_mod A 4
@@ -3609,7 +3560,6 @@ theorem FAddV3.mul_two_pow_eq_div_four (A i : Nat) :
     _ = (A / 4) * 2 ^ (i + 2) + (A % 4) * 2 ^ i := by
       rw [hpow]
       ac_rfl
-
 
 /-- When the `mBits+2` bit is set, extracting `mBits` bits from position 2
 yields `A/4 - 2^mBits`. -/
@@ -3676,7 +3626,6 @@ theorem FAddV3.close_extract_top1 (f : Format) (x : BitVec (f.mBits + 3))
   rw [h1]
   exact mod_eq_sub_of_half_le (A / 2) (2 ^ f.mBits) hqlo (by omega)
 
-
 /-- Zero close-path result is the exact zero result. -/
 theorem FAddV3.close_zero_correct (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -3724,7 +3673,6 @@ theorem FAddV3.close_zero_correct (f : Format) (hf : f.Valid)
   have hpack := FAddV3.roundPack_exact f u rm 0 (Nat.two_pow_pos f.mBits)
     hman hu_exp hu_round hu_sticky
   simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag0, hsign] using hpack
-
 
 /-- Nonzero close result that normalizes into the subnormal range is the exact
 subnormal result. -/
@@ -4431,7 +4379,6 @@ theorem FAddV3.close_normal_correct (f : Format) (hf : f.Valid)
     hV hRlt hq hexp hrb hsb hnoRound
   simpa [FAddV3.spec, FAddV3.specExp, FAddV3.specMant, hMag, hsign] using hpack
 
-
 /-- Close-path correctness: combines the zero, subnormal, both top-bit normal,
 and leading-zero-normal branches. -/
 theorem FAddV3.close_correct (f : Format) (hf : f.Valid)
@@ -4501,7 +4448,6 @@ theorem FAddV3.specExp_eq_zero_of_lt (f : Format) (a b : BitVec f.width)
   by_cases h0 : FAddV3.resultMagnitude f a b = 0
   · simp [h0]
   · simp [h0, h]
-
 
 /-- The remainder in the specification equals the normalization remainder. -/
 theorem FAddV3.specR_eq_of_state (f : Format) (a b : BitVec f.width)

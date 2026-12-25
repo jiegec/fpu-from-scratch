@@ -249,7 +249,6 @@ def start (f : Format) (a b : BitVec f.width)
 
 end FDivMultiCycleV1
 
-
 /-- V1 arithmetic result. -/
 def FDivMultiCycleV1 (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (tm : TininessMode) : BitVec f.width × Flags :=

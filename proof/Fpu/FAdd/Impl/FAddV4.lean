@@ -61,7 +61,6 @@ def FAddV4.overflowResult (f : Format) (sign : Bool)
 def FAddV4.copyOperand (f : Format) (x : BitVec f.width) : BitVec f.width :=
   f.pack (f.signField x) (f.expField x) (f.manField x)
 
-
 /-- Select a special-value result, or fall back to the finite path. -/
 def FAddV4.select (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (finite : BitVec f.width) : BitVec f.width :=

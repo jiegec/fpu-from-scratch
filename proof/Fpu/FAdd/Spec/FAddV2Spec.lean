@@ -77,7 +77,6 @@ def FAddV2.spec (f : Format) (a b : BitVec f.width)
   FAddV2.specXY f (f.expField a) (f.expField b)
     (f.manField a) (f.manField b) rm
 
-
 theorem FAddV2.specExpXY_swap (f : Format) (ex ey : BitVec f.eBits)
     (mx my : BitVec f.mBits) (rm : RoundingMode) :
     FAddV2.specExpXY f ex ey mx my rm = FAddV2.specExpXY f ey ex my mx rm := by

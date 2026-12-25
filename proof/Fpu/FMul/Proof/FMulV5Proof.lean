@@ -4,6 +4,12 @@ import Fpu.FMul.Proof.FMulV4Proof
 import Fpu.FMul.Proof.FMulV3Proof
 import Lean.Elab.Tactic.Omega
 
+/-!
+FMulV5 keeps the FMulV4 result path and adds IEEE-754 exception flags.  The
+proof verifies the rounding, tininess, overflow, and flag logic against the
+V5 specification and concludes correctness.
+-/
+
 set_option maxHeartbeats 2000000
 
 namespace Fpu
@@ -116,8 +122,6 @@ private theorem mantAfterPlus_toNat_local (f : Format) (r : BitVec f.mBits)
     exact hlt
   change (x + y).toNat = _
   rw [BitVec.toNat_add_of_lt hsumlt, hze, hy]
-
-
 
 private theorem toInt_sub_of_range_local {w : Nat} (hw : 1 ≤ w)
     (x y : BitVec w)
@@ -323,7 +327,6 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     | inl hR => exact Or.inr hR
     | inr hq => exact Or.inl hq
 
-
 private theorem round_or_sticky_eq (R u : Nat) (_hu : 1 ≤ u) :
     (decide (2 ^ (u - 1) ≤ R) || decide (R % 2 ^ (u - 1) ≠ 0)) =
       decide (R ≠ 0) := by
@@ -342,7 +345,6 @@ private theorem round_or_sticky_eq (R u : Nat) (_hu : 1 ≤ u) :
       · have hlt : R < 2 ^ (u - 1) := Nat.lt_of_not_le hle
         have hmod : R % 2 ^ (u - 1) = R := Nat.mod_eq_of_lt hlt
         exact Or.inr (by rw [hmod]; exact hR)
-
 
 theorem FMulV5.step3_facts (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)

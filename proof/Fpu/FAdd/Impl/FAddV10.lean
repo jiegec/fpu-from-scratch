@@ -116,49 +116,25 @@ def FAddV10.toV9Step1 (f : Format) (s : FAddV10.Step1 f) : FAddV9.Step1 f :=
 
 /-! ### Far path mantissa datapath (shared with V9) -/
 
-def FAddV10.manYPad (f : Format) (s : FAddV10.Step1 f) : BitVec (f.mBits + 4) :=
-  FAddV9.manYPad f (FAddV10.toV9Step1 f s)
-
-def FAddV10.manYAfterShift (f : Format) (s : FAddV10.Step1 f) :
-    BitVec (f.mBits + 4) :=
-  FAddV9.manYAfterShift f (FAddV10.toV9Step1 f s)
-
-def FAddV10.stickyBitOrig (f : Format) (s : FAddV10.Step1 f) : Bool :=
-  FAddV9.stickyBitOrig f (FAddV10.toV9Step1 f s)
-
-def FAddV10.manYCat (f : Format) (s : FAddV10.Step1 f) :
-    BitVec (f.mBits + 5) :=
-  FAddV9.manYCat f (FAddV10.toV9Step1 f s)
-
-def FAddV10.manYFinal (f : Format) (s : FAddV10.Step1 f) :
-    BitVec (f.mBits + 5) :=
-  FAddV9.manYFinal f (FAddV10.toV9Step1 f s)
-
-def FAddV10.manXAdder (f : Format) (s : FAddV10.Step1 f) :
-    BitVec (f.mBits + 5) :=
-  FAddV9.manXAdder f (FAddV10.toV9Step1 f s)
-
-def FAddV10.adderResult (f : Format) (s : FAddV10.Step1 f) :
-    BitVec (f.mBits + 5) :=
-  FAddV9.adderResult f (FAddV10.toV9Step1 f s)
-
+/-- Normalization case 1: carry out of the aligned significand. -/
 def FAddV10.case1 (f : Format) (s : FAddV10.Step1 f) : Bool :=
   FAddV9.case1 f (FAddV10.toV9Step1 f s)
 
+/-- Normalization case 2: leading one at bit `mBits+3`. -/
 def FAddV10.case2 (f : Format) (s : FAddV10.Step1 f) : Bool :=
   FAddV9.case2 f (FAddV10.toV9Step1 f s)
 
-def FAddV10.case3 (f : Format) (s : FAddV10.Step1 f) : Bool :=
-  FAddV9.case3 f (FAddV10.toV9Step1 f s)
-
+/-- Case-1 mantissa candidate, laid out as `[carry, fraction, round, sticky]`. -/
 def FAddV10.case1Man (f : Format) (s : FAddV10.Step1 f) :
     BitVec (f.mBits + 4) :=
   FAddV9.case1Man f (FAddV10.toV9Step1 f s)
 
+/-- Case-2 mantissa candidate. -/
 def FAddV10.case2Man (f : Format) (s : FAddV10.Step1 f) :
     BitVec (f.mBits + 4) :=
   FAddV9.case2Man f (FAddV10.toV9Step1 f s)
 
+/-- Case-3 mantissa candidate. -/
 def FAddV10.case3Man (f : Format) (s : FAddV10.Step1 f) :
     BitVec (f.mBits + 4) :=
   FAddV9.case3Man f (FAddV10.toV9Step1 f s)

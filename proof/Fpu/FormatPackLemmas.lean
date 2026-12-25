@@ -10,6 +10,7 @@ and mantissa fields.  These are independent of any particular FP operation.
 namespace Fpu
 namespace Pack
 
+/-- Value of a packed encoding as a natural number. -/
 theorem pack_toNat (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     (m : BitVec f.mBits) :
     (f.pack s e m).toNat =
@@ -77,17 +78,20 @@ theorem pack_toNat (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
   unfold Format.pack
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt hbound']
 
+/-- The mantissa field is a right shift followed by truncation. -/
 theorem manField_toNat_eq (f : Format) (x : BitVec f.width) :
     (f.manField x).toNat = x.toNat >>> f.pad % 2 ^ f.mBits := by
   unfold Format.manField
   rw [BitVec.extractLsb'_toNat]
 
+/-- The exponent field is a right shift followed by truncation. -/
 theorem expField_toNat_eq (f : Format) (x : BitVec f.width) :
     (f.expField x).toNat =
       x.toNat >>> (f.mBits + f.pad) % 2 ^ f.eBits := by
   unfold Format.expField
   rw [BitVec.extractLsb'_toNat]
 
+/-- Factor the padding shift out of a packed value. -/
 theorem pack_sum_factor (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     (m : BitVec f.mBits) :
     s.toNat * 2 ^ (f.eBits + f.mBits + f.pad) +
@@ -104,6 +108,7 @@ theorem pack_sum_factor (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
   rw [h1, h2]
   rw [Nat.add_mul, Nat.add_mul]
 
+/-- Extracting the mantissa after packing recovers the input mantissa. -/
 theorem manField_pack (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     (m : BitVec f.mBits) :
     (f.manField (f.pack s e m)).toNat = m.toNat := by
@@ -119,6 +124,7 @@ theorem manField_pack (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     ac_rfl
   rw [h1, h2, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt m.isLt]
 
+/-- Extracting the exponent after packing recovers the input exponent. -/
 theorem expField_pack (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     (m : BitVec f.mBits) :
     (f.expField (f.pack s e m)).toNat = e.toNat := by
@@ -145,23 +151,25 @@ theorem expField_pack (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     omega
   rw [hY, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt e.isLt]
 
+/-- Packing then extracting the mantissa is the identity. -/
 theorem manField_pack_eq (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     (m : BitVec f.mBits) :
     f.manField (f.pack s e m) = m := by
   apply BitVec.toNat_inj.mp
   rw [manField_pack]
 
+/-- Packing then extracting the exponent is the identity. -/
 theorem expField_pack_eq (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
     (m : BitVec f.mBits) :
     f.expField (f.pack s e m) = e := by
   apply BitVec.toNat_inj.mp
   rw [expField_pack]
 
+/-- Extracting the low bits is truncation to the requested width. -/
 theorem extractLsb'_zero_eq_setWidth {w v : Nat} (x : BitVec w) :
     x.extractLsb' 0 v = BitVec.setWidth v x := by
   apply BitVec.toNat_inj.mp
   rw [BitVec.extractLsb'_toNat, Nat.shiftRight_zero, BitVec.toNat_setWidth]
-
 
 end Pack
 end Fpu

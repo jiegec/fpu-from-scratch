@@ -256,8 +256,6 @@ theorem FDivV6.initialRem_bounds (f : Format) (hf : f.Valid)
     simp
     exact hAB
 
-
-
 /-- The first encoded fractional digit is `+1`, so the accumulator has its
 leading bit set. -/
 theorem FDivV6.digitX_ge (f : Format) (hf : f.Valid)
@@ -533,7 +531,6 @@ theorem FDivV6.step2_eq (f : Format) (hf : f.Valid)
   rw [show N = f.mBits + 2 from rfl]
   exact ⟨rfl, rfl⟩
 
-
 /-- The V6 quotient word equals the restoring quotient word. -/
 theorem FDivV6.word_eq_quotient (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
@@ -660,7 +657,6 @@ theorem FDivV6.oldStickyBit_eq_v3 (f : Format) (hf : f.Valid)
       rw [Nat.pow_succ]
       ac_rfl
     rw [hpow, ← Nat.mul_mod_mod 2 (A * 2 ^ (f.mBits + 1)) B]
-
 
 /-- V6 exponent normalization agrees with the restoring implementation. -/
 theorem FDivV6.expAdj_eq_v3 (f : Format) (hf : f.Valid)

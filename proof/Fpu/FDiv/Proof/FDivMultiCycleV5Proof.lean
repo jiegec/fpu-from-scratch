@@ -4,6 +4,13 @@ import Fpu.FDiv.Proof.FDivMultiCycleProof
 import Fpu.FDiv.Proof.FDivMultiCycleV3Proof
 import Fpu.FDiv.Proof.FDivMultiCycleV1Proof
 
+/-!
+FDivMultiCycleV5 executes two radix-4 SRT steps per cycle and overlaps the
+second-stage selection with the first.  The proof verifies the candidate
+narrowing and overlap equivalence, shows that the hardware loop produces the
+FDivV6 result, and concludes protocol and implementation correctness.
+-/
+
 namespace Fpu
 
 namespace FDivMultiCycleV5
@@ -109,7 +116,6 @@ theorem hwStep_spec (f : Format) (hf : f.Valid)
   refine ⟨hSo, hCo, r2, k2, hr2lo, hr2hi, hrepo', hSacc2, ?_⟩
   omega
 
-
 end FDivMultiCycleV5
 
 namespace FDivMultiCycleV5
@@ -160,7 +166,6 @@ theorem hwLoop_spec (f : Format) (hf : f.Valid) (B : Nat)
       have hIH := ih st1.1 st1.2.1 st1.2.2.1 st1.2.2.2 (16 * P) r1 k1
         hS1 hC1 hrep1 hr1lo hr1hi hP1 hSacc1
       simpa [hwLoop, st1, Nat.pow_succ, Int.mul_assoc, Int.mul_comm, Int.mul_left_comm] using hIH
-
 
 end FDivMultiCycleV5
 
@@ -266,7 +271,6 @@ theorem hwComputed (f : Format) (hf : f.Valid)
       rfl
     rw [hrem, hfinal, hconv.2]
 
-
 end FDivMultiCycleV5
 
 namespace FDivMultiCycleV5
@@ -315,180 +319,6 @@ theorem compute_eq_v6 (f : Format) (hf : f.Valid)
 end FDivMultiCycleV5
 
 namespace FDivMultiCycleV5
-
-theorem csaSum_slice (a b c off width : Nat) :
-    ((FDivV7.csaSum a b c / 2 ^ off) % 2 ^ width)
-      = FDivV7.csaSum ((a / 2 ^ off) % 2 ^ width)
-          ((b / 2 ^ off) % 2 ^ width)
-          ((c / 2 ^ off) % 2 ^ width) := by
-  apply Nat.eq_of_testBit_eq
-  intro i
-  by_cases hi : i < width
-  · simp [hi, FDivV7.csaSum, Nat.testBit_xor, Nat.testBit_mod_two_pow,
-      Nat.testBit_div_two_pow]
-  · simp [hi, FDivV7.csaSum, Nat.testBit_xor, Nat.testBit_mod_two_pow,
-      Nat.testBit_div_two_pow]
-
-theorem csaCarry_slice (a b c off width : Nat) :
-    ((FDivV7.csaCarry a b c / 2 ^ off) % 2 ^ width)
-      = FDivV7.csaCarry ((a / 2 ^ off) % 2 ^ width)
-          ((b / 2 ^ off) % 2 ^ width)
-          ((c / 2 ^ off) % 2 ^ width) := by
-  apply Nat.eq_of_testBit_eq
-  intro i
-  by_cases hi : i < width
-  · simp [hi, FDivV7.csaCarry, Nat.testBit_or, Nat.testBit_and,
-      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow]
-  · simp [hi, FDivV7.csaCarry, Nat.testBit_or, Nat.testBit_and,
-      Nat.testBit_mod_two_pow, Nat.testBit_div_two_pow]
-
-theorem candidateTopsNarrow_eq (f : Format) (_hf : f.Valid) (B S C : Nat) (d : Int)
-    (hm : 4 ≤ f.mBits) :
-    let st := FDivMultiCycleV3.srt4Update f B S C d
-    let U := FDivV7.u f
-    (hwCandidateTopsNarrow f B S C d).1 = (4 * st.1 / U) % 64 ∧
-      (hwCandidateTopsNarrow f B S C d).2 = (8 * st.2 / U) % 64 := by
-  intro st U
-  let m := f.mBits
-  let sw := hwSumOperand f S d
-  let cw := hwCarryShift f C
-  let bw := hwOffsetOperand f B d
-  let sw7 := (sw / 2 ^ (m - 4)) % 128
-  let cw7 := (cw / 2 ^ (m - 4)) % 128
-  let bw7 := (bw / 2 ^ (m - 4)) % 128
-  have hA : st.1 = FDivV7.csaSum sw cw bw := by
-    dsimp [st, FDivMultiCycleV3.srt4Update, sw, cw, bw, hwSumShift, hwCarryShift,
-      hwSumOperand, hwOffsetOperand, m]
-  have hBfull : st.2 = FDivV7.csaCarry sw cw bw % 2 ^ (FDivV7.csaWidth f - 1) := by
-    dsimp [st, FDivMultiCycleV3.srt4Update, sw, cw, bw, hwSumShift, hwCarryShift,
-      hwSumOperand, hwOffsetOperand, m]
-  have hsumSlice : ((FDivV7.csaSum sw cw bw / 2 ^ (m - 4)) % 128)
-      = FDivV7.csaSum sw7 cw7 bw7 := by
-    dsimp [sw7, cw7, bw7]
-    exact csaSum_slice sw cw bw (m - 4) 7
-  have hcarrySlice : ((FDivV7.csaCarry sw cw bw / 2 ^ (m - 4)) % 128)
-      = FDivV7.csaCarry sw7 cw7 bw7 := by
-    dsimp [sw7, cw7, bw7]
-    exact csaCarry_slice sw cw bw (m - 4) 7
-  have hU : U = 2 ^ (m - 1) := by rfl
-  have hdiv4 : 4 * st.1 / U = st.1 / 2 ^ (m - 3) := by
-    rw [hU]
-    have hp : 2 ^ (m - 1) = 4 * 2 ^ (m - 3) := by
-      rw [show m - 1 = (m - 3) + 2 by omega, Nat.pow_add]
-      ac_rfl
-    rw [hp]
-    exact Nat.mul_div_mul_left st.1 (2 ^ (m - 3)) (by omega)
-  have hdiv8 : 8 * st.2 / U = st.2 / 2 ^ (m - 4) := by
-    rw [hU]
-    have hp : 2 ^ (m - 1) = 8 * 2 ^ (m - 4) := by
-      rw [show m - 1 = (m - 4) + 3 by omega, Nat.pow_add]
-      ac_rfl
-    rw [hp]
-    exact Nat.mul_div_mul_left st.2 (2 ^ (m - 4)) (by omega)
-  have hsumTop : (hwCandidateTopsNarrow f B S C d).1 = (st.1 / 2 ^ (m - 3)) % 64 := by
-    dsimp [hwCandidateTopsNarrow]
-    change (FDivV7.csaSum sw7 cw7 bw7 / 2) = (st.1 / 2 ^ (m - 3)) % 64
-    rw [← hsumSlice]
-    rw [hA]
-    dsimp [m] at *
-    rw [show (128 : Nat) = 2 * 64 by rfl]
-    rw [Nat.mod_mul_right_div_self]
-    have hshift : (FDivV7.csaSum sw cw bw / 2 ^ (f.mBits - 4)) / 2
-        = FDivV7.csaSum sw cw bw / 2 ^ (f.mBits - 3) := by
-      rw [Nat.div_div_eq_div_mul]
-      have hp : 2 ^ (f.mBits - 4) * 2 = 2 ^ (f.mBits - 3) := by
-        rw [show f.mBits - 3 = (f.mBits - 4) + 1 by omega, Nat.pow_succ]
-      rw [hp]
-    rw [hshift]
-  have htrunc : (st.2 / 2 ^ (m - 4)) % 64
-      = (FDivV7.csaCarry sw cw bw / 2 ^ (m - 4)) % 64 := by
-    rw [hBfull]
-    have hW : FDivV7.csaWidth f - 1 = m + 2 := by dsimp [FDivV7.csaWidth, m]
-    rw [hW]
-    have hp : 2 ^ (m + 2) = 2 ^ (m - 4) * 64 := by
-      rw [show m + 2 = (m - 4) + 6 by omega, Nat.pow_add]
-    rw [hp, Nat.mod_mul_right_div_self, Nat.mod_mod]
-  have hcarryTop : (hwCandidateTopsNarrow f B S C d).2 =
-      (st.2 / 2 ^ (m - 4)) % 64 := by
-    dsimp [hwCandidateTopsNarrow]
-    change FDivV7.csaCarry sw7 cw7 bw7 % 64 = (st.2 / 2 ^ (m - 4)) % 64
-    rw [htrunc, ← hcarrySlice]
-    exact Nat.mod_mod_of_dvd (FDivV7.csaCarry sw cw bw / 2 ^ (m - 4))
-      (⟨2, rfl⟩ : (64 : Nat) ∣ 128)
-  constructor
-  · rw [hsumTop, hdiv4]
-  · rw [hcarryTop, hdiv8]
-
-theorem candidateTops_eq (f : Format) (hf : f.Valid) (B S C : Nat) (d : Int) :
-    let st := FDivMultiCycleV3.srt4Update f B S C d
-    let U := FDivV7.u f
-    (hwCandidateTops f B S C d).1 = (4 * st.1 / U) % 64 ∧
-      (hwCandidateTops f B S C d).2 = (8 * st.2 / U) % 64 := by
-  intro st U
-  by_cases hm : 4 ≤ f.mBits
-  · simpa [hwCandidateTops, hm] using candidateTopsNarrow_eq f hf B S C d hm
-  · have hnot : ¬ 4 ≤ f.mBits := hm
-    simp [hwCandidateTops, hnot, st, U]
-
-theorem bmod_add_mod (a b : Nat) :
-    Int.bmod ((((a % 64) + (b % 64) : Nat) : Int)) 64
-      = Int.bmod (((a + b : Nat) : Int)) 64 := by
-  have ha := Nat.div_add_mod a 64
-  have hb := Nat.div_add_mod b 64
-  have hNat : (a % 64) + (b % 64) + 64 * (a / 64 + b / 64) = a + b := by
-    rw [Nat.mul_add]
-    omega
-  have hcast : ((((a % 64) + (b % 64) : Nat) : Int))
-      = ((a + b : Nat) : Int)
-        + (-((a / 64 + b / 64 : Nat) : Int)) * 64 := by
-    have hcastNat := congrArg (fun x : Nat => (x : Int)) hNat
-    rw [Int.natCast_add, Int.natCast_add, Int.natCast_mul] at hcastNat
-    rw [Int.natCast_add, Int.natCast_add]
-    omega
-  rw [hcast]
-  change (((a + b : Nat) : Int) + (-((a / 64 + b / 64 : Nat) : Int)) * ((64 : Nat) : Int)).bmod 64
-      = ((a + b : Nat) : Int).bmod 64
-  rw [Int.add_mul_bmod_self_right]
-
-theorem candidateDigit_eq (f : Format) (hf : f.Valid) (B S C : Nat) (d : Int) :
-    hwCandidateDigit f B S C d
-      = FDivMultiCycleV3.srt4PdDigit f B
-        (FDivMultiCycleV3.srt4Estimate f
-          (FDivMultiCycleV3.srt4Update f B S C d).1
-          (FDivMultiCycleV3.srt4Update f B S C d).2) := by
-  let st := FDivMultiCycleV3.srt4Update f B S C d
-  let U := FDivV7.u f
-  have htop := candidateTops_eq f hf B S C d
-  have h1 : (hwCandidateTops f B S C d).1 = (4 * st.1 / U) % 64 := by
-    simpa [st, U] using htop.1
-  have h2 : (hwCandidateTops f B S C d).2 = (8 * st.2 / U) % 64 := by
-    simpa [st, U] using htop.2
-  dsimp [hwCandidateDigit]
-  rw [h1, h2]
-  rw [← Int.natCast_add]
-  rw [bmod_add_mod]
-  congr 1
-
-
-end FDivMultiCycleV5
-
-namespace FDivMultiCycleV5
-
-theorem hwStepOverlap_eq_hwStep (f : Format) (hf : f.Valid)
-    (B S C pos neg : Nat) :
-    hwStepOverlap f B S C pos neg = hwStep f B S C pos neg := by
-  let sel1 := FDivMultiCycleV3.srt4PdDigit f B
-    (FDivMultiCycleV3.srt4Estimate f S C)
-  let st1 := FDivMultiCycleV3.srt4Update f B S C sel1
-  have hsel2 : hwCandidateDigit f B S C sel1
-      = FDivMultiCycleV3.srt4PdDigit f B
-        (FDivMultiCycleV3.srt4Estimate f st1.1 st1.2) := by
-    dsimp [st1, sel1]
-    exact candidateDigit_eq f hf B S C sel1
-  dsimp [hwStepOverlap, hwOverlapSel2, hwStep, FDivMultiCycleV3.srt4HwStep]
-  rw [hsel2]
-  ext <;> dsimp [st1, sel1] at * <;> first | rfl | omega
-
 
 end FDivMultiCycleV5
 

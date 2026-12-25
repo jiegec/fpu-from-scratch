@@ -29,7 +29,6 @@ Steps 1-2 reuse the `FMulV6` helpers.  The V7 changes are in steps 3-4:
 
 namespace Fpu
 
-
 -- Steps 1-2 are shared with `FMulV6`.
 
 /-! ## step 3: shift, normalize, and compute subnormal/right-shift in parallel -/

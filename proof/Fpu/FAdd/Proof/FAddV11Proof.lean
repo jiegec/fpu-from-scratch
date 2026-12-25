@@ -2,7 +2,19 @@ import Fpu.FAdd.Impl.FAddV11
 import Fpu.FAdd.Spec.FAddV11Spec
 import Fpu.FAdd.Proof.FAddV10Proof
 
+/-!
+# FAddV11 correctness proof
+
+FAddV11 rounds the far and close paths by injecting mode-dependent constants
+and truncating.  The proof first establishes the injection arithmetic, then
+shows that the selected far-path candidate has its hidden bit set, and finally
+reduces the far and close paths to V10 so that V10's correctness theorem
+applies.
+-/
+
 namespace Fpu
+
+/-! ### Rounding-injection arithmetic -/
 
 private theorem FAddV11.zeroExtend_toNat {w v : Nat} (x : BitVec w) (h : w ≤ v) :
     (BitVec.zeroExtend v x).toNat = x.toNat := by
@@ -168,7 +180,6 @@ private theorem FAddV11.low_ge1_decide {m : Nat} (man : BitVec (m + 4)) :
     cases h0 : man.getLsbD 0 <;>
     rw [hlow, h2, h1, h0] <;> decide
 
-
 private theorem FAddV11.decide_congr {p q : Prop} [Decidable p] [Decidable q]
     (h : p ↔ q) : decide p = decide q := by
   by_cases hp : p
@@ -304,7 +315,7 @@ private theorem FAddV11.two_pow_sub_one_mod_two {m : Nat} (hm : 1 ≤ m) :
   have hsub : 2 ^ m - 1 = 1 + 2 * (2 ^ (m - 1) - 1) := by omega
   rw [hsub, Nat.add_mul_mod_self_left]
 
-theorem FAddV11.clearLsb_add_one_eq {m : Nat} (hm : 1 ≤ m) (x : BitVec m) :
+private theorem FAddV11.clearLsb_add_one_eq {m : Nat} (hm : 1 ≤ m) (x : BitVec m) :
     FAddV11.clearLsb (x + BitVec.ofNat m 1) =
       x + BitVec.ofNat m (if x.getLsbD 0 then 1 else 0) := by
   let y := x + BitVec.ofNat m 1
@@ -598,11 +609,6 @@ private theorem FAddV11.man_toNat_decomp (m : Nat) (man : BitVec (m + 4)) :
   · rw [ite_eq_right ht]
     omega
 
-
-private theorem FAddV11.if_bool_le_one (b : Bool) :
-    (if b then 1 else 0) ≤ 1 := by
-  cases b <;> simp
-
 private theorem FAddV11.decide_and_eq (a b c : Bool) :
     decide (a = true ∧ b = true ∧ c = true) = (a && (b && c)) := by
   cases a <;> cases b <;> cases c <;> decide
@@ -858,6 +864,8 @@ private theorem FAddV11.roundCaseInjection_eq_v10
   refine Prod.ext hRound ?_
   refine Prod.ext hSticky ?_
   exact hOv
+
+/-! ### Far-path candidate selection and lower bounds -/
 
 private theorem FAddV11.case1Man_top (f : Format) (s : FAddV10.Step1 f) :
     (FAddV10.case1Man f s).getLsbD (f.mBits + 3) = FAddV10.case1 f s := by
@@ -1233,7 +1241,7 @@ private theorem FAddV11.case3Man_top_true (f : Format) (hf : f.Valid) (a b : Bit
       exact Nat.le_trans hpow hsmall
   exact farSum_bit_m_minus_one_of_top_bits_false f F hf.2 hlow hbit1 hbitM
 
-
+/-! ### Far-path equality with V10 -/
 
 private theorem FAddV11.step2Far_eq_v10_of_useFar
     (f : Format) (hf : f.Valid) (a b : BitVec f.width)
@@ -1278,9 +1286,9 @@ private theorem FAddV11.step2Far_eq_v10_of_useFar
         dsimp only
         simp [hbothf, hc1f, hc2f, hEq]
 
+/-! ### Close-path normalization and rounding -/
 
-
-theorem expYBiased_toNat_eq (f : Format) (hf : f.Valid)
+private theorem expYBiased_toNat_eq (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
     (FAddV10.step1 f a b).expYBiased.toNat =
       (FAddV9.step1 f a b).expYActual.toInt + f.bias := by
@@ -1338,7 +1346,6 @@ theorem expYBiased_toNat_eq (f : Format) (hf : f.Valid)
       omega
   rw [hbmod] at hInt
   exact_mod_cast hInt
-
 
 private theorem closeExpNormBiased_toInt (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
@@ -1415,8 +1422,7 @@ private theorem closeExpNormBiased_toInt (f : Format) (hf : f.Valid)
     have hpowpos : (0 : Int) ≤ ((2 ^ (W - 1) : Nat) : Int) := Int.natCast_nonneg _
     omega
 
-
-theorem closeOutputSubnormal_eq_v7 (f : Format) (hf : f.Valid)
+private theorem closeOutputSubnormal_eq_v7 (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
     FAddV11.closeOutputSubnormal f (FAddV10.step1 f a b) =
       FAddV7.closeOutputSubnormal f
@@ -1446,7 +1452,6 @@ theorem closeOutputSubnormal_eq_v7 (f : Format) (hf : f.Valid)
   apply decide_eq_decide.mpr
   unfold Format.eMin
   omega
-
 
 private theorem setWidth_sub {v w : Nat} (h : w ≤ v) (X Y : BitVec v) :
     BitVec.setWidth w (X - Y) = BitVec.setWidth w X - BitVec.setWidth w Y := by
@@ -1490,7 +1495,6 @@ private theorem closeResExp_eq_v10_of_finite (f : Format) (hf : f.Valid)
   unfold FAddV11.closeResExp FAddV10.closeResExp
   dsimp only
   rw [hSub, hNorm]
-
 
 private theorem extract_add_one_low {m : Nat} (hm : 1 ≤ m) (x : BitVec (m + 2)) :
     (BitVec.zeroExtend (m + 3) x + BitVec.ofNat (m + 3) 1).extractLsb' 1 m =
@@ -1572,7 +1576,6 @@ private theorem extract_add_one_low {m : Nat} (hm : 1 ≤ m) (x : BitVec (m + 2)
       omega
     rw [h1]
 
-
 private theorem extract_zeroExtend_one {m : Nat} (x : BitVec (m + 2)) :
     (BitVec.zeroExtend (m + 3) x).extractLsb' 1 m = x.extractLsb' 1 m := by
   apply BitVec.eq_of_toNat_eq
@@ -1598,8 +1601,7 @@ private theorem getElem_zero_add_one {m : Nat} (x : BitVec (m + 3)) :
     BitVec.getLsbD_eq_getElem (by omega : 0 < m + 3)] at h
   exact h
 
-
-theorem close_topMan_eq (m : Nat) (hm : 1 ≤ m) (x : BitVec (m + 2))
+private theorem close_topMan_eq (m : Nat) (hm : 1 ≤ m) (x : BitVec (m + 2))
     (rm : RoundingMode) (sign : Bool) :
     (let inj :=
       match rm with
@@ -1627,9 +1629,7 @@ theorem close_topMan_eq (m : Nat) (hm : 1 ≤ m) (x : BitVec (m + 2))
   all_goals
     by_cases h1 : x[1] = true <;> simp [h1]
 
-
-
-theorem closeLeftShift_eq_expYBiased_sub_one (f : Format) (hf : f.Valid)
+private theorem closeLeftShift_eq_expYBiased_sub_one (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
     (FAddV10.step1 f a b).expYBiased.toNat - 1 =
       FAddV3.closeLeftShift f
@@ -1678,7 +1678,7 @@ theorem closeLeftShift_eq_expYBiased_sub_one (f : Format) (hf : f.Valid)
     omega
   exact_mod_cast hInt
 
-theorem shift_extract_eq_ofNat {m : Nat} (A : BitVec (m + 2)) (shift : Nat) :
+private theorem shift_extract_eq_ofNat {m : Nat} (A : BitVec (m + 2)) (shift : Nat) :
     (A <<< shift).extractLsb' 0 m =
       BitVec.ofNat m ((A.toNat <<< shift) % 2 ^ m) := by
   apply BitVec.eq_of_toNat_eq
@@ -1686,8 +1686,6 @@ theorem shift_extract_eq_ofNat {m : Nat} (A : BitVec (m + 2)) (shift : Nat) :
     BitVec.toNat_ofNat]
   rw [Nat.mod_mod_of_dvd _ (Nat.pow_dvd_pow 2 (by omega : m ≤ m + 2)),
     Nat.mod_mod]
-
-
 
 private theorem closeResMan_eq_v7 (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -1759,7 +1757,7 @@ private theorem closeResMan_eq_v7 (f : Format) (hf : f.Valid)
           (FAddV7.closeLeadingZeros f
             (FAddV10.toV9Step1 f (FAddV10.step1 f a b)))
 
-
+/-! ### Final assembly -/
 
 private theorem FAddV11.step2Close_eq_v10_of_finite
     (f : Format) (hf : f.Valid) (a b : BitVec f.width)
@@ -1772,8 +1770,6 @@ private theorem FAddV11.step2Close_eq_v10_of_finite
   dsimp only
   rw [closeResMan_eq_v7 f hf a b ha hb rm,
     closeResExp_eq_v10_of_finite f hf a b ha hb rm]
-
-
 
 private theorem FAddV11.step3_eq_v10_of_finite
     (f : Format) (hf : f.Valid) (a b : BitVec f.width)
@@ -1800,8 +1796,6 @@ private theorem FAddV11.step3_eq_v10_of_finite
     simp only [huseF, Bool.false_eq_true, ite_false]
     rw [FAddV11.step2Close_eq_v10_of_finite f hf a b ha hb rm]
 
-
-
 private theorem FAddV11.eq_v10_of_finite
     (f : Format) (hf : f.Valid) (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -1811,8 +1805,6 @@ private theorem FAddV11.eq_v10_of_finite
   dsimp only
   unfold FAddV11.step4 FAddV11.step1
   rw [FAddV11.step3_eq_v10_of_finite f hf a b ha hb rm]
-
-
 
 private theorem FAddV11.eq_v10_of_special
     (f : Format) (a b : BitVec f.width)
@@ -1834,8 +1826,7 @@ private theorem FAddV11.eq_v10_of_special
   have hR := FAddV10.step4_eq_v9_of_special f a b rm stR st9 hNotFin
   exact hL.trans hR.symm
 
-
-
+/-- FAddV11 computes the same result and flags as FAddV10. -/
 theorem FAddV11_eq_FAddV10 (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode) :
     FAddV11 f a b rm tm = FAddV10 f a b rm tm := by
@@ -1843,12 +1834,12 @@ theorem FAddV11_eq_FAddV10 (f : Format) (hf : f.Valid)
   · exact FAddV11.eq_v10_of_finite f hf a b hFin.1 hFin.2 rm tm
   · exact FAddV11.eq_v10_of_special f a b hFin rm tm
 
+/-- FAddV11 satisfies the V11 specification inherited from V10. -/
 theorem FAddV11_correct : FAddV11_correct_statement := by
   unfold FAddV11_correct_statement
   intro f hf a b rm tm
   rw [FAddV11_eq_FAddV10 f hf a b rm tm]
   change FAddV10 f a b rm tm = FAddV10.spec f a b rm
   exact FAddV10_correct f hf a b rm tm
-
 
 end Fpu

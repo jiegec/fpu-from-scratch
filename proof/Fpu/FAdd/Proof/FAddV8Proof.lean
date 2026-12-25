@@ -21,11 +21,6 @@ private theorem zeroExtend_toNat_eq_v8 {w v : Nat} (h : w ≤ v) (x : BitVec w) 
   apply Nat.mod_eq_of_lt
   exact Nat.lt_of_lt_of_le x.isLt (Nat.pow_le_pow_right (by omega) h)
 
-theorem FAddV8.farManXPad_toNat (f : Format) (s : FAddV8.Step1 f) :
-    (FAddV8.farManXPad f s).toNat = s.manXActual.toNat := by
-  unfold FAddV8.farManXPad
-  exact zeroExtend_toNat_eq_v8 (by omega) s.manXActual
-
 theorem FAddV8.farManYPad_toNat (f : Format) (s : FAddV8.Step1 f) :
     (FAddV8.farManYPad f s).toNat = s.manYActual.toNat * 4 := by
   unfold FAddV8.farManYPad
@@ -935,7 +930,6 @@ theorem FAddV8.farSum_eq_of_subtract (f : Format) (s : FAddV8.Step1 f)
   unfold FAddV8.farSum FAddV3.farSum FAddV8.farManXPad
   rw [FAddV8.farManYDrop_eq_of_subtract f s hsub]
 
-
 private theorem FAddV3.farGuardBit_pos_ge2 (f : Format)
     (Y : BitVec (f.mBits + 1)) (d : Nat) (hd : 2 ≤ d) :
     FAddV3.farGuardBit f (FAddV3.manYSigned f Y false) d =
@@ -1172,7 +1166,6 @@ private theorem two_comp_summary_qb (Q q b : Nat) (hQ : 0 < Q)
       · apply decide_eq_decide.mpr
         simp [hnrem, hmodQ, hG, hR, hS, hQ, hQne, hb]
         try omega
-
 
 private theorem neg_final_low3 (m H c : Nat) (hc : c < 8)
     (hH : H < 2 ^ (m + 1)) :

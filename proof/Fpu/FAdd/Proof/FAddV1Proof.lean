@@ -228,7 +228,6 @@ theorem FAddV1_core (f : Format) (hf : f.Valid)
     rw [hcf]
     exact ⟨hExpEq, hManEq⟩
 
-
 /-- The aligned sum in natural-number form. -/
 theorem FAddV1.align_toNat (f : Format) (hf : f.Valid)
     (ex ey : BitVec f.eBits) (mx my : BitVec f.mBits)

@@ -9,7 +9,6 @@ Everything here is independent of any particular operation; the lemmas are
 generic over the format parameters.
 -/
 
-
 namespace Fpu
 
 /-- For `w ≥ 1`, `2^w = 2 * 2^(w-1)`. -/
@@ -537,7 +536,6 @@ theorem bitvec_toNat_eq_mod_toInt {w : Nat} (x : BitVec w) :
   have h2 : (BitVec.ofInt w x.toInt).toNat = x.toNat := by rw [h]
   rw [← h2, BitVec.toNat_ofInt]
 
-
 /-- `2^w = 2 * 2^(w-1)` for positive `w`. -/
 theorem pow_two_eq_two_mul_pred (w : Nat) (hw : 1 ≤ w) :
     2 ^ w = 2 * 2 ^ (w - 1) := by
@@ -593,7 +591,6 @@ theorem getLsbD_last_eq_decide_toInt_neg (w : Nat) (hw : 1 ≤ w)
     · intro _; exact hneg
     · intro _; exact hle
 
-
 /-- Zero-extending by at least one bit preserves the unsigned value as a
 nonnegative signed value. -/
 theorem zeroExtend_toInt_of_lt {w v : Nat} (h : w < v) (x : BitVec w) :
@@ -613,7 +610,6 @@ theorem zeroExtend_toInt_of_lt {w v : Nat} (h : w < v) (x : BitVec w) :
     have hlehalf : 2 ^ w ≤ 2 ^ (v - 1) :=
       Nat.pow_le_pow_right (by omega : 0 < 2) (by omega : w ≤ v - 1)
     omega
-
 
 /-- Truncating to a narrower width preserves the signed value when that value
 already lies in the narrower signed range. -/
@@ -664,7 +660,6 @@ theorem toInt_setWidth_eq {w v : Nat} (hv : 1 ≤ v) (hvw : v ≤ w)
     _ = x.toInt.bmod (2 ^ v) := Int.emod_bmod x.toInt (2 ^ v)
     _ = x.toInt := hbmod
 
-
 /-- Reducing a number that lies in one half-step of `h` subtracts `h`. -/
 theorem mod_eq_sub_of_half_le (q h : Nat) (hlo : h ≤ q) (hhi : q < 2 * h) :
     q % h = q - h := by
@@ -673,7 +668,6 @@ theorem mod_eq_sub_of_half_le (q h : Nat) (hlo : h ≤ q) (hhi : q < 2 * h) :
     · simpa using hlo
     · simpa [Nat.mul_comm] using hhi
   rw [Nat.mod_eq_sub, hdiv, Nat.mul_one]
-
 
 theorem Format.isFiniteNonzeroB_eq_true_iff (f : Format) (x : BitVec f.width) :
     f.isFiniteNonzeroB x = true ↔ f.isFiniteNonzero x := by

@@ -89,10 +89,6 @@ def FAddV9.case1 (f : Format) (s : FAddV9.Step1 f) : Bool :=
 def FAddV9.case2 (f : Format) (s : FAddV9.Step1 f) : Bool :=
   decide ((BitVec.extractLsb' (f.mBits + 3) 2 (FAddV9.adderResult f s)).toNat = 1)
 
-/-- Normalization case 3: leading one at or below bit `mBits+2`. -/
-def FAddV9.case3 (f : Format) (s : FAddV9.Step1 f) : Bool :=
-  decide ((BitVec.extractLsb' (f.mBits + 3) 2 (FAddV9.adderResult f s)).toNat = 0)
-
 /-- Case-1 mantissa candidate laid out as
 `[carry, mBits fraction, round, sticky]`. -/
 def FAddV9.case1Man (f : Format) (s : FAddV9.Step1 f) : BitVec (f.mBits + 4) :=

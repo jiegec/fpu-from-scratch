@@ -59,11 +59,6 @@ def FDivV7.wordNat (f : Format) (a b : BitVec f.width) : Nat :=
   Int.toNat (FDivV7.signedWord f a b
     - (if FDivV7.finalRem f a b < 0 then (1 : Int) else 0))
 
-/-- The `(mBits+3)`-bit quotient word. -/
-def FDivV7.word (f : Format) (a b : BitVec f.width) :
-    BitVec (f.mBits + 3) :=
-  BitVec.ofNat (f.mBits + 3) (FDivV7.wordNat f a b)
-
 /-- Whether the final residual is nonzero after the final borrow
 correction. -/
 def FDivV7.remainderNonZero (f : Format) (a b : BitVec f.width) : Bool :=
@@ -345,7 +340,6 @@ def FDivV7.hwModel (f : Format) (a b : BitVec f.width) (rm : RoundingMode)
     (tm : TininessMode) : BitVec f.width × Flags :=
   (FDivV4.select f a b rm (FDivV7.finiteResult f a b rm),
     FDivV7.flags f a b rm tm)
-
 
 /-- Model of FDivV7.  The quotient and remainder status are produced by the
 actual radix-2 CSA/SRT datapath; the remaining stages are shared with FDivV6. -/

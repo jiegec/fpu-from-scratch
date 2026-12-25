@@ -98,12 +98,6 @@ open Fpu
 open FloatLib.Floats
 open FloatLib.Floats.Formats.BinaryInterchange
 
-/-- The FloatLib format has the same width as the Fpu format when there is no padding. -/
-theorem bitWidth_eq (f : Format) (hpad : f.pad = 0) (hf : f.Valid) :
-    (toFloatFormat f hf).bitWidth = f.width := by
-  unfold toFloatFormat FloatFormat.ieee FloatFormat.bitWidth Format.width
-  simp [hpad]
-
 /-- Sign bits agree under the field mapping. -/
 theorem signBit_toModel (f : Format) (hf : f.Valid) (x : BitVec f.width) :
     Model.signBit (toModel f hf x) = (f.signField x).getLsbD 0 := by
@@ -935,8 +929,6 @@ theorem isIEEE_toFloatFormat (f : Format) (hf : f.Valid) :
     (toFloatFormat f hf).isIEEE = true := by
   simp [toFloatFormat]
 
-
-
 theorem inf_toNat_pad0 (f : Format) (_hf : f.Valid) (hpad : f.pad = 0) (sign : Bool) :
     (FAddV4.inf f sign).toNat =
       (if sign then 2 ^ (f.eBits + f.mBits) else 0) +
@@ -1008,8 +1000,6 @@ theorem maxFiniteModel_toNat (f : Format) (hf : f.Valid) (sign : Bool) :
     (FloatFormat.maxFiniteFracField_lt_two_pow _)]
   simp [signPos_toFloatFormat, fracWidth_toFloatFormat, maxFiniteExpField_toFloatFormat,
     maxFiniteFracField_toFloatFormat]
-
-
 
 theorem overflowResult_eq_if (f : Format) (sign : Bool) (rm : Fpu.RoundingMode) :
     FAddV4.overflowResult f sign rm =
@@ -2120,15 +2110,6 @@ theorem resultAgrees_impl (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
         (mode := toIEEEMode rm) (status := true)).value := by
   rw [FAddV5_correct f hf a b rm tm]
   exact resultAgrees_all_status f hf hpad a b rm
-
-theorem isInf_eq_false_of_isNaN (f : Format) (_hf : f.Valid) (x : BitVec f.width)
-    (h : f.isNaN x = true) : f.isInf x = false := by
-  unfold Format.isNaN at h
-  simp [Bool.and_eq_true] at h
-  have he : (f.expField x).toNat = 2 ^ f.eBits - 1 := h.1
-  have hm : (f.manField x).toNat ≠ 0 := by simpa using h.2
-  unfold Format.isInf
-  simp [he, hm]
 
 theorem isNaN_eq_false_of_isInf (f : Format) (_hf : f.Valid) (x : BitVec f.width)
     (h : f.isInf x = true) : f.isNaN x = false := by
@@ -3568,8 +3549,6 @@ theorem roundExp_RUP_false_gt_iff (f : Format) (hf : f.Valid) (V : Nat) :
       · intro h; exact hVgtMid
       · intro h; exact hround_gt
 
-
-
 theorem roundExp_RDN_true_gt_iff (f : Format) (hf : f.Valid) (V : Nat) :
     FAddV3.roundExp f V true .RDN > 2 ^ f.eBits - 2 ↔
       (2 ^ (f.mBits + 1) - 1) * 2 ^ (2 ^ f.eBits - 3) < V := by
@@ -3674,8 +3653,6 @@ theorem roundExp_RDN_true_gt_iff (f : Format) (hf : f.Valid) (V : Nat) :
       constructor
       · intro h; exact hVgtMid
       · intro h; exact hround_gt
-
-
 
 theorem roundIncrement_RUP_true_eq_RTZ (q r u : Nat) :
     FAddV3.roundIncrement .RUP true q r u = FAddV3.roundIncrement .RTZ true q r u := by

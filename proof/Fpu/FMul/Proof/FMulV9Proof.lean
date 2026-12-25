@@ -275,16 +275,6 @@ private theorem expABiased_toNat_bounds (f : Format) (hf : f.Valid)
     simp only [he, ite_false]
     omega
 
-private theorem expABiased_toInt_le_two_bias (f : Format) (hf : f.Valid)
-    (x : BitVec f.width) (hx : f.isFiniteNonzero x) :
-    ((FMulV9.expABiasedOf f x).toNat : Int) ≤ 2 * (f.bias : Int) := by
-  exact_mod_cast (expABiased_toNat_bounds f hf x hx).2
-
-private theorem expABiased_toInt_ge_one (f : Format) (hf : f.Valid)
-    (x : BitVec f.width) (hx : f.isFiniteNonzero x) :
-    (1 : Int) ≤ ((FMulV9.expABiasedOf f x).toNat : Int) := by
-  exact_mod_cast (expABiased_toNat_bounds f hf x hx).1
-
 private theorem expMulOf_toInt_formula (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
@@ -779,17 +769,6 @@ private theorem manBActual_lt_two_pow (f : Format) (x : BitVec f.width) :
     (FMulV9.manBActualOf f x).toNat < 2 ^ (f.mBits + 1) := by
   have := (FMulV9.manBActualOf f x).isLt
   exact this
-
-private theorem isSub_normal_eq_false (f : Format) (x : BitVec f.width)
-    (hx : f.isFiniteNonzero x)
-    (h : FMulV9.isSubnormalA f x = false) :
-    (f.expField x).toNat = 0 → False := by
-  intro he
-  have hsub : FMulV9.isSubnormalA f x = true := by
-    have h6 : FMulV6.isSubnormalA f x = true := (finite_exp_zero_iff f x hx).mp he
-    simpa [isSubnormalA_eq_v6] using h6
-  rw [h] at hsub
-  exact Bool.noConfusion hsub
 
 private theorem manAActual_subnormal_lt (f : Format) (x : BitVec f.width)
     (hx : FMulV9.isSubnormalA f x = true) :
@@ -3969,61 +3948,6 @@ private theorem subnormal_facts_v9 (f : Format) (x : BitVec f.width)
       decide ((f.manField x).toNat ≠ 0) = true := by simpa using h
   exact ⟨by simpa using hd.1, by simpa using hd.2⟩
 
-private theorem both_subnormal_ml_lt (f : Format) (_hf : f.Valid)
-    (_hm : f.mBits + 2 ≤ f.bias)
-    (a b : BitVec f.width)
-    (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
-    (hA : FMulV9.isSubnormalA f a = true)
-    (hB : FMulV9.isSubnormalB f b = true) :
-    (FMulV6.mulLeftShiftedOf f a b).toNat < 2 ^ (2 * f.mBits + 1) := by
-  have hmls := manLeftShift_when_A_subnormal f a b hA
-  let s := FMulV9.manLeftShiftOf f a b
-  have hs : s = FMulV3.manLeftShiftOf f (f.manField a) := by
-    dsimp [s]; exact hmls
-  have hsle : s ≤ f.mBits := by dsimp [s]; exact manLeftShiftOf_le_v9' f a b
-  have hAact : (FMulV9.manAActualOf f a).toNat < 2 ^ (f.mBits - s + 1) := by
-    rw [hs]
-    simpa using manAActual_subnormal_lt f a hA
-  have hBact : (FMulV9.manBActualOf f b).toNat < 2 ^ f.mBits := by
-    rw [manBActual_toNat_formula]
-    have hBe : (f.expField b).toNat = 0 := by
-      have h := hB
-      unfold FMulV9.isSubnormalB FMulV3.isSubnormalField at h
-      have hd : decide ((f.expField b).toNat = 0) = true ∧
-          decide ((f.manField b).toNat ≠ 0) = true := by simpa using h
-      simpa using hd.1
-    simp [hBe, manField_toNat_lt f b]
-  have hmul : FMulV9.mulOf f a b =
-      FMulV3.mulOf f (FMulV9.manAActualOf f a) (FMulV9.manBActualOf f b) := rfl
-  have hmulToNat : (FMulV9.mulOf f a b).toNat =
-      (FMulV9.manAActualOf f a).toNat * (FMulV9.manBActualOf f b).toNat := by
-    rw [hmul, FMulV3.mulOf_toNat]
-  have hmulLt : (FMulV9.mulOf f a b).toNat < 2 ^ (2 * f.mBits - s + 1) := by
-    rw [hmulToNat]
-    have hprod := Nat.mul_lt_mul'' hAact hBact
-    have hpow : 2 ^ (f.mBits - s + 1) * 2 ^ f.mBits =
-        2 ^ (2 * f.mBits - s + 1) := by
-      rw [← Nat.pow_add]; congr 1; omega
-    rwa [hpow] at hprod
-  have hml : FMulV6.mulLeftShiftedOf f a b =
-      BitVec.shiftLeft (FMulV9.mulOf f a b) s := by
-    dsimp [s]
-    rw [mulAdjusted_eq_shift f a b ha hb, mul_eq_v6 f a b ha hb]
-  rw [hml]
-  rw [BitVec.shiftLeft_eq, BitVec.toNat_shiftLeft, Nat.shiftLeft_eq]
-  have hbound : (FMulV9.mulOf f a b).toNat * 2 ^ s < 2 ^ (2 * f.mBits + 2) := by
-    have hpow : 2 ^ (2 * f.mBits - s + 1) * 2 ^ s = 2 ^ (2 * f.mBits + 1) := by
-      rw [← Nat.pow_add]; congr 1; omega
-    have := Nat.mul_lt_mul_of_pos_right hmulLt (Nat.two_pow_pos s)
-    rw [hpow] at this
-    exact Nat.lt_of_lt_of_le this (Nat.pow_le_pow_right (by decide) (by omega))
-  rw [Nat.mod_eq_of_lt hbound]
-  have hle : 2 ^ (2 * f.mBits - s + 1) * 2 ^ s = 2 ^ (2 * f.mBits + 1) := by
-    rw [← Nat.pow_add]; congr 1; omega
-  have := Nat.mul_lt_mul_of_pos_right hmulLt (Nat.two_pow_pos s)
-  rw [hle] at this
-  exact this
-
 private theorem both_subnormal_v9_fields (f : Format) (hf : f.Valid)
     (hm : f.mBits + 2 ≤ f.bias)
     (a b : BitVec f.width)
@@ -4693,12 +4617,6 @@ private theorem both_subnormal_finiteFlags_eq (f : Format) (hf : f.Valid)
   cases tm with
   | before => simp [hzA, hzB, hiA, hiB, hsnA, hsnB]; rw [Bool.and_comm]
   | after => simp [hzA, hzB, hiA, hiB, hsnA, hsnB]
-
-private theorem isSNaN_imp_isNaN (f : Format) (x : BitVec f.width)
-    (h : f.isSNaN x = true) : f.isNaN x = true := by
-  have h' := h
-  simp only [Format.isSNaN, Bool.and_eq_true] at h'
-  exact h'.1
 
 private theorem isZero_not_isNaN (f : Format) (hf : f.Valid) (x : BitVec f.width)
     (h : f.isZero x = true) : f.isNaN x = false := by

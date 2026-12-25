@@ -201,7 +201,6 @@ theorem FAddV4.roundCarry_iff (f : Format) (hf : f.Valid)
   change carryAfterPlus = true ↔ q' = 2 ^ (f.mBits + 1)
   exact hcarryAfterIff
 
-
 /-- Sign-extending an actual exponent to `eBits+1` preserves its integer value. -/
 theorem FAddV4.wideExp_toInt (f : Format) (hf : f.Valid) (x : BitVec f.eBits) :
     (FAddV4.wideExp f x).toInt = x.toInt := by
@@ -1213,8 +1212,6 @@ theorem FAddV4.close_normal_state_wide (f : Format) (hf : f.Valid)
     simp
   exact ⟨U, 0, q, hsign.symm, hMag.trans hV, hRlt, hq, hexp, hrb, hsb⟩
 
-
-
 theorem FAddV4.roundCarry_false (f : Format) (rm : RoundingMode)
     (u : FAddV3.Unrounded f)
     (hrb : u.roundBit = false) (hsb : u.stickyBit = false) :
@@ -1245,7 +1242,6 @@ theorem FAddV4.wideMinusBias_toInt (f : Format) (hf : f.Valid) :
     omega
   · rw [hpow, hpowE]
     omega
-
 
 theorem FAddV4.close_zero_state_wide (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -1419,20 +1415,6 @@ theorem FAddV4.close_subnormal_state_wide (f : Format) (hf : f.Valid)
     exact FAddV4.wideMinusBias_toInt f hf
   exact ⟨hMagLt, hwexp, hu_round, hu_sticky⟩
 
-
-theorem FAddV4.far_sign_eq (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
-    (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) (rm : RoundingMode) :
-    let s := FAddV3.sortOperands f a b
-    (FAddV4.farWide f s.signX s.subtract s.expX s.manX s.manY s.d).sign =
-      FAddV3.resultSign f a b rm := by
-  intro s
-  have h := FAddV3.far_resultSign_eq f hf a b ha hb hfar rm
-  have h' : FAddV3.resultSign f a b rm = s.signX := by simpa [s] using h
-  dsimp [FAddV4.farWide]
-  unfold FAddV3.far
-  exact h'.symm
-
 theorem FAddV4.magnitudeUnits_lt (f : Format) (hf : f.Valid) (x : BitVec f.width)
     (hx : f.isFiniteNonzero x) :
     FAddV3.magnitudeUnits f x < 2 ^ (f.mBits + 2 ^ f.eBits - 2) := by
@@ -1513,7 +1495,6 @@ theorem FAddV4.resultMagnitude_lt (f : Format) (hf : f.Valid)
     exact Nat.mul_comm _ _
   have hltM : FAddV3.resultMagnitude f a b < 2 * M := Nat.lt_of_le_of_lt hsum hAB
   rwa [hM2] at hltM
-
 
 theorem FAddV4.wideAddOne_toInt_of_range (f : Format) (hf : f.Valid)
     (x : BitVec (f.eBits + 1)) (hlo : f.eMin ≤ x.toInt)
@@ -1611,7 +1592,6 @@ theorem FAddV4.specExp_eq_of_state (f : Format)
   dsimp [FAddV3.roundExp]
   rw [ite_eq_right hVne, ite_eq_right (by omega : ¬ V < 2 ^ f.mBits)]
   rw [hlogsub, hVdiv, hVmod]
-
 
 theorem FAddV4.unrounded_sign_eq (f : Format) (rm : RoundingMode)
     (a b : BitVec f.width) :
@@ -1738,7 +1718,6 @@ theorem FAddV4.finiteResult_eq_of_state (f : Format) (hf : f.Valid)
       have h' := congrArg Prod.fst h
       simpa [FAddV3, u] using h'
     exact hround
-
 
 theorem FAddV4.far_state_global (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -1868,7 +1847,6 @@ theorem FAddV4.close_subnormal_state_global (f : Format) (hf : f.Valid)
       (by simpa using hnonzero) (by simpa using hbit2)
       (by simpa using hbit1) (by simpa using hout))
 
-
 theorem FAddV4.finiteResult_eq_of_exact (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (rm : RoundingMode)
@@ -1911,7 +1889,6 @@ theorem FAddV4.finiteResult_eq_of_exact (f : Format) (hf : f.Valid)
       else FAddV3.spec f a b rm)
   rw [ite_eq_right hnotov, ite_eq_right hspecNot]
   exact hround
-
 
 theorem FAddV4.finiteResult_eq_finiteSpec (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -1968,7 +1945,6 @@ theorem FAddV4.finiteResult_eq_finiteSpec (f : Format) (hf : f.Valid)
                 (by simpa [sumAbs] using houtf)
             exact FAddV4.finiteResult_eq_of_state f hf a b ha hb rm U R q hV hR hq hWexp hSign hrb hsb
 
-
 theorem FAddV4_correct : FAddV4_correct_statement := by
   unfold FAddV4_correct_statement
   intro f hf a b rm tm
@@ -1978,7 +1954,6 @@ theorem FAddV4_correct : FAddV4_correct_statement := by
   · have hsel := FAddV4.select_congr_of_not_finite f a b rm
       (FAddV4.finiteResult f rm a b) (FAddV4.finiteSpec f a b rm) hfin
     simp [FAddV4, FAddV4.spec, hsel]
-
 
 theorem FAddV4.round_sticky_iff_R (f : Format) (u : FAddV3.Unrounded f)
     (U R : Nat) (hR : R < 2 ^ U)

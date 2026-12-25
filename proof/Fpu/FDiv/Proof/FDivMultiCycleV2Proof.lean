@@ -3,6 +3,14 @@ import Fpu.FDiv.Proof.FDivV7Proof
 import Fpu.FDiv.Proof.FDivMultiCycleProof
 import Fpu.FDiv.Proof.FDivMultiCycleV1Proof
 
+/-!
+FDivMultiCycleV2 executes two radix-2 SRT digit steps per cycle, with a
+single final step when the digit count is odd.  The proof identifies this
+schedule with the ordinary radix-2 SRT loop, relates the hardware loop to the
+reference loop, and reduces the V2 result and flags to the already verified
+FDivV1/FDivV7 implementation.
+-/
+
 namespace Fpu
 
 namespace FDivMultiCycleV2
@@ -31,94 +39,6 @@ theorem protocol (f : Format) (hf : f.Valid)
     have hm : 1 ≤ f.mBits := hf.2
     omega
   · rfl
-
-
-theorem srt1Step_eq_loop1 (B u : Nat) (r S : Int) :
-    srt1Step B u r S = FDivV7.srtLoop B u 1 r S := by
-  unfold srt1Step FDivV7.srtLoop
-  rfl
-
-theorem srtLoop_add (B u : Nat) : ∀ (n m : Nat) (r S : Int),
-    FDivV7.srtLoop B u (n + m) r S =
-      let p := FDivV7.srtLoop B u n r S
-      FDivV7.srtLoop B u m p.1 p.2 := by
-  intro n
-  induction n with
-  | zero =>
-      intro m r S
-      simp [FDivV7.srtLoop]
-  | succ n ih =>
-      intro m r S
-      rw [show n + 1 + m = n + m + 1 by omega]
-      simp only [FDivV7.srtLoop]
-      exact ih m (FDivV7.srtStep B u r).1
-        (2 * S + (FDivV7.srtStep B u r).2)
-
-theorem srt2Step_eq_loop2 (B u : Nat) (r S : Int) :
-    srt2Step B u r S = FDivV7.srtLoop B u 2 r S := by
-  unfold srt2Step
-  rw [srt1Step_eq_loop1, srt1Step_eq_loop1]
-  rw [show FDivV7.srtLoop B u 2 r S
-      = FDivV7.srtLoop B u (1 + 1) r S by rfl]
-  rw [srtLoop_add B u 1 1 r S]
-
-theorem srt2Cycles_false (B u : Nat) : ∀ (k : Nat) (r S : Int),
-    srt2Cycles B u k false r S =
-      FDivV7.srtLoop B u (2 * k) r S := by
-  intro k
-  induction k with
-  | zero => intro r S; simp [srt2Cycles, FDivV7.srtLoop]
-  | succ k ih =>
-      intro r S
-      simp [srt2Cycles]
-      rw [ih]
-      rw [srt2Step_eq_loop2]
-      have hk : 2 * (k + 1) = 2 + 2 * k := by omega
-      rw [hk, srtLoop_add B u 2 (2 * k) r S]
-
-theorem srt2Cycles_true (B u : Nat) : ∀ (k : Nat) (r S : Int),
-    srt2Cycles B u k true r S =
-      FDivV7.srtLoop B u (2 * k - 1) r S := by
-  intro k
-  induction k with
-  | zero => intro r S; simp [srt2Cycles, FDivV7.srtLoop]
-  | succ k ih =>
-      intro r S
-      by_cases hk : k = 0
-      · subst hk
-        simp [srt2Cycles, srt1Step_eq_loop1, FDivV7.srtLoop]
-      · have hkne : k ≠ 0 := hk
-        simp [srt2Cycles, hkne]
-        rw [ih]
-        rw [srt2Step_eq_loop2]
-        have hkidx : 2 * (k + 1) - 1 = 2 + (2 * k - 1) := by omega
-        rw [hkidx, srtLoop_add B u 2 (2 * k - 1) r S]
-
-/-- V2's hardware cycle schedule generates exactly `totalDigits f` radix-2
-digits. -/
-theorem srt2Cycles_totalDigits (f : Format) (B u : Nat) (r S : Int) :
-    srt2Cycles B u (iterCycles f) (oddDigits f) r S =
-      FDivV7.srtLoop B u (totalDigits f) r S := by
-  let N := totalDigits f
-  have hdm := Nat.div_add_mod N 2
-  have hmodlt := Nat.mod_lt N (by omega : 0 < 2)
-  by_cases hpar : N % 2 = 1
-  · have hodd : (N % 2 == 1) = true := by simp [hpar]
-    have hiter : iterCycles f = N / 2 + 1 := by
-      unfold iterCycles
-      apply Nat.div_eq_of_lt_le <;> omega
-    rw [show oddDigits f = true from hodd, srt2Cycles_true]
-    rw [hiter]
-    have : 2 * (N / 2 + 1) - 1 = N := by omega
-    rw [this]
-  · have hpar0 : N % 2 = 0 := by omega
-    have hodd : (N % 2 == 1) = false := by simp [hpar0]
-    have hiter : iterCycles f = N / 2 := by
-      unfold iterCycles
-      apply Nat.div_eq_of_lt_le <;> omega
-    rw [show oddDigits f = false from hodd, srt2Cycles_false, hiter]
-    have : 2 * (N / 2) = N := by omega
-    rw [this]
 
 namespace FDivMultiCycleV2
 
@@ -225,7 +145,6 @@ theorem hwRemainderNonZero_eq_v7 (f : Format) (a b : BitVec f.width) :
     hwRemainderNonZero f a b = FDivV7.hwRemainderNonZero f a b := by
   dsimp [hwRemainderNonZero, FDivV7.hwRemainderNonZero]
   rw [hwFinalResidual_eq_v7]
-
 
 end FDivMultiCycleV2
 

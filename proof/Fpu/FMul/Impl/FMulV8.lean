@@ -129,7 +129,6 @@ structure FMulV8.Step3 (f : Format) where
   rightShift : BitVec f.eBits
   deriving Repr
 
-
 /-- Chisel `step3.expMulAdj` and parallel subnormal/right-shift signals. -/
 def FMulV8.step3Of (f : Format) (a b : BitVec f.width) : FMulV8.Step3 f :=
   let mulLeftShifted := FMulV8.mulLeftShiftedOf f a b

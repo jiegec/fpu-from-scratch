@@ -24,8 +24,6 @@ structure FDivMultiCycleMachine (f : Format) where
   iter : Nat
   result : Option (BitVec f.width × Flags)
 
-
-
 namespace FDivMultiCycle
 
 /-- Reset state: ready for a request. -/

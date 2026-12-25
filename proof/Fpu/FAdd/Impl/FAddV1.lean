@@ -74,5 +74,4 @@ def FAddV1 (f : Format) (a b : BitVec f.width)
   let res := f.pack (BitVec.ofNat 1 0) resExp resMan
   (res, Flags.zero)
 
-
 end Fpu

@@ -3,6 +3,14 @@ import Fpu.FDiv.Proof.FDivV7Proof
 import Fpu.FDiv.Proof.FDivMultiCycleProof
 import Fpu.FDiv.Proof.FDivMultiCycleV1Proof
 
+/-!
+FDivMultiCycleV3 executes one radix-4 SRT digit step per cycle using the
+P-D threshold table and carry-save arithmetic.  The proof verifies the
+threshold table and radix-4 digit legality, shows that the hardware loop and
+extended quotient agree with the radix-4 recurrence and FDivV6, and concludes
+protocol and implementation correctness.
+-/
+
 namespace Fpu
 
 namespace FDivMultiCycleV3
@@ -263,7 +271,6 @@ theorem srt4_pd_legal_of_interval (f : Format) (_hf : f.Valid)
                   have hU : h * ((FDivV7.u f : Nat) : Int) ≤ (-10 : Int) * ((FDivV7.u f : Nat) : Int) := Int.mul_le_mul_of_nonneg_right hUle hWnonneg
                   omega
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -424,7 +431,6 @@ theorem srt4Estimate_interval (f : Format) (hf : f.Valid)
   rw [hh']
   exact ⟨hQlow, hQhi⟩
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -485,7 +491,6 @@ theorem srt4CarryShift_eq (f : Format) (C : Nat) :
     _ = 8 * (C % 2 ^ (W - 3))
         + (C / 2 ^ (W - 3)) * (8 * 2 ^ (W - 3)) := by
       rw [Nat.mul_add]; ac_rfl
-
 
 end FDivMultiCycleV3
 
@@ -563,7 +568,6 @@ theorem srt4Update_bounds (f : Format) (_hf : f.Valid) (B S C : Nat) (d : Int)
   rw [hout]
   exact ⟨hS'lt, hC'lt⟩
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -640,7 +644,6 @@ theorem srt4Update_offset (f : Format) (_hf : f.Valid) (B S _C : Nat) (d : Int)
               simp [a, b, qbit, hdm3]
               omega
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -713,7 +716,6 @@ theorem srt4Update_rep (f : Format) (hf : f.Valid) (B S C : Nat) (d : Int)
   rw [hkexp]
   omega
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -742,7 +744,6 @@ theorem srt4Bits_value (d : Int) (hd : -3 ≤ d ∧ d ≤ 3) :
             · have hdm3 : d = -3 := by omega
               simp [srt4PosBits, srt4NegBits, hdm3]
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -763,7 +764,6 @@ theorem srt4PdDigit_mem (f : Format) (B : Nat) (h : Int) :
           · by_cases hN2 : srt4ThNeg2 f B ≤ h
             · simp [h3, h2, h1, h0, hN1, hN2]
             · simp [h3, h2, h1, h0, hN1, hN2]
-
 
 end FDivMultiCycleV3
 
@@ -815,7 +815,6 @@ theorem srt4HwStep_spec (f : Format) (hf : f.Valid)
   · rw [hout]
     simp only [srt4PosBits, srt4NegBits] at hbits ⊢
     omega
-
 
 end FDivMultiCycleV3
 
@@ -885,7 +884,6 @@ theorem srt4HwLoop_spec (f : Format) (hf : f.Valid) (B : Nat)
       have hIH := ih st1.1 st1.2.1 st1.2.2.1 st1.2.2.2 (4 * P) r1 k1
         hS1 hC1 hrep1' hr1lo hr1hi hP1 hSacc1
       simpa [srt4HwLoop, st1, Nat.pow_succ, Int.mul_assoc, Int.mul_comm, Int.mul_left_comm] using hIH
-
 
 end FDivMultiCycleV3
 
@@ -1010,7 +1008,6 @@ theorem finalize_stateFromExtended_eq_v6_finite (f : Format) (hf : f.Valid)
   rw [hq0, hr0]
   exact FDivMultiCycleV1.finalize_stateFromWord_eq_v6 f hf a b ha hb rm tm
 
-
 end FDivMultiCycleV3
 
 namespace FDivMultiCycleV3
@@ -1117,7 +1114,6 @@ theorem srt4HwComputed (f : Format) (hf : f.Valid)
           && decide (FDivV7.hwFinalResidual f st.1 st.2.1 ≠ -(B : Int))) := by
       rfl
     rw [hrem, hfinal, hconv.2]
-
 
 end FDivMultiCycleV3
 
@@ -1256,8 +1252,6 @@ theorem finalize_stateFromExtended_eq_v6_of_le (f : Format) (hf : f.Valid)
     rfl
   rw [hq0, hr0]
   exact FDivMultiCycleV1.finalize_stateFromWord_eq_v6 f hf a b ha hb rm tm
-
-
 
 end FDivMultiCycleV3
 

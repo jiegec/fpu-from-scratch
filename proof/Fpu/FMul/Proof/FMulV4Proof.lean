@@ -3,6 +3,12 @@ import Fpu.FMul.Spec.FMulV4Spec
 import Fpu.FMul.Proof.FMulV3Proof
 import Lean.Elab.Tactic.Omega
 
+/-!
+FMulV4 keeps the FMulV3 finite datapath and adds canonical special values
+and overflow rounding.  The proof establishes the finite-result and special
+value behavior and reduces correctness to the FMulV3 specification.
+-/
+
 set_option maxHeartbeats 2000000
 
 namespace Fpu

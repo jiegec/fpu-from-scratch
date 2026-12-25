@@ -43,7 +43,6 @@ theorem FDivV4.two_bias_nat (f : Format) (hf : f.Valid) :
   rw [hpow]
   omega
 
-
 /-- `FDivV4.resSignOf` agrees with the V3 specification's sign. -/
 theorem FDivV4.resSignOf_eq_spec (f : Format) (a b : BitVec f.width) :
     FDivV4.resSignOf f a b = FDivV3.specSignOf f a b := rfl

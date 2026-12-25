@@ -127,7 +127,7 @@ def FMulV5.flags (f : Format) (a b : BitVec f.width)
     overflow := overflow
     underflow := underflow
     inexact := inexact }
- 
+
 /-- Bit-accurate model of FMulV5: the FMulV4 result plus the V5 flags. -/
 def FMulV5 (f : Format) (a b : BitVec f.width) (rm : RoundingMode)
     (tm : TininessMode) : BitVec f.width × Flags :=

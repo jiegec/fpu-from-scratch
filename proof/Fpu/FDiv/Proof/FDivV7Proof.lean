@@ -17,11 +17,6 @@ model reuses the proven V6 result and flag paths.
 
 namespace Fpu
 
-/-- The SRT threshold `u = 2^(mBits-1)` is positive. -/
-theorem FDivV7.u_pos (f : Format) (_hf : f.Valid) : 0 < FDivV7.u f := by
-  unfold FDivV7.u
-  exact Nat.two_pow_pos _
-
 /-- `2 * u <= B` for a normalized divisor significand. -/
 theorem FDivV7.two_u_le (f : Format) (hf : f.Valid)
     (b : BitVec f.width) (hb : f.isFiniteNonzero b) :
@@ -37,102 +32,6 @@ theorem FDivV7.two_u_le (f : Format) (hf : f.Valid)
       _ = 2 * 2 ^ (f.mBits - 1) := Nat.mul_comm _ _
   unfold FDivV7.u
   omega
-
-/-- One SRT step preserves the residual range `[-B, B)` and keeps the digit
-value in `{-1, 0, 1}`. -/
-theorem FDivV7.srtStep_spec (B u : Nat) (hB : 2 * u ≤ B) (r : Int)
-    (hlo : -((B : Nat) : Int) ≤ r) (hhi : r < (B : Int)) :
-    -((B : Nat) : Int) ≤ (FDivV7.srtStep B u r).1
-      ∧ (FDivV7.srtStep B u r).1 < (B : Int)
-      ∧ ((FDivV7.srtStep B u r).2 = 1
-        ∨ (FDivV7.srtStep B u r).2 = 0
-        ∨ (FDivV7.srtStep B u r).2 = -1)
-      ∧ 2 * r = (FDivV7.srtStep B u r).2 * (B : Int)
-          + (FDivV7.srtStep B u r).1 := by
-  unfold FDivV7.srtStep
-  by_cases h1 : (u : Int) ≤ r
-  · rw [ite_eq_left h1]
-    have hu0 : (0 : Int) ≤ (u : Int) := by exact_mod_cast Nat.zero_le u
-    have hBu : (2 * (u : Int)) ≤ (B : Int) := by exact_mod_cast hB
-    refine ⟨by omega, by omega, ?_, by omega⟩
-    left
-    trivial
-  · rw [ite_eq_right h1]
-    by_cases h2 : r < -((u : Int))
-    · rw [ite_eq_left h2]
-      have hBu : (2 * (u : Int)) ≤ (B : Int) := by exact_mod_cast hB
-      refine ⟨by omega, by omega, ?_, by omega⟩
-      right
-      right
-      trivial
-    · rw [ite_eq_right h2]
-      have hge : -((u : Int)) ≤ r := by omega
-      have hltu : r < (u : Int) := by omega
-      have hBu : (2 * (u : Int)) ≤ (B : Int) := by exact_mod_cast hB
-      refine ⟨by omega, by omega, ?_, by omega⟩
-      right
-      left
-      trivial
-
-/-- The SRT loop preserves the residual range, keeps the signed word positive,
-and maintains `S * B + R = (s * B + r) * 2^n`. -/
-theorem FDivV7.srtLoop_spec (B u : Nat) (hB : 2 * u ≤ B) :
-    ∀ (n : Nat) (r s : Int),
-      -((B : Nat) : Int) ≤ r → r < (B : Int) → 1 ≤ s →
-      let out := FDivV7.srtLoop B u n r s
-      (-((B : Nat) : Int) ≤ out.1 ∧ out.1 < (B : Int)
-        ∧ 1 ≤ out.2
-        ∧ out.2 * (B : Int) + out.1
-          = (s * (B : Int) + r) * ((2 ^ n : Nat) : Int)) := by
-  intro n
-  induction n with
-  | zero =>
-      intro r s hlo hhi hs
-      simp [FDivV7.srtLoop, hlo, hhi, hs]
-  | succ n ih =>
-      intro r s hlo hhi hs
-      let st := FDivV7.srtStep B u r
-      have hst := FDivV7.srtStep_spec B u hB r hlo hhi
-      have hlo1 : -((B : Nat) : Int) ≤ st.1 := hst.1
-      have hhi1 : st.1 < (B : Int) := hst.2.1
-      have hd : st.2 = 1 ∨ st.2 = 0 ∨ st.2 = -1 := hst.2.2.1
-      have hrel : 2 * r = st.2 * (B : Int) + st.1 := hst.2.2.2
-      have hs1 : 1 ≤ 2 * s + st.2 := by
-        rcases hd with hd | hd | hd <;> rw [hd] <;> omega
-      have hih := ih st.1 (2 * s + st.2) hlo1 hhi1 hs1
-      change -((B : Nat) : Int) ≤
-          (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).1
-        ∧ (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).1 < (B : Int)
-        ∧ 1 ≤ (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).2
-        ∧ (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).2 * (B : Int)
-            + (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).1
-          = (s * (B : Int) + r)
-            * ((2 ^ (n + 1) : Nat) : Int)
-      refine ⟨hih.1, hih.2.1, hih.2.2.1, ?_⟩
-      have hihval := hih.2.2.2
-      have hpow : ((2 ^ (n + 1) : Nat) : Int) =
-          2 * ((2 ^ n : Nat) : Int) := by
-        rw [Nat.pow_succ, Int.natCast_mul, Int.mul_comm]
-        simp
-      rw [hpow]
-      calc
-        (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).2 * (B : Int)
-            + (FDivV7.srtLoop B u n st.1 (2 * s + st.2)).1
-            = ((2 * s + st.2) * (B : Int) + st.1)
-              * ((2 ^ n : Nat) : Int) := hihval
-        _ = (s * (B : Int) + r) * (2 * ((2 ^ n : Nat) : Int)) := by
-            have hX : (2 * s + st.2) * (B : Int) + st.1
-                = 2 * (s * (B : Int) + r) := by
-              calc
-                (2 * s + st.2) * (B : Int) + st.1
-                    = 2 * (s * (B : Int)) + (st.2 * (B : Int) + st.1) := by
-                      rw [Int.add_mul]
-                      ac_rfl
-                _ = 2 * (s * (B : Int)) + 2 * r := by rw [hrel]
-                _ = 2 * (s * (B : Int) + r) := by rw [Int.mul_add]
-            rw [hX, Int.mul_assoc]
-            ac_rfl
-
 
 /-- Any bounded SRT residual with the invariant `S * B + R = A * 2^N` yields
 the ordinary quotient word and remainder-nonzero status. -/
@@ -231,59 +130,6 @@ theorem FDivV7.word_from_invariant (A B N : Nat) (r S : Int)
     · rw [hword]
       exact hdiv.1.symm
     · rw [hrem, hdiv.2]
-
-/-- SRT word and remainder-nonzero status equal the restoring ones. -/
-theorem FDivV7.step2_eq (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width)
-    (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FDivV7.wordNat f a b = FDivV3.quotient f a b
-      ∧ FDivV7.remainderNonZero f a b =
-        decide (FDivV3.manActual f a * 2 ^ (f.mBits + 2)
-          % FDivV3.manActual f b ≠ 0) := by
-  let A := FDivV3.manActual f a
-  let B := FDivV3.manActual f b
-  let N := FDivV7.digitCount f
-  let u := FDivV7.u f
-  have hA : 2 ^ f.mBits ≤ A ∧ A < 2 ^ (f.mBits + 1) :=
-    FDivV3.manActual_bounds f hf a ha
-  have hB : 2 ^ f.mBits ≤ B ∧ B < 2 ^ (f.mBits + 1) :=
-    FDivV3.manActual_bounds f hf b hb
-  have hBpos : 0 < B := by omega
-  have hB2u : 2 * u ≤ B := by
-    simpa [u] using FDivV7.two_u_le f hf b hb
-  have hAlt : A < 2 * B := by
-    have hp : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
-    have hB2 : 2 ^ f.mBits * 2 ≤ B * 2 := Nat.mul_le_mul_right 2 hB.1
-    have hA2 : A < 2 ^ f.mBits * 2 := by simpa [hp] using hA.2
-    omega
-  have hr0lo : -((B : Nat) : Int) ≤ (A : Int) - (B : Int) := by omega
-  have hr0hi : (A : Int) - (B : Int) < (B : Int) := by omega
-  have hloop := FDivV7.srtLoop_spec B u hB2u N
-    ((A : Int) - (B : Int)) 1 hr0lo hr0hi (by omega)
-  let r := FDivV7.finalRem f a b
-  let S := FDivV7.signedWord f a b
-  have hloop' : -((B : Nat) : Int) ≤ r ∧ r < (B : Int)
-      ∧ 1 ≤ S
-      ∧ S * (B : Int) + r = (A : Int) * ((2 ^ N : Nat) : Int) := by
-    have h := hloop
-    dsimp [FDivV7.srtResult, FDivV7.finalRem, FDivV7.signedWord, r, S]
-    have hstart : ((1 : Int) * (B : Int)
-        + ((A : Int) - (B : Int))) = (A : Int) := by omega
-    have hstart' : (B : Int) + ((A : Int) - (B : Int)) = (A : Int) := by omega
-    simpa [hstart, hstart', A, B, N, u, FDivV7.srtResult, FDivV7.finalRem,
-      FDivV7.signedWord] using h
-  have hconv := FDivV7.word_from_invariant A B N r S hBpos hloop'.1 hloop'.2.1
-    hloop'.2.2.1 hloop'.2.2.2
-  have hword : FDivV7.wordNat f a b
-      = Int.toNat (S - (if r < 0 then (1 : Int) else 0)) := rfl
-  have hrem : FDivV7.remainderNonZero f a b
-      = (decide (r ≠ 0) && decide (r ≠ -((B : Nat) : Int))) := rfl
-  constructor
-  · rw [hword, hconv.1]
-    rw [FDivV3.quotient_eq f hf a b ha hb]
-    simp [A, B, N, FDivV7.digitCount]
-  · rw [hrem, hconv.2]
-    simp [A, B, N, FDivV7.digitCount]
 
 theorem FDivV7.signed4_range (raw : Nat) (hraw : raw < 16) :
     -8 ≤ FDivV7.signed4 raw ∧ FDivV7.signed4 raw ≤ 7 := by
@@ -486,8 +332,6 @@ theorem FDivV7.estimate_sign (u M B : Nat) (hupos : 0 < u) (hM : M = 16 * u)
       · simpa using hlow'
       · simpa using hhigh'
 
-
-
 /-- The radix-2 digit selected from the hardware high-bit estimate keeps the
 residual inside `[-B, B)`. -/
 theorem FDivV7.estimate_digit_legal (u M B : Nat) (hupos : 0 < u)
@@ -650,8 +494,6 @@ theorem csa_correct (a b c : Nat) :
   rw [hsum, hcarry, ← hpadd]
   omega
 
-
-
 theorem mul_mod_drop (k x w : Nat) :
     (k * (x % 2 ^ w)) % (k * 2 ^ w) = (k * x) % (k * 2 ^ w) := by
   have hx := Nat.div_add_mod x (2 ^ w)
@@ -662,36 +504,7 @@ theorem mul_mod_drop (k x w : Nat) :
       _ = k * (x % 2 ^ w) + (x / 2 ^ w) * (k * 2 ^ w) := by ac_rfl
   rw [h, Nat.add_mul_mod_self_right]
 
-theorem csa_mod (a b c W : Nat) (hW : 1 ≤ W) :
-    (csaSum a b c + 2 * (csaCarry a b c % 2 ^ (W - 1))) % 2 ^ W
-      = (a + b + c) % 2 ^ W := by
-  have hcorr := csa_correct a b c
-  have hC := Nat.div_add_mod (csaCarry a b c) (2 ^ (W - 1))
-  have hWpow : 2 ^ W = 2 * 2 ^ (W - 1) := by
-    have h := Nat.pow_succ 2 (W - 1)
-    have hW' : (W - 1).succ = W := by omega
-    rw [hW'] at h
-    calc
-      2 ^ W = 2 ^ (W - 1) * 2 := by rw [← h]
-      _ = 2 * 2 ^ (W - 1) := by ac_rfl
-  have hrew : a + b + c
-      = (csaSum a b c + 2 * (csaCarry a b c % 2 ^ (W - 1)))
-        + (csaCarry a b c / 2 ^ (W - 1)) * 2 ^ W := by
-    calc
-      a + b + c = csaSum a b c + 2 * csaCarry a b c := hcorr
-      _ = csaSum a b c
-          + 2 * (2 ^ (W - 1) * (csaCarry a b c / 2 ^ (W - 1))
-            + csaCarry a b c % 2 ^ (W - 1)) := by rw [hC]
-      _ = csaSum a b c + 2 * (csaCarry a b c % 2 ^ (W - 1))
-          + (csaCarry a b c / 2 ^ (W - 1)) * 2 ^ W := by
-            rw [hWpow, Nat.mul_add]
-            ac_rfl
-  rw [hrew, Nat.add_mul_mod_self_right]
-
-
-
 end FDivV7
-
 
 namespace FDivV7
 
@@ -725,14 +538,6 @@ theorem csaSum_lt (a b c W : Nat) (ha : a < 2 ^ W) (hb : b < 2 ^ W)
     (hc : c < 2 ^ W) : FDivV7.csaSum a b c < 2 ^ W := by
   unfold FDivV7.csaSum
   exact Nat.xor_lt_two_pow (Nat.xor_lt_two_pow ha hb) hc
-
-theorem csaCarry_lt (a b c W : Nat) (_ha : a < 2 ^ W) (hb : b < 2 ^ W)
-    (hc : c < 2 ^ W) : FDivV7.csaCarry a b c < 2 ^ W := by
-  unfold FDivV7.csaCarry
-  have hab : (a &&& b) < 2 ^ W := Nat.and_lt_two_pow a hb
-  have hac : (a &&& c) < 2 ^ W := Nat.and_lt_two_pow a hc
-  have hbc : (b &&& c) < 2 ^ W := Nat.and_lt_two_pow b hc
-  exact Nat.or_lt_two_pow (Nat.or_lt_two_pow hab hac) hbc
 
 end FDivV7
 
@@ -811,7 +616,6 @@ theorem r2InitialRange (f : Format) (hf : f.Valid) (a b : BitVec f.width)
     omega
   omega
 
-
 end FDivV7
 
 namespace FDivV7
@@ -866,7 +670,6 @@ theorem carryShift_eq (f : Format) (C : Nat) :
     4 * C = 4 * (2 ^ (W - 2) * (C / 2 ^ (W - 2)) + C % 2 ^ (W - 2)) := by rw [h]
     _ = 4 * (C % 2 ^ (W - 2)) + (C / 2 ^ (W - 2)) * (4 * 2 ^ (W - 2)) := by
       rw [Nat.mul_add]; ac_rfl
-
 
 end FDivV7
 
@@ -1041,8 +844,6 @@ theorem r2Update_spec (f : Format) (hf : f.Valid) (B : Nat)
     rw [hkexpand]
     omega
 
-
-
 end FDivV7
 
 namespace FDivV7
@@ -1068,7 +869,6 @@ theorem hwFinalResidual_raw (f : Format) (sum carry : Nat) :
     rw [Nat.add_mod, Nat.mod_mod]
   rw [h1, hcarry]
   exact (Nat.add_mod sum (2 * carry) (2 ^ w)).symm
-
 
 end FDivV7
 
@@ -1141,7 +941,6 @@ theorem r2Step_spec (f : Format) (hf : f.Valid) (B sum carry pos neg : Nat)
     · rw [hq0]; simp; omega
     · rw [hqm1]; simp; omega
 
-
 end FDivV7
 
 namespace FDivV7
@@ -1208,7 +1007,6 @@ theorem signedBits_eq_bmod (w : Nat) (x : Nat) (hw : 1 ≤ w) :
       have heq : ((x % 2 ^ w : Nat) : Int) - ((2 ^ w : Nat) : Int) - (x : Int)
           = ((x % 2 ^ w : Nat) : Int) - (x : Int) - ((2 ^ w : Nat) : Int) := by omega
       rwa [heq]
-
 
 end FDivV7
 
@@ -1285,7 +1083,6 @@ theorem hwFinalResidual_eq (f : Format) (hf : f.Valid)
     omega
   exact Int.bmod_eq_of_le hrange1 hrange2
 
-
 end FDivV7
 
 namespace FDivV7
@@ -1353,7 +1150,6 @@ theorem r2Loop_spec (f : Format) (hf : f.Valid) (B : Nat)
         hS1 hC1 hrep1' hr1lo hr1hi hP1 hSacc1
       -- unfold r2Loop one step and use IH
       simpa [FDivV7.r2Loop, st1, Nat.pow_succ, Int.mul_assoc, Int.mul_comm, Int.mul_left_comm] using hIH
-
 
 end FDivV7
 
@@ -1457,18 +1253,6 @@ theorem hwComputed (f : Format) (hf : f.Valid)
     rw [hrem, hfinal, hconv.2]
     simp [A, B, N, FDivV7.digitCount]
 
-
-theorem hwWordNat_eq_wordNat (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width)
-    (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FDivV7.hwWordNat f a b = FDivV7.wordNat f a b
-      ∧ FDivV7.hwRemainderNonZero f a b = FDivV7.remainderNonZero f a b := by
-  have h1 := FDivV7.hwComputed f hf a b ha hb
-  have h2 := FDivV7.step2_eq f hf a b ha hb
-  exact ⟨h1.1.trans h2.1.symm, h1.2.trans h2.2.symm⟩
-
-
-
 theorem hwWordNat_eq_v6 (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
@@ -1508,7 +1292,6 @@ theorem hwModel_finiteResult_eq (f : Format) (hf : f.Valid)
     FDivV7.oldStickyBit, FDivV6.oldStickyBit,
     FDivV7.msb, FDivV6.msb,
     hword, hrem]
-
 
 theorem hwModel_flags_eq (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode) :
@@ -1620,7 +1403,5 @@ theorem FDivV7_correct : FDivV7_correct_statement := by
   intro f hf a b rm tm
   rw [FDivV7.eq_v6 f hf a b rm tm]
   exact FDivV6_correct f hf a b rm tm
-
-
 
 end Fpu

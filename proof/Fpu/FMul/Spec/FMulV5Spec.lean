@@ -59,7 +59,7 @@ def FMulV5.specFlags (f : Format) (a b : BitVec f.width)
     overflow := overflow
     underflow := finite && inexact && tiny
     inexact := inexact }
- 
+
 /-- The mathematical specification for FMulV5. -/
 def FMulV5.spec (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (tm : TininessMode) : BitVec f.width × Flags :=

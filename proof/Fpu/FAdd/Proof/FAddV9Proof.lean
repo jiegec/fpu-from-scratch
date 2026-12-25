@@ -366,16 +366,6 @@ private theorem two_bit_case2 (v : BitVec 2) :
   have hcases : v.toNat = 0 ∨ v.toNat = 1 ∨ v.toNat = 2 ∨ v.toNat = 3 := by omega
   rcases hcases with h0 | h1 | h2 | h3 <;> simp_all
 
-private theorem two_bit_case3 (v : BitVec 2) :
-    decide (v.toNat = 0) = (!v.getLsbD 1 && !v.getLsbD 0) := by
-  have hlt := v.isLt
-  rw [getLsbD_eq_decide_mod (x := v) (i := 1),
-    getLsbD_eq_decide_mod (x := v) (i := 0)]
-  simp only [show (2 : Nat) ^ 1 = 2 by decide, show (2 : Nat) ^ (1 + 1) = 4 by decide,
-    show (2 : Nat) ^ 0 = 1 by decide, show (2 : Nat) ^ (0 + 1) = 2 by decide]
-  have hcases : v.toNat = 0 ∨ v.toNat = 1 ∨ v.toNat = 2 ∨ v.toNat = 3 := by omega
-  rcases hcases with h0 | h1 | h2 | h3 <;> simp_all
-
 private theorem extract2_getLsbD1 {m : Nat} (x : BitVec (m + 2)) :
     (BitVec.extractLsb' m 2 x).getLsbD 1 = x.getLsbD (m + 1) := by
   rw [BitVec.getLsbD_extractLsb']
@@ -412,15 +402,6 @@ theorem FAddV9.case2_eq_farSum (f : Format) (s : FAddV9.Step1 f) :
   unfold FAddV9.case2
   rw [FAddV9.caseSlice_eq_farSum, two_bit_case2]
   rw [extract2_getLsbD1, extract2_getLsbD0]
-
-theorem FAddV9.case3_eq_farSum (f : Format) (s : FAddV9.Step1 f) :
-    FAddV9.case3 f s =
-      (!(FAddV8.farSum f s).getLsbD (f.mBits + 1) &&
-        !(FAddV8.farSum f s).getLsbD f.mBits) := by
-  unfold FAddV9.case3
-  rw [FAddV9.caseSlice_eq_farSum, two_bit_case3]
-  rw [extract2_getLsbD1, extract2_getLsbD0]
-
 
 private theorem getLsbD_append_eq {n m i : Nat} {x : BitVec n} {y : BitVec m} :
     (x.append y).getLsbD i = if i < m then y.getLsbD i else x.getLsbD (i - m) := by
@@ -629,34 +610,6 @@ private theorem signExtend_comp_of_le {w v u : Nat} (h1 : 1 ≤ w) (h2 : w ≤ v
     toInt_signExtend_of_le (by omega : 1 ≤ v) h3 (BitVec.signExtend v x),
     toInt_signExtend_of_le h1 h2 x]
 
-private theorem toInt_signExtend_sub_one {w : Nat} (hw : 1 ≤ w) (x : BitVec w) :
-    (BitVec.signExtend (w + 1) x - BitVec.ofNat (w + 1) 1).toInt = x.toInt - 1 := by
-  have hse : (BitVec.signExtend (w + 1) x).toInt = x.toInt :=
-    toInt_signExtend_of_le hw (by omega) x
-  have hof : (BitVec.ofNat (w + 1) 1).toInt = 1 :=
-    FAddV4.ofNat_one_toInt (w + 1) (by omega)
-  rw [BitVec.toInt_sub, hse, hof]
-  have hpow : (2 : Int) ^ (w + 1) = 2 * (2 : Int) ^ w := by
-    rw [Int.pow_succ, Int.mul_comm]
-  have hpoww : (2 : Int) ^ w = 2 * (2 : Int) ^ (w - 1) := by
-    have h := pow_two_eq_two_mul_pred w hw
-    exact_mod_cast h
-  apply Int.bmod_eq_of_le_mul_two (y := 2 ^ (w + 1))
-  · rw [Int.natCast_pow]
-    change -((2 : Int) ^ (w + 1)) ≤ (x.toInt - 1) * 2
-    rw [hpow, hpoww]
-    have hle := x.le_toInt
-    have hcpos : (0 : Int) < (2 : Int) ^ (w - 1) := by
-      exact_mod_cast Nat.two_pow_pos (w - 1)
-    omega
-  · rw [Int.natCast_pow]
-    change (x.toInt - 1) * 2 < ((2 : Int) ^ (w + 1))
-    rw [hpow, hpoww]
-    have hlt := x.toInt_lt
-    have hcpos : (0 : Int) < (2 : Int) ^ (w - 1) := by
-      exact_mod_cast Nat.two_pow_pos (w - 1)
-    omega
-
 private theorem toInt_signExtend2_add_one (f : Format) (he : 1 ≤ f.eBits)
     (x : BitVec f.eBits) :
     (BitVec.signExtend (f.eBits + 2) x + BitVec.ofNat (f.eBits + 2) 1).toInt =
@@ -665,17 +618,6 @@ private theorem toInt_signExtend2_add_one (f : Format) (he : 1 ≤ f.eBits)
     he (by omega) (by omega) x
   rw [hcomp]
   rw [FAddV6.signExtend_add_one_toInt f (BitVec.signExtend (f.eBits + 1) x)]
-  rw [toInt_signExtend_of_le he (by omega : f.eBits ≤ f.eBits + 1) x]
-
-private theorem toInt_signExtend2_sub_one (f : Format) (he : 1 ≤ f.eBits)
-    (x : BitVec f.eBits) :
-    (BitVec.signExtend (f.eBits + 2) x - BitVec.ofNat (f.eBits + 2) 1).toInt =
-      x.toInt - 1 := by
-  have hcomp := signExtend_comp_of_le (w := f.eBits) (v := f.eBits + 1) (u := f.eBits + 2)
-    he (by omega) (by omega) x
-  rw [hcomp]
-  rw [toInt_signExtend_sub_one (w := f.eBits + 1) (by omega)
-    (BitVec.signExtend (f.eBits + 1) x)]
   rw [toInt_signExtend_of_le he (by omega : f.eBits ≤ f.eBits + 1) x]
 
 theorem FAddV9.expBase_case1_eq (f : Format) (s : FAddV9.Step1 f) (he : 1 ≤ f.eBits) :
@@ -698,19 +640,6 @@ theorem FAddV9.expBase_case2_eq (f : Format) (s : FAddV9.Step1 f) (he : 1 ≤ f.
   unfold FAddV9.expXWide
   exact signExtend_comp_of_le (w := f.eBits) (v := f.eBits + 1) (u := f.eBits + 2)
     he (by omega) (by omega) s.expXActual
-
-theorem FAddV9.expBase_case3_eq (f : Format) (s : FAddV9.Step1 f) (he : 1 ≤ f.eBits) :
-    FAddV9.expXWide f s - BitVec.ofNat (f.eBits + 2) 1 =
-      BitVec.signExtend (f.eBits + 2)
-        (BitVec.signExtend (f.eBits + 1) s.expXActual -
-          BitVec.ofNat (f.eBits + 1) 1) := by
-  apply BitVec.eq_of_toInt_eq
-  unfold FAddV9.expXWide
-  rw [toInt_signExtend2_sub_one f he s.expXActual]
-  rw [toInt_signExtend_of_le (by omega : 1 ≤ f.eBits + 1)
-    (by omega : f.eBits + 1 ≤ f.eBits + 2)
-    (BitVec.signExtend (f.eBits + 1) s.expXActual - BitVec.ofNat (f.eBits + 1) 1)]
-  rw [toInt_signExtend_sub_one (w := f.eBits) he s.expXActual]
 
 private theorem FAddV9.carry_eq_andR {m : Nat} (x : BitVec m) (inc : Bool) :
     (BitVec.zeroExtend (m + 1) x + BitVec.ofNat (m + 1) (if inc then 1 else 0)).getLsbD m =
@@ -1140,8 +1069,6 @@ private theorem FAddV9.adderResult_bit_m3 (f : Format) (s : FAddV9.Step1 f) :
 private theorem FAddV9.roundingLogic_false_false (rm : RoundingMode) (sign lsb : Bool) :
     FAddV2.roundingLogic rm sign false false lsb = false := by
   cases rm <;> simp [FAddV2.roundingLogic]
-
-
 
 private theorem bitvec_add_ofNat_zero {n : Nat} (x : BitVec n) :
     x + BitVec.ofNat n 0 = x := by

@@ -34,12 +34,6 @@ theorem FAddV6.step1_manY (f : Format) (a b : BitVec f.width) :
 theorem FAddV6.step1_expDiff_toNat (f : Format) (a b : BitVec f.width) :
     (FAddV6.step1 f a b).expDiff.toNat = (FAddV3.sortOperands f a b).d := rfl
 
-theorem FAddV3.expActualOf_eq_of_isSubnormal (f : Format) (e : BitVec f.eBits)
-    (m : BitVec f.mBits) (h : FAddV3.isSubnormalField f e m = true) :
-    FAddV3.expActualOf f e m = BitVec.ofInt f.eBits f.eMin := by
-  unfold FAddV3.expActualOf
-  simp [h]
-
 theorem FAddV6.bothSubnormal_false_of_two_le_d (f : Format) (a b : BitVec f.width)
     (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) :
     ((FAddV6.step1 f a b).isSubnormalA && (FAddV6.step1 f a b).isSubnormalB) = false := by
@@ -70,13 +64,6 @@ theorem FAddV6.farManYSigned_eq (f : Format) (a b : BitVec f.width) :
   simp [FAddV6.farManYSigned, FAddV3.manYSigned, FAddV6.step1_manY,
     FAddV6.step1_subtract]
   rfl
-
-theorem FAddV6.farManYAfterShift_eq (f : Format) (a b : BitVec f.width) :
-    FAddV6.farManYAfterShift f (FAddV6.step1 f a b) =
-      FAddV3.manYAfterShift f (FAddV3.sortOperands f a b).manY
-        (FAddV3.sortOperands f a b).subtract (FAddV3.sortOperands f a b).d := by
-  simp [FAddV6.farManYAfterShift, FAddV6.step1_manY, FAddV6.step1_subtract,
-    FAddV6.step1_expDiff_toNat]
 
 theorem FAddV6.farGuardBit_eq (f : Format) (a b : BitVec f.width) :
     FAddV6.farGuardBit f (FAddV6.step1 f a b) =
@@ -189,56 +176,6 @@ theorem FAddV6.farNormResExp_eq_farWide (f : Format) (hf : f.Valid)
       have hhi : (FAddV3.sortOperands f a b).expX.toInt ≤ f.eMax :=
         FAddV3.sortOperands_expX_le_eMax f hf a b ha hb
       rw [FAddV6.wideExp_sub_one_eq f hf (FAddV3.sortOperands f a b).expX hlo hhi]
-
-/-- For a far-path input, the V6 far pre-rounding state is exactly the V3/V4
-far state. -/
-theorem FAddV6.step2Far_state_of_far (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
-    (hfar : 2 ≤ (FAddV3.sortOperands f a b).d) (rm : RoundingMode) :
-    let s := FAddV6.step1 f a b
-    let u := FAddV3.unrounded f rm a b
-    let w := FAddV4.unrounded f rm a b
-    (FAddV6.step2Far f s rm).resSign = u.sign ∧
-      (FAddV6.step2Far f s rm).resExp = w.exp ∧
-      (FAddV6.step2Far f s rm).resMan = u.man ∧
-      (FAddV6.step2Far f s rm).roundBitAfterShift = u.roundBit ∧
-      (FAddV6.step2Far f s rm).stickyBitAfterShift = u.stickyBit := by
-  intro s u w
-  dsimp only [s, u, w]
-  have hboth : FAddV6.farBothSubnormal f (FAddV6.step1 f a b) = false := by
-    simpa [FAddV6.farBothSubnormal] using
-      FAddV6.bothSubnormal_false_of_two_le_d f a b hfar
-  have hu : FAddV3.unrounded f rm a b =
-      FAddV3.far f (FAddV3.sortOperands f a b).signX
-        (FAddV3.sortOperands f a b).subtract
-        (FAddV3.sortOperands f a b).expX (FAddV3.sortOperands f a b).manX
-        (FAddV3.sortOperands f a b).manY (FAddV3.sortOperands f a b).d := by
-    simp [FAddV3.unrounded, hfar]
-  have hw : FAddV4.unrounded f rm a b =
-      FAddV4.farWide f (FAddV3.sortOperands f a b).signX
-        (FAddV3.sortOperands f a b).subtract
-        (FAddV3.sortOperands f a b).expX (FAddV3.sortOperands f a b).manX
-        (FAddV3.sortOperands f a b).manY (FAddV3.sortOperands f a b).d := by
-    simp [FAddV4.unrounded, hfar]
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · simp [FAddV6.step2Far, FAddV6.farResSign, FAddV6.step1_signX,
-      hu, FAddV3.far]
-  · have hExp : (FAddV6.step2Far f (FAddV6.step1 f a b) rm).resExp =
-        FAddV6.farNormResExp f (FAddV6.step1 f a b) := by
-      simp [FAddV6.step2Far, FAddV6.farResExp, hboth]
-    rw [hExp, FAddV6.farNormResExp_eq_farWide f hf a b ha hb hfar, hw]
-  · have hMan : (FAddV6.step2Far f (FAddV6.step1 f a b) rm).resMan =
-        FAddV6.farNormResMan f (FAddV6.step1 f a b) := by
-      simp [FAddV6.step2Far, FAddV6.farResMan, hboth]
-    rw [hMan, FAddV6.farNormResMan_eq, hu]
-  · have hRound : (FAddV6.step2Far f (FAddV6.step1 f a b) rm).roundBitAfterShift =
-        FAddV6.farNormRound f (FAddV6.step1 f a b) := by
-      simp [FAddV6.step2Far, FAddV6.farRoundBitAfterShift, hboth]
-    rw [hRound, FAddV6.farNormRound_eq, hu]
-  · have hSticky : (FAddV6.step2Far f (FAddV6.step1 f a b) rm).stickyBitAfterShift =
-        FAddV6.farNormSticky f (FAddV6.step1 f a b) := by
-      simp [FAddV6.step2Far, FAddV6.farStickyBitAfterShift, hboth]
-    rw [hSticky, FAddV6.farNormSticky_eq, hu]
 
 /-- Far-path field equalities for a far-path input, in the named-wire form. -/
 theorem FAddV6.far_fields_of_far (f : Format) (hf : f.Valid)
@@ -569,7 +506,6 @@ theorem FAddV6.finiteExp_eq_specExp_of_state (f : Format) (hf : f.Valid)
   apply BitVec.toNat_inj.mp
   rw [hfield, hspecW, BitVec.toNat_ofNat]
   exact (Nat.mod_eq_of_lt (by omega)).symm
-
 
 theorem FAddV6.finiteMan_eq_specMant_of_state (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -2151,8 +2087,6 @@ theorem FAddV6.close_zero_fields (f : Format) (rm : RoundingMode)
   simp only [hzbool]
   simp
 
-
-
 theorem FAddV6.close_zero_finite_correct (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (hle : (FAddV3.sortOperands f a b).d ≤ 1)
@@ -2288,7 +2222,6 @@ theorem FAddV6.close_zero_finite_correct (f : Format) (hf : f.Valid)
     hWexp_w hrb_u hsb_u huSign hVlt hUman rfl rfl
     hSignSt hRoundSt hStickySt hOverflowEq hExpAdj hManSt
 
-
 theorem FAddV6.close_subnormal_fields (f : Format) (rm : RoundingMode)
     (signX : Bool) (expY : BitVec f.eBits)
     (manX manY : BitVec (f.mBits + 1)) (d : Nat)
@@ -2312,7 +2245,6 @@ theorem FAddV6.close_subnormal_fields (f : Format) (rm : RoundingMode)
   simp only [hzfalse, hbit2, hbit1, hout,
     Bool.false_eq_true, ite_false, ite_true]
   simp
-
 
 theorem FAddV6.close_subnormal_finite_correct (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
@@ -4796,14 +4728,6 @@ theorem Format.isInf_eq_false_of_isNaN (f : Format) (x : BitVec f.width)
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
   have hman : (f.manField x).toNat ≠ 0 := h.2
   unfold Format.isInf
-  simp [hman]
-
-theorem Format.isSNaN_eq_false_of_isInf (f : Format) (x : BitVec f.width)
-    (h : f.isInf x = true) : f.isSNaN x = false := by
-  unfold Format.isInf at h
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-  have hman : (f.manField x).toNat = 0 := h.2
-  unfold Format.isSNaN Format.isNaN
   simp [hman]
 
 set_option linter.unusedSimpArgs false

@@ -4,6 +4,12 @@ import Fpu.FMul.Proof.FMulV6Proof
 import Fpu.FMul.Proof.FMulV3Proof
 import Lean.Elab.Tactic.Omega
 
+/-!
+FMulV7 keeps the FMulV6 datapath but computes the subnormal-result decision
+and the right-shift amount in step 3.  The proof shows that the reorganized
+steps produce the same result and flags as V6 and concludes correctness.
+-/
+
 set_option maxHeartbeats 2000000
 
 namespace Fpu
@@ -116,8 +122,6 @@ private theorem mantAfterPlus_toNat_local (f : Format) (r : BitVec f.mBits)
     exact hlt
   change (x + y).toNat = _
   rw [BitVec.toNat_add_of_lt hsumlt, hze, hy]
-
-
 
 private theorem toInt_sub_of_range_local {w : Nat} (hw : 1 ≤ w)
     (x y : BitVec w)
@@ -401,8 +405,6 @@ private theorem expMulOf_toInt (f : Format) (hf : f.Valid)
   change (x + y).toInt = uA.toInt + uB.toInt
   rw [toInt_add_of_range_local hw x y hlo hhi, hx, hy]
 
-
-
 /-- Step-3 shared fields of V7 and V6 agree. -/
 theorem FMulV7.step3_shared (f : Format) (a b : BitVec f.width) :
     let v7 := FMulV7.step3Of f a b
@@ -496,7 +498,6 @@ private theorem expAdjustedOf_toInt_bounds (f : Format) (hf : f.Valid)
     rw [ite_eq_right (by simp [hnot])]
     rw [hsign]
     constructor <;> omega
-
 
 /-- The V7 step-3 `outputSubnormal` and `rightShift` are computed from the
 pre-carry adjusted exponent, exactly as in the Scala. -/
@@ -782,7 +783,6 @@ private theorem rightShift_toNat_eq_v6 (f : Format) (hf : f.Valid)
       omega
   rw [hnat7, hnat3]
 
-
 /-- A right shift by two bit-vector amounts with equal unsigned values is the
 same operation. -/
 private theorem shiftRight_congr_toNat {w : Nat} (x : BitVec w) {v1 v2 : Nat}
@@ -977,25 +977,6 @@ private theorem flags_eq_v6 (f : Format) (hf : f.Valid)
     unfold FMulV7.flags FMulV6.flags
     simp [hfinBf]
 
-/-- A finite nonzero operand is never zero, infinity, or NaN. -/
-private theorem finiteNonzero_not_special (f : Format) (x : BitVec f.width)
-    (hx : f.isFiniteNonzero x) :
-    f.isZero x = false ∧ f.isInf x = false ∧ f.isNaN x = false := by
-  have h := (Format.isFiniteNonzeroB_eq_true_iff f x).mpr hx
-  unfold Format.isFiniteNonzeroB at h
-  simp at h
-  exact ⟨h.1.1, h.1.2, h.2⟩
-
-/-- Selecting with two finite-nonzero operands returns the finite argument. -/
-private theorem select_eq_of_finite (f : Format) (a b : BitVec f.width)
-    (sign : Bool) (rm : RoundingMode) (x y : BitVec f.width)
-    (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) (hxy : x = y) :
-    FMulV4.select f a b sign rm x = FMulV4.select f a b sign rm y := by
-  have haS := finiteNonzero_not_special f a ha
-  have hbS := finiteNonzero_not_special f b hb
-  unfold FMulV4.select
-  simp [haS.1, haS.2.1, haS.2.2, hbS.1, hbS.2.1, hbS.2.2, hxy]
-
 /-- Selecting with at least one non-finite operand ignores the finite
 argument. -/
 private theorem select_eq_of_not_finite (f : Format) (a b : BitVec f.width)
@@ -1047,7 +1028,6 @@ theorem FMulV7.eq_v6 (f : Format) (hf : f.Valid)
     · exact select_eq_of_not_finite f a b (FMulV3.specSign f a b) rm
         (FMulV7.finiteResult f a b rm) (FMulV6.finiteResult f a b rm) hfin
   · exact flags_eq_v6 f hf hm a b rm tm
-
 
 /-- Correctness of FMulV7, obtained from the model-level equality with FMulV6
 and FMulV6 correctness. -/

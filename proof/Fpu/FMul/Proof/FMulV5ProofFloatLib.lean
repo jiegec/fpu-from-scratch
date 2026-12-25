@@ -140,18 +140,6 @@ private def operandShift (f : Format) (x : BitVec f.width) : Nat :=
     f.mBits - Nat.log2 (f.manField x).toNat
   else 0
 
-private theorem operandShift_eq (f : Format) (x : BitVec f.width) :
-    operandShift f x =
-      if FMulV3.isSubnormalField f (f.expField x) (f.manField x) then
-        FMulV3.manLeftShiftOf f (f.manField x)
-      else 0 := by
-  unfold operandShift FMulV3.manLeftShiftOf FMulV3.isSubnormalField FMulV3.specIsSubnormal
-  by_cases h0 : (f.expField x).toNat = 0
-  · by_cases hm : (f.manField x).toNat = 0
-    · simp [h0, hm]
-    · simp [h0, hm]
-  · simp [h0]
-
 private theorem normMan_eq_dyadic_scale (f : Format) (hf : f.Valid)
     (x : BitVec f.width) (d : FloatLib.Numerics.Dyadic)
     (hd : Model.toDyadic? (toModel f hf x) = some d)
@@ -1416,16 +1404,6 @@ private theorem product_toReal_eq_normalized (f : Format) (hf : f.Valid)
   push_cast
   ring
 
-private theorem normalized_toReal (f : Format) (a b : BitVec f.width) :
-    (⟨FMulV3.specSign f a b, FMulV3.specM f a b,
-      FMulV3.specE f a b - 2 * (f.mBits : Int)⟩ :
-        FloatLib.Numerics.Dyadic).toReal =
-      (if FMulV3.specSign f a b then (-1 : ℝ) else 1) *
-        (FMulV3.specM f a b : ℝ) *
-        (2 : ℝ) ^ (FMulV3.specE f a b - 2 * (f.mBits : Int)) := by
-  rw [FloatLib.Numerics.Dyadic.toReal,
-    FloatLib.Numerics.Dyadic.cast_signedSignificand]
-
 private theorem specM_lt_two_mul_add_two (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) :
     FMulV3.specM f a b < 2 ^ (2 * f.mBits + 2) := by
@@ -1851,10 +1829,6 @@ private theorem ofFields_zero_toReal (f : Format) (hf : f.Valid) (sign : Bool) :
   cases sign
   · simp [Model.ofFields_false_zero_zero]
   · simp [Model.ofFields_true_zero_zero, Model.toReal_negZero, hsupp]
-
-private theorem real_two_pow_toNat (x : Int) (hx : 0 ≤ x) :
-    (2 : ℝ) ^ (x.toNat : Int) = (2 : ℝ) ^ x := by
-  rw [Int.toNat_of_nonneg hx]
 
 private theorem FMulV3_spec_model_toReal_eq (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
@@ -4750,14 +4724,4 @@ theorem final_pad_plain (f : Format) (hf : f.Valid) (hm : f.mBits < f.bias)
         (Model.mul (toModel f hf a) (toModel f hf b)
           (mode := FAddV5IEEE.toIEEEMode rm) (status := true)).status := by
   have h := final_pad f hf hm a b rm .after
-  exact ⟨h.1, by simpa using h.2⟩
-
-theorem final_pad_plain_before (f : Format) (hf : f.Valid) (hm : f.mBits < f.bias)
-    (a b : BitVec f.width) (rm : Fpu.RoundingMode) :
-    resultAgreesPad f (toFloatFormat f hf) (FMulV4.spec f a b rm)
-        (Model.mul (toModel f hf a) (toModel f hf b)
-          (mode := FAddV5IEEE.toIEEEMode rm)) ∧
-      toIEEEStatus (FMulV5.specFlags f a b rm .before) =
-        expectedBeforeStatus f hf a b rm := by
-  have h := final_pad f hf hm a b rm .before
   exact ⟨h.1, by simpa using h.2⟩

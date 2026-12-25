@@ -11,8 +11,6 @@ multi-cycle protocol proof is in `FDivMultiCycleV1.lean`.
 
 namespace Fpu
 
-
-
 namespace FDivMultiCycleV1
 
 /-- Protocol correctness for V1. -/
@@ -199,8 +197,6 @@ theorem finalize_stateFromWord_eq_v6 (f : Format) (hf : f.Valid)
   · exact h.2.1
   · exact h.2.2.1
   · exact h.2.2.2
-
-
 
 /-- For non-finite inputs the selector ignores its finite fallback and the
 flags are governed only by the input classifications. -/
@@ -528,9 +524,6 @@ theorem stateFromExtended_shift (f : Format) (q0 h r0 R d B : Nat)
                 exact hzero
       rw [hmid]
 
-
 end FDivMultiCycleV1
-
-
 
 end Fpu

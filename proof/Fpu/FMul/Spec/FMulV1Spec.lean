@@ -21,10 +21,6 @@ namespace Fpu
 def FMulV1.exactProdXY (f : Format) (ma mb : BitVec f.mBits) : Nat :=
   (2 ^ f.mBits + ma.toNat) * (2 ^ f.mBits + mb.toNat)
 
-/-- The exact product of the restored significands of two raw encodings. -/
-def FMulV1.exactProd (f : Format) (a b : BitVec f.width) : Nat :=
-  FMulV1.exactProdXY f (f.manField a) (f.manField b)
-
 /-- The biased exponent field of the truncated product of two normal
 operands, as a natural number.  The operand fields are in the normal range,
 so this is the winner's exponent field whenever the result is normal. -/

@@ -23,7 +23,6 @@ theorem exactSumXY_swap (f : Format) (ex ey : BitVec f.eBits)
   unfold FAddV1.exactSumXY
   rw [Nat.add_comm]
 
-
 /-- The exact sum of two positive normal operands, expressed as an integer
 number of units of `2^(eMin - mBits)`, the smallest subnormal quantum. -/
 def FAddV1.exactSum (f : Format) (a b : BitVec f.width) : Nat :=

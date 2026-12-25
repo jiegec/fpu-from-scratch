@@ -306,27 +306,6 @@ private theorem mantAfterPlus_toNat (f : Format) (r : BitVec f.mBits)
   change (x + y).toNat = _
   rw [BitVec.toNat_add_of_lt hsumlt, hze, hy]
 
-private theorem log2_mul_pow2 (a k : Nat) (ha : a ≠ 0) :
-    Nat.log2 (a * 2 ^ k) = Nat.log2 a + k := by
-  have hpowpos : 0 < 2 ^ k := Nat.two_pow_pos k
-  have hne : a * 2 ^ k ≠ 0 := by
-    intro hzero
-    have : a = 0 ∨ 2 ^ k = 0 := Nat.mul_eq_zero.mp hzero
-    omega
-  have hlog := (Nat.log2_eq_iff ha).mp rfl
-  rw [Nat.log2_eq_iff hne]
-  constructor
-  · calc
-      2 ^ (Nat.log2 a + k) = 2 ^ Nat.log2 a * 2 ^ k := Nat.pow_add _ _ _
-      _ ≤ a * 2 ^ k := Nat.mul_le_mul hlog.1 (Nat.le_refl _)
-  · calc
-      a * 2 ^ k < 2 ^ (Nat.log2 a + 1) * 2 ^ k :=
-        Nat.mul_lt_mul_of_pos_right hlog.2 hpowpos
-      _ = 2 ^ (Nat.log2 a + k + 1) := by
-        rw [← Nat.pow_add]
-        congr 1
-        omega
-
 private theorem pow_eBits_eq_two_bias_add_two (f : Format) (hf : f.Valid) :
     2 ^ f.eBits = 2 * f.bias + 2 := by
   have he2 : 2 ≤ f.eBits := hf.1

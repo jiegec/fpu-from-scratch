@@ -289,7 +289,6 @@ private theorem FAddV9.adderResult_eq_of_zero_add_swap (f : Format)
   apply BitVec.toNat_inj.mp
   rw [FAddV9.adderResult_toNat, FAddV9.adderResult_toNat, hsum, hlowS, hlowS']
 
-
 private theorem FAddV9.case1_eq_of_adderResult_eq (f : Format)
     (s s' : FAddV9.Step1 f)
     (hA : FAddV9.adderResult f s = FAddV9.adderResult f s') :
@@ -302,13 +301,6 @@ private theorem FAddV9.case2_eq_of_adderResult_eq (f : Format)
     (hA : FAddV9.adderResult f s = FAddV9.adderResult f s') :
     FAddV9.case2 f s = FAddV9.case2 f s' := by
   unfold FAddV9.case2
-  rw [hA]
-
-private theorem FAddV9.case3_eq_of_adderResult_eq (f : Format)
-    (s s' : FAddV9.Step1 f)
-    (hA : FAddV9.adderResult f s = FAddV9.adderResult f s') :
-    FAddV9.case3 f s = FAddV9.case3 f s' := by
-  unfold FAddV9.case3
   rw [hA]
 
 private theorem FAddV9.case1Man_eq_of_adderResult_eq (f : Format)
@@ -457,18 +449,7 @@ private theorem FAddV9.step2Far_eq_of_zero_add_swap (f : Format)
     · exact congrArg (fun t => t.2.2.2) hC2
     · exact congrArg (fun t => t.2.2.2) hC3
 
-private theorem FAddV10.zeroExtend_zeroExtend_eq {w v u : Nat} (x : BitVec w)
-    (h1 : w ≤ v) :
-    BitVec.zeroExtend u (BitVec.zeroExtend v x) = BitVec.zeroExtend u x := by
-  apply BitVec.toNat_inj.mp
-  simp only [BitVec.zeroExtend, BitVec.toNat_setWidth]
-  have hx := x.isLt
-  have hpow : 2 ^ w ≤ 2 ^ v :=
-    Nat.pow_le_pow_right (by omega : 0 < 2) h1
-  have hxv : x.toNat < 2 ^ v := by omega
-  rw [Nat.mod_eq_of_lt hxv]
-
-theorem FAddV10.zeroExtend_sub_toInt_eq {w v : Nat} (h : w < v)
+private theorem FAddV10.zeroExtend_sub_toInt_eq {w v : Nat} (h : w < v)
     (x y : BitVec w) :
     ((BitVec.zeroExtend v x) - (BitVec.zeroExtend v y)).toInt =
       (x.toNat : Int) - (y.toNat : Int) := by
@@ -512,17 +493,6 @@ private theorem FAddV10.closeManXSigned_eq_of_zero (f : Format) (s : FAddV7.Step
     rw [hzero]
     simp
   simp [hbit]
-
-private theorem FAddV10.closeManYSigned_toInt (f : Format) (s : FAddV7.Step1 f) :
-    (FAddV7.closeManYSigned f s).toInt = (s.manYActual.toNat : Int) := by
-  unfold FAddV7.closeManYSigned
-  exact zeroExtend_toInt_of_lt (by omega : f.mBits + 1 < f.mBits + 4) s.manYActual
-
-private theorem FAddV10.closeManXSigned_toInt_of_zero (f : Format)
-    (s : FAddV7.Step1 f) (hd : s.expDiff.toNat = 0) :
-    (FAddV7.closeManXSigned f s).toInt = (s.manXActual.toNat : Int) := by
-  rw [FAddV10.closeManXSigned_eq_of_zero f s hd]
-  exact zeroExtend_toInt_of_lt (by omega : f.mBits + 1 < f.mBits + 4) s.manXActual
 
 private theorem FAddV10.closeSum1_toInt_of_zero (f : Format)
     (s : FAddV7.Step1 f) (hd : s.expDiff.toNat = 0) :
@@ -786,7 +756,6 @@ private theorem FAddV10.closeRoundBit_eq_of_zero_swap (f : Format)
   have hTop := FAddV10.closeTopOne_eq_of_zero_swap f s s' hd hd' hX hY
   unfold FAddV7.closeRoundBitAfterShift
   simp only [hAbs, hZero, hTop]
-
 
 private theorem FAddV10.mappedNatLtIff (a b : Nat)
     (h : ¬ (a = 0 ∧ b = 1)) :
@@ -1079,7 +1048,7 @@ private theorem FAddV10.expFieldMin_bound (f : Format) (hf : f.Valid)
   · rw [ite_eq_right h]
     exact hB
 
-theorem FAddV10.expXWide_eq_v9_finite (f : Format) (hf : f.Valid)
+private theorem FAddV10.expXWide_eq_v9_finite (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
     FAddV10.expXWide f (FAddV10.step1 f a b) =
       FAddV9.expXWide f (FAddV9.step1 f a b) +
@@ -1101,7 +1070,6 @@ theorem FAddV10.expYWide_eq_v9_finite (f : Format) (hf : f.Valid)
   exact FAddV10.zeroExtend_expFieldMapped_eq f hf
     (if f.expField a < f.expField b then f.expField a else f.expField b)
     (FAddV10.expFieldMin_bound f hf a b ha hb)
-
 
 private theorem FAddV10.bitvec_add_ofNat_zero {n : Nat} (x : BitVec n) :
     x + BitVec.ofNat n 0 = x := by
@@ -1256,35 +1224,6 @@ private theorem FAddV10.bitvec_add_sub_comm {w : Nat} (a b c : BitVec w) :
     (a + b) - c = (a - c) + b := by
   rw [BitVec.sub_eq_add_neg, BitVec.sub_eq_add_neg]
   ac_rfl
-
-private theorem FAddV10.farBase_case1_eq_v9 (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FAddV10.expXWide f (FAddV10.step1 f a b) + BitVec.ofNat (f.eBits + 2) 1 =
-      (FAddV9.expXWide f (FAddV9.step1 f a b) + BitVec.ofNat (f.eBits + 2) 1) +
-        BitVec.ofNat (f.eBits + 2) f.bias := by
-  rw [FAddV10.expXWide_eq_v9_finite f hf a b ha hb]
-  ac_rfl
-
-private theorem FAddV10.farBase_case2_eq_v9 (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FAddV10.expXWide f (FAddV10.step1 f a b) =
-      FAddV9.expXWide f (FAddV9.step1 f a b) +
-        BitVec.ofNat (f.eBits + 2) f.bias :=
-  FAddV10.expXWide_eq_v9_finite f hf a b ha hb
-
-private theorem FAddV10.farBase_case3_eq_v9 (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FAddV10.expXWide f (FAddV10.step1 f a b) - BitVec.ofNat (f.eBits + 2) 1 =
-      FAddV9.expBaseCase3 f (FAddV9.step1 f a b) +
-        BitVec.ofNat (f.eBits + 2) f.bias := by
-  have hbounds := FAddV9.step1_expXActual_bounds f hf a b ha hb
-  have hx : -((2 : Int) ^ (f.eBits - 1)) <
-      (FAddV9.step1 f a b).expXActual.toInt :=
-    FAddV10.neg_pow_lt_of_eMin_le f hbounds.1
-  rw [FAddV10.expXWide_eq_v9_finite f hf a b ha hb,
-    FAddV10.bitvec_add_sub_comm]
-  unfold FAddV9.expBaseCase3 FAddV9.expXWide
-  rw [← FAddV10.signExtend_sub_one_eq f hf (FAddV9.step1 f a b).expXActual hx]
 
 private theorem FAddV10.two_pow_eBits_plus_two_eq (f : Format) (hf : f.Valid) :
     ((2 ^ (f.eBits + 2) : Nat) : Int) = 8 * (2 : Int) ^ (f.eBits - 1) := by
@@ -1446,8 +1385,6 @@ private theorem FAddV10.roundCase_overflow_eq (f : Format) (hf : f.Valid)
   exact FAddV10.farOverflow_eq f hf base9 base10
     (FAddV9.roundCaseCarry f (FAddV10.toV9Step1 f s10) rm man) hBase hB
 
-
-
 private theorem FAddV10.roundCase_compare
     (f : Format) (hf : f.Valid)
     (s10 : FAddV10.Step1 f) (rm : RoundingMode)
@@ -1504,7 +1441,6 @@ private theorem FAddV10.roundCase_compare
   · rw [hV10round, hround_base]
   · rw [hV10sticky, hsticky_base]
   · exact FAddV10.roundCase_overflow_eq f hf s10 rm man base10 base9 hBase hB
-
 
 private theorem FAddV10.expXWide_toInt_eq_v9 (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
@@ -1596,7 +1532,6 @@ private theorem FAddV10.farBase_case3_bounds (f : Format) (hf : f.Valid)
   rw [hbase, hE]
   constructor <;> omega
 
-
 private theorem FAddV10.farBase_case1_eq_generic (f : Format)
     (s10 : FAddV10.Step1 f) (s : FAddV9.Step1 f)
     (hXwide : FAddV10.expXWide f s10 =
@@ -1678,25 +1613,10 @@ private theorem FAddV10.bothSubnormal_zero_eq (f : Format) (hf : f.Valid) :
   rw [hsum]
   simp
 
-
-private theorem FAddV10.ite3_congr {α : Type} (c1 c2 : Bool)
-    (x1 x1' x2 x2' x3 x3' : α)
-    (h1 : x1 = x1') (h2 : x2 = x2') (h3 : x3 = x3') :
-    (if c1 then x1 else if c2 then x2 else x3) =
-      (if c1 then x1' else if c2 then x2' else x3') := by
-  cases c1 <;> cases c2 <;> simp [h1, h2, h3]
-
 private theorem FAddV10.ite3_add_bias {w : Nat} (c1 c2 : Bool)
     (x1 x2 x3 bias : BitVec w) :
     (if c1 then x1 + bias else if c2 then x2 + bias else x3 + bias) =
       (if c1 then x1 else if c2 then x2 else x3) + bias := by
-  cases c1 <;> cases c2 <;> simp
-
-private theorem FAddV10.ite3_decide {α : Type} (P : α → Prop)
-    [DecidablePred P] (c1 c2 : Bool) (x1 x2 x3 : α) :
-    (if c1 then decide (P x1)
-      else if c2 then decide (P x2) else decide (P x3)) =
-    decide (P (if c1 then x1 else if c2 then x2 else x3)) := by
   cases c1 <;> cases c2 <;> simp
 
 private theorem FAddV10.v9_bothSubnormal_exp_toInt (f : Format) (hf : f.Valid)
@@ -1715,27 +1635,6 @@ private theorem FAddV10.v9_bothSubnormal_exp_toInt (f : Format) (hf : f.Valid)
   · rw [toInt_signExtend_of_le (by omega : 1 ≤ f.eBits + 1)
       (by omega : f.eBits + 1 ≤ f.eBits + 2) _]
     exact FAddV4.ofInt_eMin_wide_toInt f hf
-
-private theorem FAddV10.v9_bothSubnormal_not_overflow (f : Format) (hf : f.Valid)
-    (a : BitVec (f.mBits + 5)) :
-    decide (f.eMax <
-      (if a.getLsbD (f.mBits + 3) then
-        BitVec.signExtend (f.eBits + 2)
-          (BitVec.ofInt (f.eBits + 1) f.eMin)
-       else
-        BitVec.signExtend (f.eBits + 2)
-          (BitVec.ofInt (f.eBits + 1) (-(f.bias : Int)))).toInt) = false := by
-  rw [FAddV10.v9_bothSubnormal_exp_toInt f hf a]
-  have hb := bias_intCast f
-  have hmin : f.eMin = 1 - (f.bias : Int) := rfl
-  have hmax : f.eMax = (f.bias : Int) := rfl
-  have hP : (2 : Int) ≤ (2 : Int) ^ (f.eBits - 1) := by
-    have h := Nat.pow_le_pow_right (n := 2) (by omega : 0 < 2)
-      (show 1 ≤ f.eBits - 1 by have := hf.1; omega)
-    exact_mod_cast (by simpa using h : 2 ≤ 2 ^ (f.eBits - 1))
-  cases hbit : a.getLsbD (f.mBits + 3) <;> simp [hbit]
-  · omega
-  · omega
 
 private theorem FAddV10.v9_bothSubnormal_le_eMax (f : Format) (hf : f.Valid)
     (a : BitVec (f.mBits + 5)) :
@@ -1769,24 +1668,13 @@ private theorem FAddV10.v10_bothSubnormal_exp_relation (f : Format) (hf : f.Vali
   · exact FAddV10.bothSubnormal_zero_eq f hf
   · exact FAddV10.bothSubnormal_one_eq f hf
 
-
 private theorem FAddV10.bool_eq_false_of_ne_true {b : Bool} (h : ¬ b = true) :
     b = false := by
   cases b <;> simp_all
 
-private theorem FAddV10.ite_toInt {w : Nat} (c : Bool) (x y : BitVec w) :
-    (if c then x else y).toInt = if c then x.toInt else y.toInt := by
-  cases c <;> rfl
-
 private theorem FAddV10.ite_add_bias {w : Nat} (c : Bool)
     (x y bias : BitVec w) :
     (if c then x + bias else y + bias) = (if c then x else y) + bias := by
-  cases c <;> simp
-
-private theorem FAddV10.ite_decide {α : Type} (P : α → Prop)
-    [DecidablePred P] (c : Bool) (x y : α) :
-    (if c then decide (P x) else decide (P y)) =
-      decide (P (if c then x else y)) := by
   cases c <;> simp
 
 private theorem FAddV10.step2Far_compare
@@ -1884,7 +1772,6 @@ private theorem FAddV10.step2Far_compare
         by_cases hc2 : FAddV9.case2 f (FAddV10.toV9Step1 f s10) = true
         · simp [hc2]
         · simp [hc2]
-
 
 private theorem FAddV10.step1_ext {f : Format} (s1 s2 : FAddV9.Step1 f)
     (h1 : s1.signA = s2.signA)
@@ -1996,7 +1883,7 @@ private theorem FAddV9.step1_expDiff_toNat_eq_zero_of_swap (f : Format) (hf : f.
   rw [hdiff]
   simp
 
-theorem FAddV10.toV9Step1_subtract_eq (f : Format) (a b : BitVec f.width) :
+private theorem FAddV10.toV9Step1_subtract_eq (f : Format) (a b : BitVec f.width) :
     (FAddV10.toV9Step1 f (FAddV10.step1 f a b)).subtract =
       (FAddV9.step1 f a b).subtract := rfl
 
@@ -2777,13 +2664,13 @@ private theorem FAddV10.finiteRes_eq_v8 (f : Format) (hf : f.Valid)
   rw [FAddV10.finiteExp_eq_v8 f hf st10 st9 rm hSign hExp hOv,
     FAddV10.finiteMan_eq_v8 f st10 st9 rm hSign hMan hOv, hSign]
 
-theorem FAddV10.step1_expDiff_eq_v9 (f : Format) (hf : f.Valid)
+private theorem FAddV10.step1_expDiff_eq_v9 (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) :
     (FAddV10.step1 f a b).expDiff = (FAddV9.step1 f a b).expDiff := by
   rw [← FAddV10.toV9Step1_expDiff_eq f hf a b]
   rfl
 
-theorem FAddV10.step1_subtract_eq_v9 (f : Format) (a b : BitVec f.width) :
+private theorem FAddV10.step1_subtract_eq_v9 (f : Format) (a b : BitVec f.width) :
     (FAddV10.step1 f a b).subtract = (FAddV9.step1 f a b).subtract := by
   rw [← FAddV10.toV9Step1_subtract_eq f a b]
   rfl
@@ -3071,7 +2958,7 @@ private theorem FAddV10.step3Rel_of_finite (f : Format) (hf : f.Valid)
       exact FAddV9.step3_finiteOverflow_false_of_useFar_false f hf a b ha hb rm hUse9False
     exact FAddV10.step3Rel_of_useClose f s10 s9 rm hUse10False hUse9False hClose hNoOv
 
-theorem FAddV10.step1_common_eq_v9 (f : Format) (a b : BitVec f.width) :
+private theorem FAddV10.step1_common_eq_v9 (f : Format) (a b : BitVec f.width) :
     (FAddV10.step1 f a b).signA = (FAddV9.step1 f a b).signA ∧
     (FAddV10.step1 f a b).signB = (FAddV9.step1 f a b).signB ∧
     (FAddV10.step1 f a b).expA = (FAddV9.step1 f a b).expA ∧
@@ -3230,20 +3117,6 @@ private theorem FAddV10.isFiniteNonzero_of_not_special (f : Format)
     · left
       exact hExp0
 
-private theorem FAddV10.special_of_not_finite (f : Format) (x : BitVec f.width)
-    (h : ¬ f.isFiniteNonzero x) :
-    f.isZero x = true ∨ f.isInf x = true ∨ f.isNaN x = true := by
-  by_cases hz : f.isZero x = true
-  · exact Or.inl hz
-  · have hzf : f.isZero x = false := FAddV10.bool_eq_false_of_ne_true hz
-    by_cases hi : f.isInf x = true
-    · exact Or.inr (Or.inl hi)
-    · have hif : f.isInf x = false := FAddV10.bool_eq_false_of_ne_true hi
-      by_cases hn : f.isNaN x = true
-      · exact Or.inr (Or.inr hn)
-      · have hnf : f.isNaN x = false := FAddV10.bool_eq_false_of_ne_true hn
-        exact absurd (FAddV10.isFiniteNonzero_of_not_special f x hzf hif hnf) h
-
 private theorem FAddV10.bool_false_of_or_false_left {a b : Bool}
     (h : (a || b) = false) : a = false := by
   cases ha : a
@@ -3255,7 +3128,6 @@ private theorem FAddV10.bool_false_of_or_false_right {a b : Bool}
   cases hb : b
   · rfl
   · simp [hb] at h
-
 
 theorem FAddV10.step4_eq_v9_of_special (f : Format)
     (a b : BitVec f.width) (rm : RoundingMode)

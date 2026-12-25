@@ -53,11 +53,6 @@ def srt4Loop (B : Nat) : Nat → Int → Int → Int × Int
       let st := srt4Step B r S
       srt4Loop B n st.1 st.2
 
-
-/-- Signed interpretation of the low six bits of the radix-4 estimate. -/
-def srt4Signed6 (raw : Nat) : Int :=
-  if raw < 32 then (raw : Int) else (raw : Int) - 64
-
 /-- P-D high-bit estimate `h` from the radix-4 CSA registers. -/
 def srt4Estimate (f : Format) (sum carry : Nat) : Int :=
   let W := FDivV7.u f

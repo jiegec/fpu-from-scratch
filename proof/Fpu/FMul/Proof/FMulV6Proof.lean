@@ -5,6 +5,14 @@ import Fpu.FMul.Proof.FMulV4Proof
 import Fpu.FMul.Proof.FMulV3Proof
 import Lean.Elab.Tactic.Omega
 
+/-!
+FMulV6 keeps the V5 interface but changes the finite datapath: subnormal
+mantissas are left unnormalized, the product is shifted by the subnormal
+leading-zero count, and the product exponent is corrected by the same amount.
+The proof relates the new finite datapath and flags to V5 and concludes
+correctness.
+-/
+
 set_option maxHeartbeats 2000000
 
 namespace Fpu
@@ -117,8 +125,6 @@ private theorem mantAfterPlus_toNat_local (f : Format) (r : BitVec f.mBits)
     exact hlt
   change (x + y).toNat = _
   rw [BitVec.toNat_add_of_lt hsumlt, hze, hy]
-
-
 
 private theorem toInt_sub_of_range_local {w : Nat} (hw : 1 ≤ w)
     (x y : BitVec w)
@@ -324,7 +330,6 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     | inl hR => exact Or.inr hR
     | inr hq => exact Or.inl hq
 
-
 private theorem round_or_sticky_eq (R u : Nat) (_hu : 1 ≤ u) :
     (decide (2 ^ (u - 1) ≤ R) || decide (R % 2 ^ (u - 1) ≠ 0)) =
       decide (R ≠ 0) := by
@@ -343,8 +348,6 @@ private theorem round_or_sticky_eq (R u : Nat) (_hu : 1 ≤ u) :
       · have hlt : R < 2 ^ (u - 1) := Nat.lt_of_not_le hle
         have hmod : R % 2 ^ (u - 1) = R := Nat.mod_eq_of_lt hlt
         exact Or.inr (by rw [hmod]; exact hR)
-
-
 
 private theorem bias_add_one_eq_pow (f : Format) (_hf : f.Valid) :
     (2 ^ (f.eBits - 1) : Nat) = f.bias + 1 := by
@@ -605,12 +608,6 @@ private theorem expMulOf_toInt (f : Format) (hf : f.Valid)
   unfold FMulV6.expMulOf
   change (x + y).toInt = uA.toInt + uB.toInt
   rw [toInt_add_of_range_local hw x y hlo hhi, hx, hy]
-
-private def v5Step3 (f : Format) (a b : BitVec f.width) : FMulV6.Step3 f :=
-  { expMulAdj := FMulV5.step3ExpMulAdjOf f a b
-    resMan := FMulV5.step3ResManOf f a b
-    roundBit := FMulV5.step3RoundBitOf f a b
-    stickyBit := FMulV5.step3StickyBitOf f a b }
 
 private theorem step3_expMulAdj_eq_v5 (f : Format)
     (a b : BitVec f.width)
@@ -1587,26 +1584,6 @@ private theorem negBias_add_bias_eq_zero (f : Format) (hf : f.Valid) :
   have hzero : BitVec.toInt (0 : BitVec (f.eBits + 1)) = 0 := BitVec.toInt_zero
   rw [toInt_add_of_range_local hw _ _ hlo hhi, hx, hy, hzero]
   omega
-
-private theorem expAfterShift_true_toInt (f : Format) (hf : f.Valid)
-    (expMulAdj : BitVec (f.eBits + 2)) :
-    (FMulV3.expMulAdjAfterShiftOf f true expMulAdj).toInt = -(f.bias : Int) := by
-  have he2 : 2 ≤ f.eBits := hf.1
-  have hpowE := pow_eBits_eq_two_bias_add_two_local f hf
-  have hpowI : ((2 ^ f.eBits : Nat) : Int) = 2 * (f.bias : Int) + 2 := by
-    exact_mod_cast hpowE
-  unfold FMulV3.expMulAdjAfterShiftOf
-  simp only [ite_true]
-  have hw : 1 ≤ f.eBits + 1 := by omega
-  have hpowW : ((2 ^ (f.eBits + 1 - 1) : Nat) : Int) =
-      2 * (f.bias : Int) + 2 := by
-    rw [show f.eBits + 1 - 1 = f.eBits by omega]
-    exact hpowI
-  apply toInt_ofInt_of_range_local (w := f.eBits + 1) hw
-  · rw [hpowW]
-    omega
-  · rw [hpowW]
-    omega
 
 private theorem roundingLogic_zero_sticky_eq (rm : RoundingMode) (sign : Bool)
     (M S : Nat) (hS : 1 ≤ S) (hMpos : M ≠ 0) (hMlt : M < 2 ^ (S - 1)) :
