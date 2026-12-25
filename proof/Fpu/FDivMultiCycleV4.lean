@@ -1,5 +1,6 @@
 import Fpu.FDivV7
 import Fpu.FDivMultiCycle
+import Fpu.FDivMultiCycleV3
 
 /-!
 # FDivMultiCycleV4 model
@@ -28,10 +29,53 @@ def generatedDigits (f : Format) : Nat := bitsPerCycle f * iterCycles f
 /-- Extra quotient digits beyond the required precision. -/
 def extraDigits (f : Format) : Nat := generatedDigits f - totalDigits f
 
-/-- V4 arithmetic computation. -/
+/-- One V4 cycle: radix-4 SRT followed by radix-2 SRT. -/
+def hwStep (f : Format) (B sum carry pos neg : Nat) :
+    Nat × Nat × Nat × Nat :=
+  let st := FDivMultiCycleV3.srt4HwStep f B sum carry pos neg
+  FDivV7.r2Step f B st.1 st.2.1 st.2.2.1 st.2.2.2
+
+/-- V4 iteration loop. -/
+def hwLoop (f : Format) (B : Nat) :
+    Nat → Nat × Nat × Nat × Nat → Nat × Nat × Nat × Nat
+  | 0, st => st
+  | n + 1, st =>
+      let st' := hwStep f B st.1 st.2.1 st.2.2.1 st.2.2.2
+      hwLoop f B n st'
+
+/-- Result of the V4 hardware loop. -/
+def hwResult (f : Format) (a b : BitVec f.width) :
+    Nat × Nat × Nat × Nat :=
+  hwLoop f (FDivV3.manActual f b) (iterCycles f)
+    (FDivV7.initSum f a b, FDivV7.initCarry f a b, 1, 0)
+
+/-- Final signed residual of the V4 loop. -/
+def hwFinalResidual (f : Format) (a b : BitVec f.width) : Int :=
+  let st := hwResult f a b
+  FDivV7.hwFinalResidual f st.1 st.2.1
+
+/-- Corrected remainder-nonzero flag for the V4 loop. -/
+def hwRemainderNonZero (f : Format) (a b : BitVec f.width) : Bool :=
+  let r := hwFinalResidual f a b
+  decide (r ≠ 0) && decide (r ≠ -(FDivV3.manActual f b : Int))
+
+/-- Ordinary quotient word after the V4 loop. -/
+def hwWordNat (f : Format) (a b : BitVec f.width) : Nat :=
+  let st := hwResult f a b
+  let r := FDivV7.hwFinalResidual f st.1 st.2.1
+  Int.toNat ((st.2.2.1 : Int) - (st.2.2.2 : Int)
+    - (if r < 0 then (1 : Int) else 0))
+
+/-- V4 quotient state including any generated extra quotient bits. -/
+def hwQuotientState (f : Format) (a b : BitVec f.width) :
+    FDivMultiCycleV1.QuotientState f :=
+  FDivMultiCycleV1.stateFromExtended f (hwWordNat f a b)
+    (generatedDigits f) (hwRemainderNonZero f a b)
+
+/-- V4 arithmetic computation through the actual cascaded datapath. -/
 def compute (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (tm : TininessMode) : BitVec f.width × Flags :=
-  FDivV7 f a b rm tm
+  FDivMultiCycleV1.finalize f a b rm tm (hwQuotientState f a b)
 
 /-- Start a division request from the reset state. -/
 def start (f : Format) (a b : BitVec f.width)
