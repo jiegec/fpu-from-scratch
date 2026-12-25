@@ -18,6 +18,9 @@ import Fpu.FAddV5Proof
 import Fpu.FMulV1
 import Fpu.FMulV1Spec
 import Fpu.FMulV1Proof
+import Fpu.FMulV2
+import Fpu.FMulV2Spec
+import Fpu.FMulV2Proof
 import Fpu.FDivV1
 import Fpu.FDivV1Spec
 import Fpu.FDivV1Proof
