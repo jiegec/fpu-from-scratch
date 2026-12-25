@@ -39,3 +39,6 @@ import Fpu.FDivV4Proof
 import Fpu.FDivV5
 import Fpu.FDivV5Spec
 import Fpu.FDivV5Proof
+import Fpu.FDivV6
+import Fpu.FDivV6Spec
+import Fpu.FDivV6Proof
