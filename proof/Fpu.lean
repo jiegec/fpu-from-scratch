@@ -15,6 +15,8 @@ import Fpu.FAddV4Proof
 import Fpu.FAddV5
 import Fpu.FAddV5Spec
 import Fpu.FAddV5Proof
+import Fpu.FAddV5SpecFloatLib
+import Fpu.FAddV5ProofFloatLib
 import Fpu.FMulV1
 import Fpu.FMulV1Spec
 import Fpu.FMulV1Proof
