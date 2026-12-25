@@ -1950,7 +1950,7 @@ private theorem FMulV3_spec_model_toReal_eq (f : Format) (hf : f.Valid)
       have hpow2 : (2 : ℝ) ^ (f.mBits + 1) = (2 : ℝ) ^ f.mBits * 2 := by
         rw [pow_succ]
       rw [hpow2]
-      ring
+      ring_nf
     · simp only [hc, ite_false, Int.add_zero]
       have hbase : 2 ^ f.mBits + (q' - 2 ^ f.mBits) = q' := by omega
       rw [hbase]
