@@ -1378,13 +1378,9 @@ theorem FAddV2.finish_correct (f : Format) (hf : f.Valid)
 
 /-- FAddV2 computes the exact sum rounded to the format in the selected
 rounding mode, for positive normal inputs and non-overflowing results. -/
-theorem FAddV2_correct (f : Format) (hf : f.Valid) :
-    ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
-      f.isPosNormal a →
-      f.isPosNormal b →
-      FAddV2.specExp f a b rm ≤ 2 ^ f.eBits - 2 →
-      FAddV2 f a b rm tm = (FAddV2.spec f a b rm, Flags.zero) := by
-  intro a b rm tm ha hb hno
+theorem FAddV2_correct : FAddV2_correct_statement := by
+  unfold FAddV2_correct_statement
+  intro f hf a b rm tm ha hb hno
   let expA := f.expField a
   let expB := f.expField b
   let manA := f.manField a

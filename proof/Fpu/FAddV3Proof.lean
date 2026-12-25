@@ -4474,13 +4474,9 @@ theorem FAddV3.close_correct (f : Format) (hf : f.Valid)
             (by simpa [sumAbs, s] using hbit1f)
             (by simpa [sumAbs] using hsubf)
 
-theorem FAddV3_correct (f : Format) (hf : f.Valid) :
-    ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
-      f.isFiniteNonzero a →
-      f.isFiniteNonzero b →
-      FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2 →
-      FAddV3 f a b rm tm = (FAddV3.spec f a b rm, Flags.zero) := by
-  intro a b rm tm ha hb hno
+theorem FAddV3_correct : FAddV3_correct_statement := by
+  unfold FAddV3_correct_statement
+  intro f hf a b rm tm ha hb hno
   let s := FAddV3.sortOperands f a b
   have hround : FAddV3.roundPack f rm (FAddV3.unrounded f rm a b) =
       FAddV3.spec f a b rm := by

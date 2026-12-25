@@ -1,4 +1,5 @@
 import Fpu.Format
+import Fpu.FAddV3
 
 /-!
 # FAddV3 specification
@@ -123,5 +124,14 @@ def FAddV3.spec (f : Format) (a b : BitVec f.width)
   f.pack (BitVec.ofBool (FAddV3.resultSign f a b rm))
     (BitVec.ofNat f.eBits (FAddV3.specExp f a b rm))
     (BitVec.ofNat f.mBits (FAddV3.specMant f a b rm))
+
+/-- The correctness statement of FAddV3, separated from its proof. -/
+def FAddV3_correct_statement : Prop :=
+  ∀ (f : Format) (_hf : f.Valid)
+    (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
+    f.isFiniteNonzero a →
+    f.isFiniteNonzero b →
+    FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2 →
+    FAddV3 f a b rm tm = (FAddV3.spec f a b rm, Flags.zero)
 
 end Fpu

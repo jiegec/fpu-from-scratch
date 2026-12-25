@@ -1,4 +1,5 @@
 import Fpu.Format
+import Fpu.FAddV1
 
 /-!
 # FAddV1 specification
@@ -44,5 +45,14 @@ def FAddV1.spec (f : Format) (a b : BitVec f.width) : BitVec f.width :=
     (BitVec.ofNat f.eBits (u + 1))
     (BitVec.ofNat f.mBits (significand - 2 ^ f.mBits))
 
+/-- The correctness statement of FAddV1, separated from its proof. -/
+def FAddV1_correct_statement : Prop :=
+  ∀ (f : Format) (_hf : f.Valid)
+    (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
+    f.isPosNormal a →
+    f.isPosNormal b →
+    (let v := FAddV1.exactSum f a b
+     Nat.log2 v - f.mBits + 1 ≤ 2 ^ f.eBits - 2) →
+    FAddV1 f a b rm tm = (FAddV1.spec f a b, Flags.zero)
 
 end Fpu

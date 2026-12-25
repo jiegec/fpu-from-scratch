@@ -1,5 +1,6 @@
 import Fpu.Format
 import Fpu.FAddV1Spec
+import Fpu.FAddV2
 
 /-!
 # FAddV2 specification
@@ -104,5 +105,14 @@ theorem FAddV2.specXY_swap (f : Format) (ex ey : BitVec f.eBits)
       FAddV2.specMantXY f ex ey mx my rm :=
     (FAddV2.specMantXY_swap f ex ey mx my rm).symm
   rw [hE, hM]
+
+/-- The correctness statement of FAddV2, separated from its proof. -/
+def FAddV2_correct_statement : Prop :=
+  ∀ (f : Format) (_hf : f.Valid)
+    (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
+    f.isPosNormal a →
+    f.isPosNormal b →
+    FAddV2.specExp f a b rm ≤ 2 ^ f.eBits - 2 →
+    FAddV2 f a b rm tm = (FAddV2.spec f a b rm, Flags.zero)
 
 end Fpu

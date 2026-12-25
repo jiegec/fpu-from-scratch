@@ -296,14 +296,9 @@ positive normal operands, provided the rounded result does not overflow.
 says the result exponent field fits in the normal range; equivalently, the
 exact sum is below the overflow threshold.  This is exactly the domain in
 which FAddV1 is documented to be correct. -/
-theorem FAddV1_correct (f : Format) (hf : f.Valid) :
-    ∀ (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode),
-      f.isPosNormal a →
-      f.isPosNormal b →
-      (let v := FAddV1.exactSum f a b
-       Nat.log2 v - f.mBits + 1 ≤ 2 ^ f.eBits - 2) →
-      FAddV1 f a b rm tm = (FAddV1.spec f a b, Flags.zero) := by
-  intro a b rm tm ha hb hno
+theorem FAddV1_correct : FAddV1_correct_statement := by
+  unfold FAddV1_correct_statement
+  intro f hf a b rm tm ha hb hno
   let expA := f.expField a
   let expB := f.expField b
   let manA := f.manField a
