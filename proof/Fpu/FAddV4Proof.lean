@@ -1869,14 +1869,6 @@ theorem FAddV4.close_subnormal_state_global (f : Format) (hf : f.Valid)
       (by simpa using hbit1) (by simpa using hout))
 
 
-theorem FAddV3.specExp_eq_zero_of_lt (f : Format) (a b : BitVec f.width)
-    (rm : RoundingMode) (h : FAddV3.resultMagnitude f a b < 2 ^ f.mBits) :
-    FAddV3.specExp f a b rm = 0 := by
-  dsimp [FAddV3.specExp, FAddV3.roundExp]
-  by_cases h0 : FAddV3.resultMagnitude f a b = 0
-  · simp [h0]
-  · simp [h0, h]
-
 theorem FAddV4.finiteResult_eq_of_exact (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (rm : RoundingMode)

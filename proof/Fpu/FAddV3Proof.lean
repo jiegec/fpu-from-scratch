@@ -4493,4 +4493,13 @@ theorem FAddV3_correct : FAddV3_correct_statement := by
     (FAddV3.spec f a b rm, Flags.zero)
   rw [hround]
 
+/-- A magnitude below the smallest normal significand has exponent field zero. -/
+theorem FAddV3.specExp_eq_zero_of_lt (f : Format) (a b : BitVec f.width)
+    (rm : RoundingMode) (h : FAddV3.resultMagnitude f a b < 2 ^ f.mBits) :
+    FAddV3.specExp f a b rm = 0 := by
+  dsimp [FAddV3.specExp, FAddV3.roundExp]
+  by_cases h0 : FAddV3.resultMagnitude f a b = 0
+  · simp [h0]
+  · simp [h0, h]
+
 end Fpu
