@@ -21,7 +21,7 @@ private theorem pow_eBits_eq_two_bias_add_two_local (f : Format) (hf : f.Valid) 
   unfold Format.bias
   omega
 
-private theorem bias_add_one_eq_pow (f : Format) (hf : f.Valid) :
+private theorem bias_add_one_eq_pow (f : Format) (_hf : f.Valid) :
     f.bias + 1 = 2 ^ (f.eBits - 1) := by
   unfold Format.bias
   have hb := Nat.one_le_two_pow (n := f.eBits - 1)
@@ -123,7 +123,7 @@ private theorem expUnbiasedOf_toInt_subnormal (f : Format) (hf : f.Valid)
     rw [eMin_eq_local, hbI]
     omega
   unfold FMulV3.expUnbiasedOf
-  simp only [hsub, if_true]
+  simp only [hsub, ite_true]
   exact toInt_ofInt_of_range_local (w := f.eBits) he1 f.eMin hlo hhi
 
 private theorem normal_exp_bounds (f : Format) (x : BitVec f.width)
@@ -158,11 +158,11 @@ private theorem expUnbiasedOf_toInt_normal (f : Format) (hf : f.Valid)
     (he1 : 1 ≤ e.toNat) (he2 : e.toNat ≤ 2 ^ f.eBits - 2) :
     (FMulV3.expUnbiasedOf f e m).toInt = (e.toNat : Int) - (f.bias : Int) := by
   unfold FMulV3.expUnbiasedOf
-  simp only [hnot, Bool.false_eq_true, if_false]
+  simp only [hnot, Bool.false_eq_true, ite_false]
   exact expActual_toInt f hf e he1 he2
 
 private theorem expUnbiasedOf_toInt (f : Format) (hf : f.Valid)
-    (hmb : f.mBits < f.bias) (x : BitVec f.width)
+    (_hmb : f.mBits < f.bias) (x : BitVec f.width)
     (hx : f.isFiniteNonzero x) :
     (FMulV3.expUnbiasedOf f (f.expField x) (f.manField x)).toInt =
       if FMulV3.isSubnormalField f (f.expField x) (f.manField x) then
@@ -170,11 +170,11 @@ private theorem expUnbiasedOf_toInt (f : Format) (hf : f.Valid)
       else
         (f.expField x).toNat - (f.bias : Int) := by
   by_cases hsub : FMulV3.isSubnormalField f (f.expField x) (f.manField x) = true
-  · rw [if_pos hsub]
+  · rw [ite_eq_left hsub]
     exact expUnbiasedOf_toInt_subnormal f hf _ _ hsub
   · have hnot : FMulV3.isSubnormalField f (f.expField x) (f.manField x) = false :=
       Bool.eq_false_iff.mpr hsub
-    rw [if_neg (by simp [hnot])]
+    rw [ite_eq_right (by simp [hnot])]
     have hb := normal_exp_bounds f x hx hnot
     exact expUnbiasedOf_toInt_normal f hf _ _ hnot hb.1 hb.2
 
@@ -230,7 +230,7 @@ private theorem subnormal_iff_exp_zero (f : Format) (x : BitVec f.width)
       · exact absurd he h
       · exact h
     unfold FMulV3.isSubnormalField
-    simp [decide_eq_true_eq, he, hm]
+    simp [he, hm]
 
 private theorem manAActual_eq_v6 (f : Format) (x : BitVec f.width)
     (hx : f.isFiniteNonzero x) :
@@ -276,7 +276,7 @@ private theorem pow_eBits_add_one_int (f : Format) (hf : f.Valid) :
   exact_mod_cast hN
 
 private theorem expABiased_toNat_cast (f : Format) (hf : f.Valid)
-    (hmb : f.mBits < f.bias) (x : BitVec f.width)
+    (_hmb : f.mBits < f.bias) (x : BitVec f.width)
     (hx : f.isFiniteNonzero x) :
     ((FMulV8.expABiasedOf f x).toNat : Int) =
       (FMulV3.expUnbiasedOf f (f.expField x) (f.manField x)).toInt +
@@ -291,7 +291,7 @@ private theorem expABiased_toNat_cast (f : Format) (hf : f.Valid)
       apply Nat.mod_eq_of_lt
       have h2 := pow_two_ge_two f.eBits hf.1
       omega
-    simp only [he, if_true]
+    simp only [he, ite_true]
     rw [h1, hu, eMin_eq_local]
     omega
   · have hnot : FMulV3.isSubnormalField f (f.expField x) (f.manField x) = false := by
@@ -299,7 +299,7 @@ private theorem expABiased_toNat_cast (f : Format) (hf : f.Valid)
       simp [he]
     have hb := normal_exp_bounds f x hx hnot
     have hu := expUnbiasedOf_toInt_normal f hf _ _ hnot hb.1 hb.2
-    simp only [he, if_false]
+    simp only [he, ite_false]
     rw [hu]
     omega
 
@@ -537,8 +537,8 @@ private theorem expMul_eq_v6 (f : Format) (hf : f.Valid)
 
 private theorem mulLeftShifted_eq_v6 (f : Format) (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FMulV8.mulAdjustedOf f a b = FMulV6.mulAdjustedOf f a b := by
-  unfold FMulV8.mulAdjustedOf FMulV6.mulAdjustedOf
+    FMulV8.mulLeftShiftedOf f a b = FMulV6.mulLeftShiftedOf f a b := by
+  unfold FMulV8.mulLeftShiftedOf FMulV6.mulLeftShiftedOf
   rw [mul_eq_v6 f a b ha hb]
   rfl
 
@@ -548,14 +548,14 @@ private theorem extractLsb_shift1 (f : Format) (m : BitVec (2 * f.mBits + 2)) :
   ext i hi
   have hlt : f.mBits + i < 2 * f.mBits + 1 := by omega
   have hone : 1 + (f.mBits + i) = f.mBits + 1 + i := by omega
-  simp [BitVec.getLsbD_extractLsb', hlt, hone]
+  simp [hlt, hone]
 
 private theorem extractLsb_shift0 (f : Format) (m : BitVec (2 * f.mBits + 2)) :
     (m.extractLsb' 0 (2 * f.mBits + 1)).extractLsb' f.mBits f.mBits =
       m.extractLsb' f.mBits f.mBits := by
   ext i hi
   have hlt : f.mBits + i < 2 * f.mBits + 1 := by omega
-  simp [BitVec.getLsbD_extractLsb', hlt]
+  simp [hlt]
 
 private theorem v8_resMan_eq_v2 (f : Format) (m : BitVec (2 * f.mBits + 2)) :
     (if m.getLsbD (2 * f.mBits + 1) then
@@ -603,8 +603,8 @@ private theorem expAdjusted_rel (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FMulV8.expAdjustedOf f a b =
-      FMulV6.expAdjustedOf f a b + BitVec.ofNat (f.eBits + 2) f.bias := by
+    FMulV8.expMulAfterLeftShiftOf f a b =
+      FMulV6.expMulAfterLeftShiftOf f a b + BitVec.ofNat (f.eBits + 2) f.bias := by
   let E := f.eBits + 2
   let uA := FMulV3.expUnbiasedOf f (f.expField a) (f.manField a)
   let uB := FMulV3.expUnbiasedOf f (f.expField b) (f.manField b)
@@ -661,7 +661,7 @@ private theorem expAdjusted_rel (f : Format) (hf : f.Valid)
   by_cases hsub : (FMulV6.isSubnormalA f a || FMulV6.isSubnormalB f b) = true
   · have hsub8 : (FMulV8.isSubnormalA f a || FMulV8.isSubnormalB f b) = true :=
       hcond8.trans hsub
-    unfold FMulV8.expAdjustedOf FMulV6.expAdjustedOf
+    unfold FMulV8.expMulAfterLeftShiftOf FMulV6.expMulAfterLeftShiftOf
     simp only [hsub, hsub8, hshift8, ite_true]
     have hsTo : (BitVec.ofNat E (FMulV6.manLeftShiftOf f a b)).toInt =
         ((FMulV6.manLeftShiftOf f a b : Nat) : Int) :=
@@ -722,14 +722,14 @@ private theorem expAdjusted_rel (f : Format) (hf : f.Valid)
       Bool.eq_false_iff.mpr hsub
     have hsubf8 : (FMulV8.isSubnormalA f a || FMulV8.isSubnormalB f b) = false :=
       hcond8.trans hsubf
-    unfold FMulV8.expAdjustedOf FMulV6.expAdjustedOf
+    unfold FMulV8.expMulAfterLeftShiftOf FMulV6.expMulAfterLeftShiftOf
     simp only [hsubf, hsubf8, hshift8, Bool.false_eq_true, ite_false]
     exact expMul_eq_v6 f hf hmb a b ha hb
 
 private theorem carry_eq_v6 (f : Format) (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV8.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) =
-      (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) := by
+    (FMulV8.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) =
+      (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) := by
   rw [mulLeftShifted_eq_v6 f a b ha hb]
 
 private theorem expMulAdj_rel (f : Format) (hf : f.Valid)
@@ -743,11 +743,11 @@ private theorem expMulAdj_rel (f : Format) (hf : f.Valid)
   have hExp := expAdjusted_rel f hf hmb a b ha hb
   have hC := carry_eq_v6 f a b ha hb
   unfold FMulV8.step3Of FMulV6.step3Of
-  simp only [hL, hExp, hC]
-  by_cases hc : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = true
+  simp only [hL, hExp]
+  by_cases hc : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = true
   · simp only [hc, ite_true]
     ac_rfl
-  · have hcf : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
+  · have hcf : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
       Bool.eq_false_iff.mpr hc
     simp only [hcf, Bool.false_eq_true, ite_false]
 
@@ -767,7 +767,7 @@ private theorem v6_expAdjusted_toInt (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV6.expAdjustedOf f a b).toInt =
+    (FMulV6.expMulAfterLeftShiftOf f a b).toInt =
       (FMulV3.expUnbiasedOf f (f.expField a) (f.manField a)).toInt +
         (FMulV3.expUnbiasedOf f (f.expField b) (f.manField b)).toInt -
         (if (FMulV6.isSubnormalA f a || FMulV6.isSubnormalB f b) then
@@ -805,7 +805,7 @@ private theorem v6_expAdjusted_toInt (f : Format) (hf : f.Valid)
     have h := v6_expMul_signExtend_toInt f hf hmb a b ha hb
     simpa [E, uA, uB] using h
   by_cases hsub : (FMulV6.isSubnormalA f a || FMulV6.isSubnormalB f b) = true
-  · unfold FMulV6.expAdjustedOf
+  · unfold FMulV6.expMulAfterLeftShiftOf
     simp only [hsub, ite_true]
     have hsTo : (BitVec.ofNat E (FMulV6.manLeftShiftOf f a b)).toInt =
         ((FMulV6.manLeftShiftOf f a b : Nat) : Int) :=
@@ -823,7 +823,7 @@ private theorem v6_expAdjusted_toInt (f : Format) (hf : f.Valid)
     rw [toInt_sub_of_range_local hwE _ _ hlo hhi, hExt, hsTo]
   · have hsubf : (FMulV6.isSubnormalA f a || FMulV6.isSubnormalB f b) = false :=
       Bool.eq_false_iff.mpr hsub
-    unfold FMulV6.expAdjustedOf
+    unfold FMulV6.expMulAfterLeftShiftOf
     simp only [hsubf, Bool.false_eq_true, ite_false]
     rw [hExt]
     dsimp [uA, uB]
@@ -834,8 +834,8 @@ private theorem v6_expAdjusted_bounds (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
     2 - 2 * (f.bias : Int) - (f.mBits : Int) ≤
-        (FMulV6.expAdjustedOf f a b).toInt ∧
-      (FMulV6.expAdjustedOf f a b).toInt ≤ 2 * (f.bias : Int) := by
+        (FMulV6.expMulAfterLeftShiftOf f a b).toInt ∧
+      (FMulV6.expMulAfterLeftShiftOf f a b).toInt ≤ 2 * (f.bias : Int) := by
   have hform := v6_expAdjusted_toInt f hf hmb a b ha hb
   have huA := expUnbiasedOf_toInt_bounds f hf hmb a ha
   have huB := expUnbiasedOf_toInt_bounds f hf hmb b hb
@@ -872,7 +872,7 @@ private theorem v6_expAdjusted_bounds (f : Format) (hf : f.Valid)
       simp only [hsubf, Bool.false_eq_true, ite_false]
       omega
 
-private theorem ofNat_eBits_add_two_one_toInt (f : Format) (hf : f.Valid) :
+private theorem ofNat_eBits_add_two_one_toInt (f : Format) (_hf : f.Valid) :
     (BitVec.ofNat (f.eBits + 2) 1).toInt = 1 := by
   apply toInt_ofNat_small_local (w := f.eBits + 2)
   · omega
@@ -899,27 +899,27 @@ private theorem v6_expMulAdj_bounds (f : Format) (hf : f.Valid)
   have h1to : (BitVec.ofNat E 1).toInt = 1 := by
     dsimp [E]
     exact ofNat_eBits_add_two_one_toInt f hf
-  have hplus : (FMulV6.expAdjustedOf f a b + BitVec.ofNat E 1).toInt =
-      (FMulV6.expAdjustedOf f a b).toInt + 1 := by
+  have hplus : (FMulV6.expMulAfterLeftShiftOf f a b + BitVec.ofNat E 1).toInt =
+      (FMulV6.expMulAfterLeftShiftOf f a b).toInt + 1 := by
     have hlo : -((2 ^ (E - 1) : Nat) : Int) ≤
-        (FMulV6.expAdjustedOf f a b).toInt + (BitVec.ofNat E 1).toInt := by
+        (FMulV6.expMulAfterLeftShiftOf f a b).toInt + (BitVec.ofNat E 1).toInt := by
       rw [h1to, hhalf]
       omega
-    have hhi : (FMulV6.expAdjustedOf f a b).toInt +
+    have hhi : (FMulV6.expMulAfterLeftShiftOf f a b).toInt +
           (BitVec.ofNat E 1).toInt < ((2 ^ (E - 1) : Nat) : Int) := by
       rw [h1to, hhalf]
       omega
     rw [toInt_add_of_range_local hwE _ _ hlo hhi, h1to]
   simp only [FMulV6.step3Of]
-  by_cases hc : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = true
+  by_cases hc : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = true
   · simp only [hc, ite_true]
     change 2 - 2 * (f.bias : Int) - (f.mBits : Int) ≤
-        (FMulV6.expAdjustedOf f a b + BitVec.ofNat E 1).toInt ∧
-      (FMulV6.expAdjustedOf f a b + BitVec.ofNat E 1).toInt ≤
+        (FMulV6.expMulAfterLeftShiftOf f a b + BitVec.ofNat E 1).toInt ∧
+      (FMulV6.expMulAfterLeftShiftOf f a b + BitVec.ofNat E 1).toInt ≤
         2 * (f.bias : Int) + 1
     rw [hplus]
     constructor <;> omega
-  · have hcf : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
+  · have hcf : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
       Bool.eq_false_iff.mpr hc
     simp only [hcf, Bool.false_eq_true, ite_false]
     constructor
@@ -930,8 +930,8 @@ private theorem v6_expAdjusted_add_one_toInt (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV6.expAdjustedOf f a b + BitVec.ofNat (f.eBits + 2) 1).toInt =
-      (FMulV6.expAdjustedOf f a b).toInt + 1 := by
+    (FMulV6.expMulAfterLeftShiftOf f a b + BitVec.ofNat (f.eBits + 2) 1).toInt =
+      (FMulV6.expMulAfterLeftShiftOf f a b).toInt + 1 := by
   let E := f.eBits + 2
   have hwE : 1 ≤ E := by dsimp [E]; omega
   have hhalf : ((2 ^ (E - 1) : Nat) : Int) = 4 * (f.bias : Int) + 4 := by
@@ -946,10 +946,10 @@ private theorem v6_expAdjusted_add_one_toInt (f : Format) (hf : f.Valid)
     dsimp [E]
     exact ofNat_eBits_add_two_one_toInt f hf
   have hlo : -((2 ^ (E - 1) : Nat) : Int) ≤
-      (FMulV6.expAdjustedOf f a b).toInt + (BitVec.ofNat E 1).toInt := by
+      (FMulV6.expMulAfterLeftShiftOf f a b).toInt + (BitVec.ofNat E 1).toInt := by
     rw [h1to, hhalf]
     omega
-  have hhi : (FMulV6.expAdjustedOf f a b).toInt +
+  have hhi : (FMulV6.expMulAfterLeftShiftOf f a b).toInt +
         (BitVec.ofNat E 1).toInt < ((2 ^ (E - 1) : Nat) : Int) := by
     rw [h1to, hhalf]
     omega
@@ -959,8 +959,8 @@ private theorem v8_expAdjusted_toInt (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV8.expAdjustedOf f a b).toInt =
-      (FMulV6.expAdjustedOf f a b).toInt + (f.bias : Int) := by
+    (FMulV8.expMulAfterLeftShiftOf f a b).toInt =
+      (FMulV6.expMulAfterLeftShiftOf f a b).toInt + (f.bias : Int) := by
   let E := f.eBits + 2
   have hwE : 1 ≤ E := by dsimp [E]; omega
   have hhalf : ((2 ^ (E - 1) : Nat) : Int) = 4 * (f.bias : Int) + 4 := by
@@ -973,10 +973,10 @@ private theorem v8_expAdjusted_toInt (f : Format) (hf : f.Valid)
   have hbounds := v6_expAdjusted_bounds f hf hmb a b ha hb
   have hBto := ofNat_eBits_add_two_bias_toInt f hf
   have hlo : -((2 ^ (E - 1) : Nat) : Int) ≤
-      (FMulV6.expAdjustedOf f a b).toInt + (BitVec.ofNat E f.bias).toInt := by
+      (FMulV6.expMulAfterLeftShiftOf f a b).toInt + (BitVec.ofNat E f.bias).toInt := by
     rw [hBto, hhalf]
     omega
-  have hhi : (FMulV6.expAdjustedOf f a b).toInt +
+  have hhi : (FMulV6.expMulAfterLeftShiftOf f a b).toInt +
         (BitVec.ofNat E f.bias).toInt < ((2 ^ (E - 1) : Nat) : Int) := by
     rw [hBto, hhalf]
     omega
@@ -995,13 +995,13 @@ private theorem outputSubnormal_eq_v6 (f : Format) (hf : f.Valid)
   have hAddOne := v6_expAdjusted_add_one_toInt f hf hmb a b ha hb
   simp only [FMulV8.step3Of, FMulV6.outputSubnormalOf, FMulV6.step3Of]
   simp only [hC]
-  by_cases hc : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = true
+  by_cases hc : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = true
   · simp only [hc, ite_true]
     rw [hAddOne, hE8]
     apply decide_eq_decide.mpr
     rw [eMin_eq_local]
     omega
-  · have hcf : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
+  · have hcf : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
       Bool.eq_false_iff.mpr hc
     simp only [hcf, Bool.false_eq_true, ite_false]
     rw [hE8]
@@ -1009,7 +1009,7 @@ private theorem outputSubnormal_eq_v6 (f : Format) (hf : f.Valid)
     rw [eMin_eq_local]
     omega
 
-private theorem ofNat_eBits_add_two_zero_toInt (f : Format) (hf : f.Valid) :
+private theorem ofNat_eBits_add_two_zero_toInt (f : Format) (_hf : f.Valid) :
     (BitVec.ofNat (f.eBits + 2) 0).toInt = 0 := by
   apply toInt_ofNat_small_local (w := f.eBits + 2)
   · omega
@@ -1024,8 +1024,8 @@ private theorem rightShift_toNat_eq_v6 (f : Format) (hf : f.Valid)
       (FMulV3.rightShiftOf f (FMulV6.step3Of f a b).expMulAdj).toNat := by
   let E := f.eBits + 2
   let s := (FMulV6.step3Of f a b).expMulAdj
-  let e6 := FMulV6.expAdjustedOf f a b
-  let e8 := FMulV8.expAdjustedOf f a b
+  let e6 := FMulV6.expMulAfterLeftShiftOf f a b
+  let e8 := FMulV8.expMulAfterLeftShiftOf f a b
   change (FMulV8.step3Of f a b).rightShift.toNat =
     (FMulV3.rightShiftOf f s).toNat
   have hwE : 1 ≤ E := by dsimp [E]; omega
@@ -1048,14 +1048,14 @@ private theorem rightShift_toNat_eq_v6 (f : Format) (hf : f.Valid)
     simpa [e8, e6] using v8_expAdjusted_toInt f hf hmb a b ha hb
   have hAddOne : (e6 + BitVec.ofNat E 1).toInt = e6.toInt + 1 := by
     simpa [e6, E] using v6_expAdjusted_add_one_toInt f hf hmb a b ha hb
-  have hC : (FMulV8.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) =
-      (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) :=
+  have hC : (FMulV8.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) =
+      (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) :=
     carry_eq_v6 f a b ha hb
-  have hsDef : s = if (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) then
+  have hsDef : s = if (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) then
       e6 + BitVec.ofNat E 1 else e6 := by
     simp only [s, e6, E, FMulV6.step3Of]
   have hR8Def : (FMulV8.step3Of f a b).rightShift =
-      if (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) then
+      if (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) then
         BitVec.setWidth f.eBits (BitVec.ofNat E 0 - e8)
       else BitVec.setWidth f.eBits (BitVec.ofNat E 1 - e8) := by
     simp only [FMulV8.step3Of, hC, e8, E]
@@ -1107,7 +1107,7 @@ private theorem rightShift_toNat_eq_v6 (f : Format) (hf : f.Valid)
       omega
     rw [toNat_of_toInt_nonneg_lt_local _ h0 hltE, hRS6To]
   rw [hR8Def]
-  by_cases hc : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = true
+  by_cases hc : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = true
   · simp only [hc, ite_true]
     have hsEq : s = e6 + BitVec.ofNat E 1 := by
       rw [hsDef]
@@ -1148,16 +1148,16 @@ private theorem rightShift_toNat_eq_v6 (f : Format) (hf : f.Valid)
     apply Nat.mod_eq_of_lt
     rw [Int.toNat_lt' (Nat.two_pow_pos f.eBits)]
     exact hdLt2e
-  · have hcf : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
+  · have hcf : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
       Bool.eq_false_iff.mpr hc
     have hidx : 2 * f.mBits + 1 < 2 * f.mBits + 2 := by omega
-    have hcf' : (FMulV6.mulAdjustedOf f a b)[2 * f.mBits + 1] = false := by
+    have hcf' : (FMulV6.mulLeftShiftedOf f a b)[2 * f.mBits + 1] = false := by
       rw [← BitVec.getLsbD_eq_getElem hidx]
       exact hcf
-    simp only [hcf, hcf', Bool.false_eq_true, ite_false]
+    simp only [hcf, Bool.false_eq_true, ite_false]
     have hsEq : s = e6 := by
       rw [hsDef]
-      simp [hcf, hcf']
+      simp [hcf']
     have hsTo : s.toInt = e6.toInt := by rw [hsEq]
     have he8lo : 2 - (f.bias : Int) - (f.mBits : Int) ≤ e8.toInt := by
       rw [hE8]
@@ -1230,7 +1230,7 @@ private theorem roundAfterShift_eq_v6 (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FMulV8.roundAfterShiftOf f a b = FMulV6.roundAfterShiftOf f a b := by
+    FMulV8.roundBitAfterShiftOf f a b = FMulV6.roundBitAfterShiftOf f a b := by
   have hsubEq := outputSubnormal_eq_v6 f hf hmb a b ha hb
   have hfields := step3_mul_fields_eq f a b ha hb
   have hres := hfields.1
@@ -1240,7 +1240,7 @@ private theorem roundAfterShift_eq_v6 (f : Format) (hf : f.Valid)
       rw [← hsubEq]
       exact hsub8
     have hRS := rightShift_toNat_eq_v6 f hf hmb a b ha hb hsub8
-    unfold FMulV8.roundAfterShiftOf FMulV6.roundAfterShiftOf
+    unfold FMulV8.roundBitAfterShiftOf FMulV6.roundBitAfterShiftOf
     unfold FMulV3.roundBitAfterShiftOf
     simp only [hsub8, hsub6, hres, hround, ite_true]
     rw [hRS]
@@ -1249,14 +1249,14 @@ private theorem roundAfterShift_eq_v6 (f : Format) (hf : f.Valid)
       exact Bool.eq_false_iff.mpr hsub8
     have hsub8f : (FMulV8.step3Of f a b).outputSubnormal = false :=
       Bool.eq_false_iff.mpr hsub8
-    unfold FMulV8.roundAfterShiftOf FMulV6.roundAfterShiftOf
+    unfold FMulV8.roundBitAfterShiftOf FMulV6.roundBitAfterShiftOf
     simp only [hsub8f, hsub6, hround, Bool.false_eq_true, ite_false]
 
 private theorem stickyAfterShift_eq_v6 (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FMulV8.stickyAfterShiftOf f a b = FMulV6.stickyAfterShiftOf f a b := by
+    FMulV8.stickyBitAfterShiftOf f a b = FMulV6.stickyBitAfterShiftOf f a b := by
   have hsubEq := outputSubnormal_eq_v6 f hf hmb a b ha hb
   have hfields := step3_mul_fields_eq f a b ha hb
   have hres := hfields.1
@@ -1267,7 +1267,7 @@ private theorem stickyAfterShift_eq_v6 (f : Format) (hf : f.Valid)
       rw [← hsubEq]
       exact hsub8
     have hRS := rightShift_toNat_eq_v6 f hf hmb a b ha hb hsub8
-    unfold FMulV8.stickyAfterShiftOf FMulV6.stickyAfterShiftOf
+    unfold FMulV8.stickyBitAfterShiftOf FMulV6.stickyBitAfterShiftOf
     unfold FMulV3.stickyBitAfterShiftOf
     simp only [hsub8, hsub6, hres, hround, hsticky, ite_true]
     rw [hRS]
@@ -1276,7 +1276,7 @@ private theorem stickyAfterShift_eq_v6 (f : Format) (hf : f.Valid)
       exact Bool.eq_false_iff.mpr hsub8
     have hsub8f : (FMulV8.step3Of f a b).outputSubnormal = false :=
       Bool.eq_false_iff.mpr hsub8
-    unfold FMulV8.stickyAfterShiftOf FMulV6.stickyAfterShiftOf
+    unfold FMulV8.stickyBitAfterShiftOf FMulV6.stickyBitAfterShiftOf
     simp only [hsub8f, hsub6, hsticky, Bool.false_eq_true, ite_false]
 
 private theorem v8_expMulAdj_toInt (f : Format) (hf : f.Valid)
@@ -1314,8 +1314,8 @@ private theorem expAfterShift_rel (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    FMulV8.expAfterShiftOf f a b =
-      BitVec.signExtend (f.eBits + 2) (FMulV6.expAfterShiftOf f a b)
+    FMulV8.expMulAdjAfterShiftOf f a b =
+      BitVec.signExtend (f.eBits + 2) (FMulV6.expMulAdjAfterShiftOf f a b)
         + BitVec.ofNat (f.eBits + 2) f.bias := by
   let E := f.eBits + 2
   let s6 := (FMulV6.step3Of f a b).expMulAdj
@@ -1341,8 +1341,8 @@ private theorem expAfterShift_rel (f : Format) (hf : f.Valid)
   · have hsub6 : FMulV6.outputSubnormalOf f a b = true := by
       rw [← hsubEq]
       exact hsub8
-    unfold FMulV8.expAfterShiftOf FMulV6.expAfterShiftOf
-    unfold FMulV3.expAfterShiftOf
+    unfold FMulV8.expMulAdjAfterShiftOf FMulV6.expMulAdjAfterShiftOf
+    unfold FMulV3.expMulAdjAfterShiftOf
     simp only [hsub8, hsub6, ite_true]
     apply BitVec.eq_of_toInt_eq
     have h0 : (BitVec.ofNat E 0).toInt = 0 := by
@@ -1390,8 +1390,8 @@ private theorem expAfterShift_rel (f : Format) (hf : f.Valid)
     have hsGe' : 1 - (f.bias : Int) ≤ s6.toInt := by
       rw [eMin_eq_local] at hsGe
       exact hsGe
-    unfold FMulV8.expAfterShiftOf FMulV6.expAfterShiftOf
-    unfold FMulV3.expAfterShiftOf
+    unfold FMulV8.expMulAdjAfterShiftOf FMulV6.expMulAdjAfterShiftOf
+    unfold FMulV3.expMulAdjAfterShiftOf
     simp only [hsub8f, hsub6f, Bool.false_eq_true, ite_false]
     have hsw : (BitVec.setWidth (f.eBits + 1) s6).toInt = s6.toInt := by
       have hlo : -((2 ^ ((f.eBits + 1) - 1) : Nat) : Int) ≤ s6.toInt := by
@@ -1443,13 +1443,13 @@ private theorem v6_manBActual_eq_v3_normal (f : Format) (b : BitVec f.width)
 private theorem v6_mulAdjusted_eq_v3_normal (f : Format) (a b : BitVec f.width)
     (hA : FMulV6.isSubnormalA f a = false)
     (hB : FMulV6.isSubnormalB f b = false) :
-    FMulV6.mulAdjustedOf f a b =
+    FMulV6.mulLeftShiftedOf f a b =
       FMulV3.mulOf f
         (FMulV3.manActualOf f (f.expField a) (f.manField a))
         (FMulV3.manActualOf f (f.expField b) (f.manField b)) := by
   have hMA := v6_manAActual_eq_v3_normal f a hA
   have hMB := v6_manBActual_eq_v3_normal f b hB
-  unfold FMulV6.mulAdjustedOf
+  unfold FMulV6.mulLeftShiftedOf
   simp only [hA, hB, Bool.false_eq_true, Bool.or_self, ite_false]
   unfold FMulV6.mulOf FMulV3.mulOf
   rw [hMA, hMB]
@@ -1460,7 +1460,7 @@ private theorem v6_expAdjusted_eq_v3_normal (f : Format) (hf : f.Valid)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (hA : FMulV6.isSubnormalA f a = false)
     (hB : FMulV6.isSubnormalB f b = false) :
-    FMulV6.expAdjustedOf f a b =
+    FMulV6.expMulAfterLeftShiftOf f a b =
       FMulV3.expMulOf f
         (FMulV3.expActualOf f (f.expField a) (f.manField a))
         (FMulV3.expActualOf f (f.expField b) (f.manField b)) := by
@@ -1508,7 +1508,7 @@ private theorem v6_expAdjusted_eq_v3_normal (f : Format) (hf : f.Valid)
       omega
     · rw [hEB]
       exact huBb.2
-  have hL : (FMulV6.expAdjustedOf f a b).toInt = uA.toInt + uB.toInt := by
+  have hL : (FMulV6.expMulAfterLeftShiftOf f a b).toInt = uA.toInt + uB.toInt := by
     have h := v6_expAdjusted_toInt f hf hmb a b ha hb
     rw [hcond] at h
     simp only [Bool.false_eq_true, ite_false] at h
@@ -1523,9 +1523,9 @@ private theorem v6_expAdjusted_eq_v3_normal (f : Format) (hf : f.Valid)
 private theorem v6_resMan_eq_v5_normal (f : Format) (a b : BitVec f.width)
     (hA : FMulV6.isSubnormalA f a = false)
     (hB : FMulV6.isSubnormalB f b = false) :
-    (FMulV6.step3Of f a b).resMan = FMulV5.step3ManOf f a b := by
+    (FMulV6.step3Of f a b).resMan = FMulV5.step3ResManOf f a b := by
   have hmul := v6_mulAdjusted_eq_v3_normal f a b hA hB
-  simp only [FMulV6.step3Of, FMulV5.step3ManOf, hmul]
+  simp only [FMulV6.step3Of, FMulV5.step3ResManOf, hmul]
 
 private theorem v6_expMulAdj_eq_v5_normal (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
@@ -1662,21 +1662,21 @@ private theorem v6_expMulAdj_le_two_of_subnormalA (f : Format) (hf : f.Valid)
     simp [hAt]
   have hform := v6_expAdjusted_toInt f hf hmb a b ha hb
   rw [hcond] at hform
-  simp only [Bool.true_eq, ite_true] at hform
+  simp only [ite_true] at hform
   have huA : (FMulV3.expUnbiasedOf f (f.expField a) (f.manField a)).toInt = f.eMin :=
     expUnbiasedOf_toInt_subnormal f hf _ _ hsubA
   have huB := (expUnbiasedOf_toInt_bounds f hf hmb b hb).2
-  have hAdjLe : (FMulV6.expAdjustedOf f a b).toInt ≤ 1 := by
+  have hAdjLe : (FMulV6.expMulAfterLeftShiftOf f a b).toInt ≤ 1 := by
     rw [hform, huA, eMin_eq_local]
     have hsh : (0 : Int) ≤ ((FMulV6.manLeftShiftOf f a b : Nat) : Int) := by
       exact_mod_cast Nat.zero_le _
     omega
   simp only [FMulV6.step3Of]
-  by_cases hc : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = true
+  by_cases hc : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = true
   · simp only [hc, ite_true]
     rw [v6_expAdjusted_add_one_toInt f hf hmb a b ha hb]
     omega
-  · have hcf : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
+  · have hcf : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
       Bool.eq_false_iff.mpr hc
     simp only [hcf, Bool.false_eq_true, ite_false]
     omega
@@ -1693,21 +1693,21 @@ private theorem v6_expMulAdj_le_two_of_subnormalB (f : Format) (hf : f.Valid)
     simp [hBt]
   have hform := v6_expAdjusted_toInt f hf hmb a b ha hb
   rw [hcond] at hform
-  simp only [Bool.true_eq, ite_true] at hform
+  simp only [ite_true] at hform
   have huB : (FMulV3.expUnbiasedOf f (f.expField b) (f.manField b)).toInt = f.eMin :=
     expUnbiasedOf_toInt_subnormal f hf _ _ hsubB
   have huA := (expUnbiasedOf_toInt_bounds f hf hmb a ha).2
-  have hAdjLe : (FMulV6.expAdjustedOf f a b).toInt ≤ 1 := by
+  have hAdjLe : (FMulV6.expMulAfterLeftShiftOf f a b).toInt ≤ 1 := by
     rw [hform, huB, eMin_eq_local]
     have hsh : (0 : Int) ≤ ((FMulV6.manLeftShiftOf f a b : Nat) : Int) := by
       exact_mod_cast Nat.zero_le _
     omega
   simp only [FMulV6.step3Of]
-  by_cases hc : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = true
+  by_cases hc : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = true
   · simp only [hc, ite_true]
     rw [v6_expAdjusted_add_one_toInt f hf hmb a b ha hb]
     omega
-  · have hcf : (FMulV6.mulAdjustedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
+  · have hcf : (FMulV6.mulLeftShiftedOf f a b).getLsbD (2 * f.mBits + 1) = false :=
       Bool.eq_false_iff.mpr hc
     simp only [hcf, Bool.false_eq_true, ite_false]
     omega
@@ -1763,17 +1763,17 @@ private def v6CarryAfterPlus (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Bool :=
   (FMulV2.mantAfterPlus f (FMulV6.resManAfterShiftOf f a b)
     (FAddV2.roundingLogic rm (FMulV3.specSign f a b)
-      (FMulV6.roundAfterShiftOf f a b) (FMulV6.stickyAfterShiftOf f a b)
+      (FMulV6.roundBitAfterShiftOf f a b) (FMulV6.stickyBitAfterShiftOf f a b)
       ((FMulV6.resManAfterShiftOf f a b).getLsbD 0))).getLsbD f.mBits
 
 private theorem v6_finiteOf_expAfterPlus_eq (f : Format)
     (a b : BitVec f.width) (rm : RoundingMode) :
     (FMulV6.finiteOf f a b rm).expAfterPlus =
       if v6CarryAfterPlus f a b rm then
-        FMulV6.expAfterShiftOf f a b + BitVec.ofNat (f.eBits + 1) 1
-      else FMulV6.expAfterShiftOf f a b := by
+        FMulV6.expMulAdjAfterShiftOf f a b + BitVec.ofNat (f.eBits + 1) 1
+      else FMulV6.expMulAdjAfterShiftOf f a b := by
   unfold FMulV6.finiteOf v6CarryAfterPlus
-  unfold FMulV3.expAfterCarryOf
+  unfold FMulV3.expMulAdjAfterPlusOf
   rfl
 
 private theorem ofInt_negBias_toInt (f : Format) (hf : f.Valid) :
@@ -1790,9 +1790,9 @@ private theorem ofInt_negBias_toInt (f : Format) (hf : f.Valid) :
 private theorem v6_expAfterShift_true_toInt (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
     (hsub : FMulV6.outputSubnormalOf f a b = true) :
-    (FMulV6.expAfterShiftOf f a b).toInt = -(f.bias : Int) := by
-  unfold FMulV6.expAfterShiftOf
-  unfold FMulV3.expAfterShiftOf
+    (FMulV6.expMulAdjAfterShiftOf f a b).toInt = -(f.bias : Int) := by
+  unfold FMulV6.expMulAdjAfterShiftOf
+  unfold FMulV3.expMulAdjAfterShiftOf
   simp only [hsub, ite_true]
   exact ofInt_negBias_toInt f hf
 
@@ -1801,7 +1801,7 @@ private theorem v6_expAfterShift_false_toInt (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (hsub : FMulV6.outputSubnormalOf f a b = false) :
-    (FMulV6.expAfterShiftOf f a b).toInt =
+    (FMulV6.expMulAdjAfterShiftOf f a b).toInt =
       (FMulV6.step3Of f a b).expMulAdj.toInt := by
   have hhalfBits : ((2 ^ f.eBits : Nat) : Int) = 2 * (f.bias : Int) + 2 :=
     pow_eBits_int f hf
@@ -1815,8 +1815,8 @@ private theorem v6_expAfterShift_false_toInt (f : Format) (hf : f.Valid)
     rw [eMin_eq_local] at h
     exact h
   have hbounds := v6_expMulAdj_bounds f hf hmb a b ha hb
-  unfold FMulV6.expAfterShiftOf
-  unfold FMulV3.expAfterShiftOf
+  unfold FMulV6.expMulAdjAfterShiftOf
+  unfold FMulV3.expMulAdjAfterShiftOf
   simp only [hsub, Bool.false_eq_true, ite_false]
   have hsw : (BitVec.setWidth (f.eBits + 1)
         (FMulV6.step3Of f a b).expMulAdj).toInt =
@@ -1834,7 +1834,7 @@ private theorem v6_expAfterShift_false_toInt (f : Format) (hf : f.Valid)
   rw [hsw]
 
 private theorem getLsbD_false_of_toNat_lt {w i : Nat} (x : BitVec w)
-    (hi : i < w) (h : x.toNat < 2 ^ i) : x.getLsbD i = false := by
+    (_hi : i < w) (h : x.toNat < 2 ^ i) : x.getLsbD i = false := by
   by_cases hb : x.getLsbD i = true
   · exfalso
     have hlen : x.toNat < 2 ^ (i + 1) := by
@@ -1851,13 +1851,13 @@ private theorem v6_expAfterShift_toInt_bounds (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    -(f.bias : Int) ≤ (FMulV6.expAfterShiftOf f a b).toInt ∧
-      (FMulV6.expAfterShiftOf f a b).toInt ≤ 2 * (f.bias : Int) + 1 := by
+    -(f.bias : Int) ≤ (FMulV6.expMulAdjAfterShiftOf f a b).toInt ∧
+      (FMulV6.expMulAdjAfterShiftOf f a b).toInt ≤ 2 * (f.bias : Int) + 1 := by
   have hhalfBits : ((2 ^ f.eBits : Nat) : Int) = 2 * (f.bias : Int) + 2 :=
     pow_eBits_int f hf
   by_cases hsub : FMulV6.outputSubnormalOf f a b = true
-  · unfold FMulV6.expAfterShiftOf
-    unfold FMulV3.expAfterShiftOf
+  · unfold FMulV6.expMulAdjAfterShiftOf
+    unfold FMulV3.expMulAdjAfterShiftOf
     simp only [hsub, ite_true]
     have hof : (BitVec.ofInt (f.eBits + 1) (-(f.bias : Int))).toInt =
         -(f.bias : Int) := by
@@ -1881,8 +1881,8 @@ private theorem v6_expAfterShift_toInt_bounds (f : Format) (hf : f.Valid)
       rw [eMin_eq_local] at h
       exact h
     have hbounds := v6_expMulAdj_bounds f hf hmb a b ha hb
-    unfold FMulV6.expAfterShiftOf
-    unfold FMulV3.expAfterShiftOf
+    unfold FMulV6.expMulAdjAfterShiftOf
+    unfold FMulV3.expMulAdjAfterShiftOf
     simp only [hsubf, Bool.false_eq_true, ite_false]
     have hsw : (BitVec.setWidth (f.eBits + 1)
           (FMulV6.step3Of f a b).expMulAdj).toInt =
@@ -1908,13 +1908,13 @@ private theorem v6_carryAfterPlus_true_imp_expAfterShift_le (f : Format)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (rm : RoundingMode) (hc : v6CarryAfterPlus f a b rm = true) :
-    (FMulV6.expAfterShiftOf f a b).toInt ≤ 2 * (f.bias : Int) := by
+    (FMulV6.expMulAdjAfterShiftOf f a b).toInt ≤ 2 * (f.bias : Int) := by
   have hbpos : (1 : Int) ≤ (f.bias : Int) := by
     have hm1 : 1 ≤ f.mBits := hf.2
     have : 1 ≤ f.bias := by omega
     exact_mod_cast this
   have hbounds := v6_expAfterShift_toInt_bounds f hf hmb a b ha hb
-  by_cases hmax : (FMulV6.expAfterShiftOf f a b).toInt =
+  by_cases hmax : (FMulV6.expMulAdjAfterShiftOf f a b).toInt =
       2 * (f.bias : Int) + 1
   · exfalso
     have hsubf : FMulV6.outputSubnormalOf f a b = false := by
@@ -1934,7 +1934,7 @@ private theorem v6_carryAfterPlus_true_imp_expAfterShift_le (f : Format)
     have hcarryFalse : v6CarryAfterPlus f a b rm = false := by
       unfold v6CarryAfterPlus
       let inc := FAddV2.roundingLogic rm (FMulV3.specSign f a b)
-        (FMulV6.roundAfterShiftOf f a b) (FMulV6.stickyAfterShiftOf f a b)
+        (FMulV6.roundBitAfterShiftOf f a b) (FMulV6.stickyBitAfterShiftOf f a b)
         ((FMulV6.resManAfterShiftOf f a b).getLsbD 0)
       have htoNat := mantAfterPlus_toNat f (FMulV6.resManAfterShiftOf f a b) inc
       have hincle : (if inc then (1 : Nat) else 0) ≤ 1 := by
@@ -1957,7 +1957,7 @@ private theorem v6_finiteOf_expAfterPlus_toInt (f : Format) (hf : f.Valid)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
     (rm : RoundingMode) :
     (FMulV6.finiteOf f a b rm).expAfterPlus.toInt =
-      (FMulV6.expAfterShiftOf f a b).toInt +
+      (FMulV6.expMulAdjAfterShiftOf f a b).toInt +
         (if v6CarryAfterPlus f a b rm then (1 : Int) else 0) := by
   have hbpos : (1 : Int) ≤ (f.bias : Int) := by
     have hm1 : 1 ≤ f.mBits := hf.2
@@ -1980,7 +1980,7 @@ private theorem v6_finiteOf_expAfterPlus_toInt (f : Format) (hf : f.Valid)
     simp only [hc, ite_true]
     have hle := v6_carryAfterPlus_true_imp_expAfterShift_le f hf hmb a b ha hb rm hc
     have hlo : -((2 ^ (E1 - 1) : Nat) : Int) ≤
-        (FMulV6.expAfterShiftOf f a b).toInt +
+        (FMulV6.expMulAdjAfterShiftOf f a b).toInt +
           (BitVec.ofNat (f.eBits + 1) 1).toInt := by
       rw [hOne]
       have h := hbounds.1
@@ -1989,7 +1989,7 @@ private theorem v6_finiteOf_expAfterPlus_toInt (f : Format) (hf : f.Valid)
         exact hpowI
       rw [hE]
       omega
-    have hhi : (FMulV6.expAfterShiftOf f a b).toInt +
+    have hhi : (FMulV6.expMulAdjAfterShiftOf f a b).toInt +
           (BitVec.ofNat (f.eBits + 1) 1).toInt <
         ((2 ^ (E1 - 1) : Nat) : Int) := by
       rw [hOne]
@@ -2027,7 +2027,7 @@ private def v8CarryAfterPlus (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Bool :=
   (FMulV2.mantAfterPlus f (FMulV8.resManAfterShiftOf f a b)
     (FAddV2.roundingLogic rm (FMulV3.specSign f a b)
-      (FMulV8.roundAfterShiftOf f a b) (FMulV8.stickyAfterShiftOf f a b)
+      (FMulV8.roundBitAfterShiftOf f a b) (FMulV8.stickyBitAfterShiftOf f a b)
       ((FMulV8.resManAfterShiftOf f a b).getLsbD 0))).getLsbD f.mBits
 
 private theorem v8CarryAfterPlus_eq_v6 (f : Format) (hf : f.Valid)
@@ -2045,8 +2045,8 @@ private theorem v8_finiteOf_expAfterPlus_eq (f : Format)
     (a b : BitVec f.width) (rm : RoundingMode) :
     (FMulV8.finiteOf f a b rm).expAfterPlus =
       if v8CarryAfterPlus f a b rm then
-        FMulV8.expAfterShiftOf f a b + BitVec.ofNat (f.eBits + 2) 1
-      else FMulV8.expAfterShiftOf f a b := by
+        FMulV8.expMulAdjAfterShiftOf f a b + BitVec.ofNat (f.eBits + 2) 1
+      else FMulV8.expMulAdjAfterShiftOf f a b := by
   unfold FMulV8.finiteOf v8CarryAfterPlus
   rfl
 
@@ -2054,15 +2054,15 @@ private theorem v8_expAfterShift_toInt (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV8.expAfterShiftOf f a b).toInt =
-      (FMulV6.expAfterShiftOf f a b).toInt + (f.bias : Int) := by
+    (FMulV8.expMulAdjAfterShiftOf f a b).toInt =
+      (FMulV6.expMulAdjAfterShiftOf f a b).toInt + (f.bias : Int) := by
   have hC := outputSubnormal_eq_v6 f hf hmb a b ha hb
   by_cases hsub8 : (FMulV8.step3Of f a b).outputSubnormal = true
   · have hsub6 : FMulV6.outputSubnormalOf f a b = true := by
       rw [← hC]
       exact hsub8
-    unfold FMulV8.expAfterShiftOf FMulV6.expAfterShiftOf
-    unfold FMulV3.expAfterShiftOf
+    unfold FMulV8.expMulAdjAfterShiftOf FMulV6.expMulAdjAfterShiftOf
+    unfold FMulV3.expMulAdjAfterShiftOf
     simp only [hsub8, hsub6, ite_true]
     rw [ofNat_eBits_add_two_zero_toInt f hf, ofInt_negBias_toInt f hf]
     omega
@@ -2071,7 +2071,7 @@ private theorem v8_expAfterShift_toInt (f : Format) (hf : f.Valid)
     have hsub6f : FMulV6.outputSubnormalOf f a b = false := by
       rw [← hC]
       exact hsub8f
-    unfold FMulV8.expAfterShiftOf
+    unfold FMulV8.expMulAdjAfterShiftOf
     simp only [hsub8f, Bool.false_eq_true, ite_false]
     have hV8adj := v8_expMulAdj_toInt f hf hmb a b ha hb
     have hV6sh := v6_expAfterShift_false_toInt f hf hmb a b ha hb hsub6f
@@ -2159,17 +2159,17 @@ private theorem v8_expAfterPlus_eq (f : Format) (hf : f.Valid)
   by_cases hc : v6CarryAfterPlus f a b rm = true
   · simp only [hc, ite_true]
     rw [hRadd]
-    have hL : (FMulV8.expAfterShiftOf f a b + BitVec.ofNat E 1).toInt =
-        ((FMulV6.expAfterShiftOf f a b).toInt + (f.bias : Int)) + 1 := by
+    have hL : (FMulV8.expMulAdjAfterShiftOf f a b + BitVec.ofNat E 1).toInt =
+        ((FMulV6.expMulAdjAfterShiftOf f a b).toInt + (f.bias : Int)) + 1 := by
       have hlo : -((2 ^ (E - 1) : Nat) : Int) ≤
-          (FMulV8.expAfterShiftOf f a b).toInt +
+          (FMulV8.expMulAdjAfterShiftOf f a b).toInt +
             (BitVec.ofNat E 1).toInt := by
         rw [hOneE]
         have h := hV6shB.1
         have h' := hV6shB.2
         rw [hV8sh]
         omega
-      have hhi : (FMulV8.expAfterShiftOf f a b).toInt +
+      have hhi : (FMulV8.expMulAdjAfterShiftOf f a b).toInt +
             (BitVec.ofNat E 1).toInt < ((2 ^ (E - 1) : Nat) : Int) := by
         rw [hOneE]
         have h := hV6shB.2
@@ -2177,7 +2177,7 @@ private theorem v8_expAfterPlus_eq (f : Format) (hf : f.Valid)
         omega
       rw [toInt_add_of_range_local hwE _ _ hlo hhi, hV8sh, hOneE]
     have hV6p : (FMulV6.finiteOf f a b rm).expAfterPlus.toInt =
-        (FMulV6.expAfterShiftOf f a b).toInt + 1 := by
+        (FMulV6.expMulAdjAfterShiftOf f a b).toInt + 1 := by
       have h := hV6plusTo
       simp only [hc, ite_true] at h
       exact h
@@ -2187,7 +2187,7 @@ private theorem v8_expAfterPlus_eq (f : Format) (hf : f.Valid)
     simp only [hcf, Bool.false_eq_true, ite_false]
     rw [hRadd]
     have hV6p : (FMulV6.finiteOf f a b rm).expAfterPlus.toInt =
-        (FMulV6.expAfterShiftOf f a b).toInt := by
+        (FMulV6.expMulAdjAfterShiftOf f a b).toInt := by
       have h := hV6plusTo
       simp only [hcf, Bool.false_eq_true, ite_false] at h
       omega
@@ -2374,7 +2374,7 @@ private theorem isInf_not_isZero (f : Format) (hf : f.Valid) (x : BitVec f.width
   unfold Format.isZero
   simp [hne]
 
-private theorem isInf_not_isNaN (f : Format) (hf : f.Valid) (x : BitVec f.width)
+private theorem isInf_not_isNaN (f : Format) (_hf : f.Valid) (x : BitVec f.width)
     (h : f.isInf x = true) : f.isNaN x = false := by
   unfold Format.isInf at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -2395,7 +2395,7 @@ private theorem isNaN_not_isZero (f : Format) (hf : f.Valid) (x : BitVec f.width
   unfold Format.isZero
   simp [hne]
 
-private theorem isNaN_not_isInf (f : Format) (hf : f.Valid) (x : BitVec f.width)
+private theorem isNaN_not_isInf (f : Format) (_hf : f.Valid) (x : BitVec f.width)
     (h : f.isNaN x = true) : f.isInf x = false := by
   unfold Format.isNaN at h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at h
@@ -2412,12 +2412,12 @@ private theorem v8_select_eq_v4 (f : Format) (hf : f.Valid)
   · have hnia := isZero_not_isNaN f hf a hza
     have hiia := isZero_not_isInf f hf a hza
     by_cases hnb : f.isNaN b = true
-    · simp [hza, hnb, hnia, hiia]
+    · simp [hza, hnb, hnia]
     · have hnbf : f.isNaN b = false := Bool.eq_false_iff.mpr hnb
       by_cases hib : f.isInf b = true
-      · simp [hza, hnb, hnbf, hib, hnia, hiia]
+      · simp [hza, hnb, hib, hnia, hiia]
       · have hibf : f.isInf b = false := Bool.eq_false_iff.mpr hib
-        simp [hza, hnb, hnbf, hibf, hnia, hiia]
+        simp [hza, hnb, hibf, hnia, hiia]
   · have hzaf : f.isZero a = false := Bool.eq_false_iff.mpr hza
     by_cases hia : f.isInf a = true
     · have hnaa := isInf_not_isNaN f hf a hia
@@ -2425,9 +2425,9 @@ private theorem v8_select_eq_v4 (f : Format) (hf : f.Valid)
       · simp [hzaf, hia, hnaa, hnb]
       · have hnbf : f.isNaN b = false := Bool.eq_false_iff.mpr hnb
         by_cases hzb : f.isZero b = true
-        · simp [hzaf, hia, hnaa, hnb, hnbf, hzb]
+        · simp [hzaf, hia, hnaa, hnb, hzb]
         · have hzbf : f.isZero b = false := Bool.eq_false_iff.mpr hzb
-          simp [hzaf, hia, hnaa, hnb, hnbf, hzbf]
+          simp [hzaf, hia, hnaa, hnb, hzbf]
     · have hiaf : f.isInf a = false := Bool.eq_false_iff.mpr hia
       by_cases hna : f.isNaN a = true
       · simp [hzaf, hiaf, hna]
@@ -2541,7 +2541,7 @@ private theorem v8_select_irrelevant_of_not_both_finite (f : Format)
           have hibf := isNaN_not_isInf f hf b hnb
           simp [hzaf, hiaf, hnaf, hzbf, hibf, hnb]
 
-private theorem flags_eq_v6_nonfinite (f : Format) (hf : f.Valid)
+private theorem flags_eq_v6_nonfinite (f : Format) (_hf : f.Valid)
     (a b : BitVec f.width) (rm : RoundingMode) (tm : TininessMode)
     (hfin : (f.isFiniteNonzeroB a && f.isFiniteNonzeroB b) = false) :
     FMulV8.flags f a b rm tm = FMulV6.flags f a b rm tm := by

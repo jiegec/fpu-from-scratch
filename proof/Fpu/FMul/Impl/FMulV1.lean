@@ -12,11 +12,22 @@ clear.  Overflow and underflow are not detected.
 The arithmetic is written with `BitVec` operations of exactly the widths used
 by Chisel, so explicit truncation and wrapping are part of the model rather
 than hidden in mathematical integers.
+
+## Step map (Chisel -> Lean)
+
+- `step1`: unpack `a`/`b` and restore the hidden significand bit
+  (`FMulV1` main; `Format.expActual`, `Format.manWithOne`).
+- `step2`: `mul`, `expMul` (`FMulV1.mul`, `FMulV1.expMul`).
+- `step3`: `carry`, `mulAdj`, `expMulAdj`, `resMan`
+  (`FMulV1.mulAdj`, `FMulV1.expMulAdj`, `FMulV1.resMan`).
+- `step4`: `resExp`, `io.res` (`FMulV1.resExp`, pack in `FMulV1`).
 -/
 
 namespace Fpu
 
-/-- The significand product at width `2*mBits + 2`.  Both restored
+/-! ## step 2: multiply significands and add exponents -/
+
+/-- Chisel `step1.manAActual * step1.manBActual` (product at width `2*mBits + 2`).  Both restored
 significands are `mBits + 1` bits wide, so their product fits exactly in
 `2*mBits + 2` bits. -/
 def FMulV1.mul (f : Format) (manA manB : BitVec f.mBits) :
@@ -24,14 +35,17 @@ def FMulV1.mul (f : Format) (manA manB : BitVec f.mBits) :
   BitVec.zeroExtend (2 * f.mBits + 2) (f.manWithOne manA)
     * BitVec.zeroExtend (2 * f.mBits + 2) (f.manWithOne manB)
 
-/-- The product of the biased exponent fields, sign-extended to
+/-- Chisel `step2.expMul`: biased exponent sum sign-extended to
 `eBits + 1` bits so the addition cannot wrap. -/
 def FMulV1.expMul (f : Format) (expA expB : BitVec f.eBits) :
     BitVec (f.eBits + 1) :=
   BitVec.signExtend (f.eBits + 1) (f.expActual expA)
     + BitVec.signExtend (f.eBits + 1) (f.expActual expB)
 
-/-- Normalize the product significand: shift right by one when the product
+/-! ## step 3: normalize the product and form `resMan` -/
+
+/-- Chisel `step3.carry` selects whether the product significand is shifted right
+by one; this is the corresponding `mulAdj`.
 has a carry out of the leading bit. -/
 def FMulV1.mulAdj (f : Format) (mul : BitVec (2 * f.mBits + 2)) :
     BitVec (2 * f.mBits + 1) :=
@@ -40,18 +54,20 @@ def FMulV1.mulAdj (f : Format) (mul : BitVec (2 * f.mBits + 2)) :
   else
     mul.extractLsb' 0 (2 * f.mBits + 1)
 
-/-- Increment the exponent when normalization shifted the significand. -/
+/-- Chisel `step3.expMulAdj`. -/
 def FMulV1.expMulAdj (f : Format) (expMul : BitVec (f.eBits + 1))
     (carry : Bool) : BitVec (f.eBits + 1) :=
   if carry then expMul + BitVec.ofNat (f.eBits + 1) 1 else expMul
 
-/-- The result mantissa: the normalized significand with the implicit leading
+/-- Chisel `step3.resMan`.
 one removed and the low `mBits` bits discarded. -/
 def FMulV1.resMan (f : Format) (mul : BitVec (2 * f.mBits + 2)) :
     BitVec f.mBits :=
   (FMulV1.mulAdj f mul).extractLsb' f.mBits f.mBits
 
-/-- The biased result exponent field, before truncation to `eBits` bits. -/
+/-! ## step 4: add the bias and pack the result -/
+
+/-- Chisel `step6.resExp` (in V1 the pack is simply step 4). -/
 def FMulV1.resExp (f : Format) (expA expB : BitVec f.eBits)
     (carry : Bool) : BitVec (f.eBits + 1) :=
   FMulV1.expMulAdj f (FMulV1.expMul f expA expB) carry

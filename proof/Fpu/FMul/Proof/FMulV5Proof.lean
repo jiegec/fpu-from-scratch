@@ -302,7 +302,7 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     · have hRpos : 0 < R := Nat.pos_of_ne_zero hR0
       have hpos : 0 < qlow * 2 ^ u + R := by omega
       have hne : qlow * 2 ^ u + R ≠ 0 := Nat.ne_of_gt hpos
-      simp [hq0, hR0, hne]
+      simp [hq0, hR0]
     · have hqpos : 0 < qlow := Nat.pos_of_ne_zero hq0
       have hmulpos : 0 < qlow * 2 ^ u :=
         Nat.mul_pos hqpos (Nat.two_pow_pos u)
@@ -311,7 +311,7 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     · have hRpos : 0 < R := Nat.pos_of_ne_zero hR0
       have hpos : 0 < qlow * 2 ^ u + R := by omega
       have hne : qlow * 2 ^ u + R ≠ 0 := Nat.ne_of_gt hpos
-      simp [hq0, hR0, hne]
+      simp [hq0, hR0]
   rw [hzero]
   constructor
   · intro h
@@ -324,7 +324,7 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     | inr hq => exact Or.inl hq
 
 
-private theorem round_or_sticky_eq (R u : Nat) (hu : 1 ≤ u) :
+private theorem round_or_sticky_eq (R u : Nat) (_hu : 1 ≤ u) :
     (decide (2 ^ (u - 1) ≤ R) || decide (R % 2 ^ (u - 1) ≠ 0)) =
       decide (R ≠ 0) := by
   have hpowpos : 0 < 2 ^ (u - 1) := Nat.two_pow_pos _
@@ -348,7 +348,7 @@ theorem FMulV5.step3_facts (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV5.step3ManOf f a b).toNat =
+    (FMulV5.step3ResManOf f a b).toNat =
         FMulV5.specNormalQ f a b - 2 ^ f.mBits ∧
     FMulV5.step3RoundBitOf f a b =
         decide (2 ^ (Nat.log2 (FMulV3.specM f a b) - f.mBits - 1) ≤
@@ -357,7 +357,7 @@ theorem FMulV5.step3_facts (f : Format) (hf : f.Valid)
         decide (FMulV5.specNormalR f a b %
             2 ^ (Nat.log2 (FMulV3.specM f a b) - f.mBits - 1) ≠ 0) ∧
     (FMulV5.step3ExpMulAdjOf f a b).toInt = FMulV3.specK f a b ∧
-    (FMulV5.step3ManOf f a b).getLsbD 0 =
+    (FMulV5.step3ResManOf f a b).getLsbD 0 =
         decide (FMulV5.specNormalQ f a b % 2 = 1) ∧
     1 ≤ Nat.log2 (FMulV3.specM f a b) - f.mBits ∧
     2 ^ f.mBits ≤ FMulV5.specNormalQ f a b ∧
@@ -527,9 +527,9 @@ theorem FMulV5.step3_facts (f : Format) (hf : f.Valid)
     rw [hK]
   have hQdef : Q = FMulV5.specNormalQ f a b := rfl
   have hRdef : R = FMulV5.specNormalR f a b := rfl
-  have hman : (FMulV5.step3ManOf f a b).toNat =
+  have hman : (FMulV5.step3ResManOf f a b).toNat =
       FMulV5.specNormalQ f a b - 2 ^ f.mBits := by
-    dsimp [FMulV5.step3ManOf]
+    dsimp [FMulV5.step3ResManOf]
     change resMan3.toNat = FMulV5.specNormalQ f a b - 2 ^ f.mBits
     rw [hres3, hQdef]
   have hround : FMulV5.step3RoundBitOf f a b =
@@ -551,10 +551,10 @@ theorem FMulV5.step3_facts (f : Format) (hf : f.Valid)
     dsimp [FMulV5.step3ExpMulAdjOf]
     change expMulAdj.toInt = FMulV3.specK f a b
     rw [hK]
-  have hmanEq : FMulV5.step3ManOf f a b = resMan3 := by
+  have hmanEq : FMulV5.step3ResManOf f a b = resMan3 := by
     apply BitVec.eq_of_toNat_eq
     rw [hman, hres3, hQdef]
-  have hlsb : (FMulV5.step3ManOf f a b).getLsbD 0 =
+  have hlsb : (FMulV5.step3ResManOf f a b).getLsbD 0 =
       decide (FMulV5.specNormalQ f a b % 2 = 1) := by
     rw [hmanEq, hlsb3, hQdef]
   have hu1' : 1 ≤ Nat.log2 (FMulV3.specM f a b) - f.mBits := hu1
@@ -646,7 +646,7 @@ theorem FMulV5.tinyAfterRound_eq_spec (f : Format) (hf : f.Valid)
   have hincBool :
       FAddV2.roundingLogic rm (FMulV3.specSign f a b)
           (FMulV5.step3RoundBitOf f a b) (FMulV5.step3StickyBitOf f a b)
-          ((FMulV5.step3ManOf f a b).getLsbD 0) =
+          ((FMulV5.step3ResManOf f a b).getLsbD 0) =
         FAddV3.roundIncrementBool rm (FMulV3.specSign f a b) Q R u := by
     rw [hround, hsticky, hlsb]
     exact FAddV2.roundingLogic_grs_signed rm (FMulV3.specSign f a b) Q R u
@@ -655,20 +655,20 @@ theorem FMulV5.tinyAfterRound_eq_spec (f : Format) (hf : f.Valid)
       FMulV5.specNormalIncrement f a b rm =
         if (FAddV2.roundingLogic rm (FMulV3.specSign f a b)
           (FMulV5.step3RoundBitOf f a b) (FMulV5.step3StickyBitOf f a b)
-          ((FMulV5.step3ManOf f a b).getLsbD 0)) then 1 else 0 := by
+          ((FMulV5.step3ResManOf f a b).getLsbD 0)) then 1 else 0 := by
     unfold FMulV5.specNormalIncrement FAddV3.roundIncrement
     rw [hincBool]
   have hinv :
       (! FAddV2.roundingLogic rm (FMulV3.specSign f a b)
           (FMulV5.step3RoundBitOf f a b) (FMulV5.step3StickyBitOf f a b)
-          ((FMulV5.step3ManOf f a b).getLsbD 0)) =
+          ((FMulV5.step3ResManOf f a b).getLsbD 0)) =
         decide (FMulV5.specNormalIncrement f a b rm = 0) := by
     rw [hspecIncDef]
     cases (FAddV2.roundingLogic rm (FMulV3.specSign f a b)
       (FMulV5.step3RoundBitOf f a b) (FMulV5.step3StickyBitOf f a b)
-      ((FMulV5.step3ManOf f a b).getLsbD 0)) <;> simp
+      ((FMulV5.step3ResManOf f a b).getLsbD 0)) <;> simp
   have hQiff :
-      ((FMulV5.step3ManOf f a b).toNat = 2 ^ f.mBits - 1) ↔
+      ((FMulV5.step3ResManOf f a b).toNat = 2 ^ f.mBits - 1) ↔
         (FMulV5.specNormalQ f a b = 2 ^ (f.mBits + 1) - 1) := by
     constructor
     · intro h
@@ -690,11 +690,11 @@ theorem FMulV5.tinyAfterRound_eq_spec (f : Format) (hf : f.Valid)
         Bool.eq_false_iff.mpr hgt
       simp only [hltf, hgtf, Bool.false_eq_true, ite_false]
       by_cases hq : FMulV5.specNormalQ f a b = 2 ^ (f.mBits + 1) - 1
-      · have hqHw : (FMulV5.step3ManOf f a b).toNat = 2 ^ f.mBits - 1 :=
+      · have hqHw : (FMulV5.step3ResManOf f a b).toNat = 2 ^ f.mBits - 1 :=
           hQiff.mpr hq
         simp only [hqHw, hq, ite_true]
         exact hinv
-      · have hqHw : ¬((FMulV5.step3ManOf f a b).toNat = 2 ^ f.mBits - 1) :=
+      · have hqHw : ¬((FMulV5.step3ResManOf f a b).toNat = 2 ^ f.mBits - 1) :=
           fun h => hq (hQiff.mp h)
         simp only [hqHw, hq, ite_false]
 
@@ -702,7 +702,7 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
     (hmb : f.mBits < f.bias)
     (a b : BitVec f.width)
     (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b) :
-    (FMulV5.roundAfterShiftOf f a b || FMulV5.stickyAfterShiftOf f a b) =
+    (FMulV5.roundBitAfterShiftOf f a b || FMulV5.stickyBitAfterShiftOf f a b) =
       decide (FMulV3.specR f a b ≠ 0) := by
   have hfact := FMulV5.step3_facts f hf hmb a b ha hb
   rcases hfact with ⟨hman, hround3, hsticky3, hKstep, hlsb, hu1, hQlo,
@@ -815,13 +815,13 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
       unfold FMulV3.specR
       rw [hSspec]
     let eAdj := FMulV5.step3ExpMulAdjOf f a b
-    let w := FMulV3.manWithLeadingOneOf f (FMulV5.step3ManOf f a b)
+    let w := FMulV3.manWithLeadingOneOf f (FMulV5.step3ResManOf f a b)
     have hW : w.toNat = FMulV5.specNormalQ f a b := by
       dsimp [w]
       unfold FMulV3.manWithLeadingOneOf
-      let x := BitVec.zeroExtend (f.mBits + 1) (FMulV5.step3ManOf f a b)
+      let x := BitVec.zeroExtend (f.mBits + 1) (FMulV5.step3ResManOf f a b)
       let y := BitVec.ofNat (f.mBits + 1) (2 ^ f.mBits)
-      have hx : x.toNat = (FMulV5.step3ManOf f a b).toNat := by
+      have hx : x.toNat = (FMulV5.step3ResManOf f a b).toNat := by
         dsimp [x]
         apply zeroExtend_toNat_eq_local
         omega
@@ -838,7 +838,7 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
       change (x + y).toNat = FMulV5.specNormalQ f a b
       rw [BitVec.toNat_add_of_lt hsumlt, hx, hy, hman]
       omega
-    let round4 := FMulV3.roundBitAfterShiftOf f eAdj (FMulV5.step3ManOf f a b)
+    let round4 := FMulV3.roundBitAfterShiftOf f eAdj (FMulV5.step3ResManOf f a b)
     have hround4 : round4 = decide (2 ^ (S - 1) ≤ M % 2 ^ S) := by
       have hSdef : S = U + d := rfl
       rw [hSdef]
@@ -854,13 +854,13 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
           w.getLsbD (d - 1) else false) =
         decide (2 ^ (d - 1) ≤ M / 2 ^ U % 2 ^ d)
       by_cases hdle : d ≤ f.mBits + 1
-      · simp only [hdne, if_false, hdle, ite_true]
+      · simp only [hdne, ite_false, hdle, ite_true]
         rw [getLsbD_eq_decide_mod, hW]
         have hpowd : (d - 1) + 1 = d := by omega
         rw [hpowd]
         rfl
       · have hdgt : f.mBits + 1 < d := Nat.lt_of_not_le hdle
-        simp only [hdne, if_false, hdle, ite_false]
+        simp only [hdne, ite_false, hdle, ite_false]
         have hnot : ¬ 2 ^ (d - 1) ≤ M / 2 ^ U % 2 ^ d := by
           have hpowle : 2 ^ (f.mBits + 1) ≤ 2 ^ (d - 1) :=
             Nat.pow_le_pow_right (by omega : 0 < 2) (by omega)
@@ -877,7 +877,7 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
         simp [hnot]
     let sticky4 := FMulV3.stickyBitAfterShiftOf f
       (FMulV5.step3RoundBitOf f a b) (FMulV5.step3StickyBitOf f a b) eAdj
-      (FMulV5.step3ManOf f a b)
+      (FMulV5.step3ResManOf f a b)
     have hOld : (FMulV5.step3StickyBitOf f a b ||
         FMulV5.step3RoundBitOf f a b) =
         decide (FMulV5.specNormalR f a b ≠ 0) := by
@@ -916,7 +916,7 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
       simp only [Bool.or_eq_true, decide_eq_true_eq]
       simpa [FMulV5.specNormalR, FMulV5.specNormalQ, M, U] using
         (mod_pow_sticky_iff M U d hdPos).symm
-    unfold FMulV5.roundAfterShiftOf FMulV5.stickyAfterShiftOf
+    unfold FMulV5.roundBitAfterShiftOf FMulV5.stickyBitAfterShiftOf
     simp only [hsubTrue, ite_true]
     change (round4 || sticky4) = decide (FMulV3.specR f a b ≠ 0)
     rw [hround4, hsticky4, hspecR]
@@ -930,7 +930,7 @@ theorem FMulV5.discard_iff (f : Format) (hf : f.Valid)
       unfold FMulV3.specR FMulV3.specS
       rw [ite_eq_left hnormal]
       rfl
-    unfold FMulV5.roundAfterShiftOf FMulV5.stickyAfterShiftOf
+    unfold FMulV5.roundBitAfterShiftOf FMulV5.stickyBitAfterShiftOf
     simp only [hsubFalse, Bool.false_eq_true, ite_false]
     rw [hround3, hsticky3]
     have hru := round_or_sticky_eq (FMulV5.specNormalR f a b)

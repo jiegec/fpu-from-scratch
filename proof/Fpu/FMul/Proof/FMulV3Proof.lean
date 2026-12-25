@@ -250,7 +250,7 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     · have hRpos : 0 < R := Nat.pos_of_ne_zero hR0
       have hpos : 0 < qlow * 2 ^ u + R := by omega
       have hne : qlow * 2 ^ u + R ≠ 0 := Nat.ne_of_gt hpos
-      simp [hq0, hR0, hne]
+      simp [hq0, hR0]
     · have hqpos : 0 < qlow := Nat.pos_of_ne_zero hq0
       have hmulpos : 0 < qlow * 2 ^ u :=
         Nat.mul_pos hqpos (Nat.two_pow_pos u)
@@ -259,7 +259,7 @@ private theorem mod_pow_sticky_iff (M u d : Nat) (hd : 1 ≤ d) :
     · have hRpos : 0 < R := Nat.pos_of_ne_zero hR0
       have hpos : 0 < qlow * 2 ^ u + R := by omega
       have hne : qlow * 2 ^ u + R ≠ 0 := Nat.ne_of_gt hpos
-      simp [hq0, hR0, hne]
+      simp [hq0, hR0]
   rw [hzero]
   constructor
   · intro h
@@ -378,18 +378,18 @@ theorem FMulV3.manActualOf_toNat (f : Format) (hf : f.Valid)
       unfold FMulV3.manLeftShiftOf
       simp [hmne, sh, i]
     unfold FMulV3.manActualOf
-    simp only [hsub, if_true]
+    simp only [hsub, ite_true]
     unfold FMulV3.manNormalizedOf
     rw [hsh_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hnorm_lt]
     unfold FMulV3.normMan
-    simp only [hspec, if_true]
+    simp only [hspec, ite_true]
     rfl
   · have hsubf : FMulV3.isSubnormalField f e m = false :=
       Bool.eq_false_iff.mpr hsub
     have hspecf : FMulV3.specIsSubnormal f e m = false := by
       simpa [FMulV3.isSubnormalField, FMulV3.specIsSubnormal] using hsubf
     unfold FMulV3.manActualOf
-    simp only [hsubf, Bool.false_eq_true, if_false]
+    simp only [hsubf, Bool.false_eq_true, ite_false]
     have hman : m.toNat < 2 ^ f.mBits := m.isLt
     have hsum : m.toNat + 2 ^ f.mBits < 2 ^ (f.mBits + 1) := by
       have hpow : 2 ^ (f.mBits + 1) = 2 ^ f.mBits * 2 := by rw [Nat.pow_succ]
@@ -440,7 +440,7 @@ theorem FMulV3.expActualOf_toInt_subnormal (f : Format) (hf : f.Valid)
     omega
   have hpart1 : (FMulV3.expUnbiasedOf f e m).toInt = f.eMin := by
     unfold FMulV3.expUnbiasedOf
-    simp only [hsub, if_true]
+    simp only [hsub, ite_true]
     have hfits := pow_eBits_eq_two_bias_add_two f hf
     have hlo : -((2 ^ (f.eBits - 1) : Nat) : Int) ≤ f.eMin := by
       rw [eMin_eq]
@@ -471,7 +471,7 @@ theorem FMulV3.expActualOf_toInt_subnormal (f : Format) (hf : f.Valid)
     simpa [FMulV3.isSubnormalField, FMulV3.specIsSubnormal] using hsub
   have hnormEq : f.eMin - (sh : Int) = FMulV3.normExp f e m := by
     unfold FMulV3.normExp
-    simp [hsubspec, sh, FMulV3.manLeftShiftOf, hmne, hsub]
+    simp [hsubspec, sh, FMulV3.manLeftShiftOf, hmne]
   unfold FMulV3.expActualOf
   rw [show (if FMulV3.isSubnormalField f e m then
       BitVec.signExtend w (FMulV3.expUnbiasedOf f e m)
@@ -513,10 +513,10 @@ theorem FMulV3.expActualOf_toInt_normal (f : Format) (hf : f.Valid)
   have hspecf : FMulV3.specIsSubnormal f e m = false := by
     simpa [FMulV3.isSubnormalField, FMulV3.specIsSubnormal] using hsub
   unfold FMulV3.expActualOf
-  simp only [hsub, Bool.false_eq_true, if_false]
+  simp only [hsub, Bool.false_eq_true, ite_false]
   rw [toInt_signExtend_of_le he (by omega)]
   unfold FMulV3.expUnbiasedOf
-  simp only [hsub, Bool.false_eq_true, if_false]
+  simp only [hsub, Bool.false_eq_true, ite_false]
   rw [expActual_toInt f hf e he1 he2]
   unfold FMulV3.normExp
   simp [hspecf]
@@ -537,7 +537,7 @@ theorem FMulV3.expActualOf_toInt (f : Format) (hf : f.Valid)
       | inl hne => exact absurd he0 hne
       | inr hm => exact hm
     have hsub : FMulV3.isSubnormalField f e m = true := by
-      simp [FMulV3.isSubnormalField, decide_eq_true_eq, he0, hmne]
+      simp [FMulV3.isSubnormalField, he0, hmne]
     exact FMulV3.expActualOf_toInt_subnormal f hf hmb e m hsub
   · have hsubf : FMulV3.isSubnormalField f e m = false := by
       simp [FMulV3.isSubnormalField, he0]
@@ -550,7 +550,7 @@ theorem FMulV3.expActualOf_toInt (f : Format) (hf : f.Valid)
     have heupper : e.toNat ≤ 2 ^ f.eBits - 2 := by omega
     exact FMulV3.expActualOf_toInt_normal f hf e m hsubf hepos heupper
 
-private theorem round_or_sticky_eq (R u : Nat) (hu : 1 ≤ u) :
+private theorem round_or_sticky_eq (R u : Nat) (_hu : 1 ≤ u) :
     (decide (2 ^ (u - 1) ≤ R) || decide (R % 2 ^ (u - 1) ≠ 0)) =
       decide (R ≠ 0) := by
   have hpowpos : 0 < 2 ^ (u - 1) := Nat.two_pow_pos _
@@ -606,7 +606,7 @@ private theorem mulOf_eq_mul (f : Format) (hf : f.Valid)
   rw [manWithOne_manBitsOfActual f hf a halo hahi,
     manWithOne_manBitsOfActual f hf b hblo hbhi]
 
-private theorem exactProdXY_eq_of_actual (f : Format) (hf : f.Valid)
+private theorem exactProdXY_eq_of_actual (f : Format) (_hf : f.Valid)
     (a b : BitVec (f.mBits + 1))
     (halo : 2 ^ f.mBits ≤ a.toNat)
     (hahi : a.toNat < 2 ^ (f.mBits + 1))
@@ -789,7 +789,7 @@ theorem FMulV3.resMan3_lsb_eq (f : Format) (hf : f.Valid)
   rw [hmul]
   exact hrb
 
-theorem FMulV3.normMan_bounds (f : Format) (hf : f.Valid)
+theorem FMulV3.normMan_bounds (f : Format) (_hf : f.Valid)
     (e : BitVec f.eBits) (m : BitVec f.mBits) :
     2 ^ f.mBits ≤ FMulV3.normMan f e m ∧
       FMulV3.normMan f e m < 2 ^ (f.mBits + 1) := by
@@ -866,7 +866,7 @@ theorem FMulV3.normExp_bounds (f : Format) (hf : f.Valid)
       | inl hne => exact absurd he0 hne
       | inr hm => exact hm
     have hsub : FMulV3.specIsSubnormal f e m = true := by
-      simp [FMulV3.specIsSubnormal, decide_eq_true_eq, he0, hmne]
+      simp [FMulV3.specIsSubnormal, he0, hmne]
     have hlog_lt : Nat.log2 m.toNat < f.mBits :=
       (Nat.log2_lt hmne (k := f.mBits)).mpr hmlt
     have hsh : FMulV3.manLeftShiftOf f m =
@@ -1272,8 +1272,8 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
         rw [Nat.mod_eq_of_lt hlen, hafter]
         simp [hq]
     -- exponent
-    let expShift := FMulV3.expAfterShiftOf f false expMulAdj
-    let expCarry := FMulV3.expAfterCarryOf f expShift carryAfter
+    let expShift := FMulV3.expMulAdjAfterShiftOf f false expMulAdj
+    let expCarry := FMulV3.expMulAdjAfterPlusOf f expShift carryAfter
     let resExp := expCarry + BitVec.ofNat (f.eBits + 1) f.bias
     let KcInt : Int := if carryAfter then (1 : Int) else 0
     let J : Int := K + (f.bias : Int) + KcInt
@@ -1321,7 +1321,7 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
       by_cases hc : carryAfter = true <;> simp [hc] at hJhi2 ⊢ <;> omega
     have hExpShiftInt : expShift.toInt = K := by
       dsimp [expShift]
-      unfold FMulV3.expAfterShiftOf
+      unfold FMulV3.expMulAdjAfterShiftOf
       simp only [Bool.false_eq_true, ite_false]
       have hpowW : ((2 ^ (f.eBits + 1 - 1) : Nat) : Int) =
           2 * (f.bias : Int) + 2 := by
@@ -1336,7 +1336,7 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
         omega
     have hExpCarryInt : expCarry.toInt = J - (f.bias : Int) := by
       dsimp [expCarry, J]
-      unfold FMulV3.expAfterCarryOf
+      unfold FMulV3.expMulAdjAfterPlusOf
       by_cases hc : carryAfter = true
       · simp only [hc, ite_true]
         have hpowW : ((2 ^ (f.eBits + 1 - 1) : Nat) : Int) =
@@ -1588,12 +1588,12 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
           else false) =
         decide (2 ^ (d - 1) ≤ M / 2 ^ u % 2 ^ d)
       by_cases hdle : d ≤ f.mBits + 1
-      · simp only [hdne, if_false, hdle, ite_true]
+      · simp only [hdne, ite_false, hdle, ite_true]
         rw [getLsbD_eq_decide_mod, hW]
         have hpowd : (d - 1) + 1 = d := by omega
         rw [hpowd]
       · have hdgt : f.mBits + 1 < d := Nat.lt_of_not_le hdle
-        simp only [hdne, if_false, hdle, ite_false]
+        simp only [hdne, ite_false, hdle, ite_false]
         have hnot : ¬ 2 ^ (d - 1) ≤ M / 2 ^ u % 2 ^ d := by
           intro hle
           have hmodle : M / 2 ^ u % 2 ^ d ≤ M / 2 ^ u := Nat.mod_le _ _
@@ -1658,7 +1658,7 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
       by_cases h : resMan4.toNat % 2 = 1
       · simp [h]
       · have h0 : resMan4.toNat % 2 = 0 := by omega
-        simp [h, h0]
+        simp [h0]
     have hSpos : 1 ≤ S := by dsimp [S]; omega
     have hRltS : r < 2 ^ S := Nat.mod_lt _ (Nat.two_pow_pos S)
     have hincBool : incBool =
@@ -1737,8 +1737,8 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
         rw [Nat.mod_eq_of_lt hlen, hafter]
         simp [hq]
     -- exponent
-    let expShift := FMulV3.expAfterShiftOf f true expMulAdj
-    let expCarry := FMulV3.expAfterCarryOf f expShift carryAfter
+    let expShift := FMulV3.expMulAdjAfterShiftOf f true expMulAdj
+    let expCarry := FMulV3.expMulAdjAfterPlusOf f expShift carryAfter
     let resExp := expCarry + BitVec.ofNat (f.eBits + 1) f.bias
     let J : Int := if q' = 2 ^ f.mBits then (1 : Int) else 0
     have hcarryIntEq : (if carryAfter then (1 : Int) else 0) = J := by
@@ -1762,7 +1762,7 @@ theorem FMulV3_core (f : Format) (hf : f.Valid) (hmb : f.mBits < f.bias)
         omega
     have hExpCarryInt : expCarry.toInt = J - (f.bias : Int) := by
       dsimp [expCarry]
-      unfold FMulV3.expAfterCarryOf
+      unfold FMulV3.expMulAdjAfterPlusOf
       have hpowW : ((2 ^ (f.eBits + 1 - 1) : Nat) : Int) =
           2 * (f.bias : Int) + 2 := by
         rw [show f.eBits + 1 - 1 = f.eBits by omega]

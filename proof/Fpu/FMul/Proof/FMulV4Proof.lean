@@ -356,10 +356,10 @@ theorem FMulV4.expAfterPlus_toInt_normal (f : Format) (hf : f.Valid)
       K < ((2 ^ (f.eBits + 1 - 1) : Nat) : Int) := by
     rw [hpowW]
     constructor <;> omega
-  let expShift := FMulV3.expAfterShiftOf f false expMulAdj
+  let expShift := FMulV3.expMulAdjAfterShiftOf f false expMulAdj
   have hExpShiftInt : expShift.toInt = K := by
     dsimp [expShift]
-    unfold FMulV3.expAfterShiftOf
+    unfold FMulV3.expMulAdjAfterShiftOf
     simp only [Bool.false_eq_true, ite_false]
     rw [← hK]
     apply toInt_setWidth_eq (x := expMulAdj)
@@ -421,7 +421,7 @@ theorem FMulV4.expAfterPlus_toInt_normal (f : Format) (hf : f.Valid)
     · omega
   let KcInt : Int := if carryAfter then (1 : Int) else 0
   let J : Int := K + (f.bias : Int) + KcInt
-  let expAfterPlus := FMulV3.expAfterCarryOf f expShift carryAfter
+  let expAfterPlus := FMulV3.expMulAdjAfterPlusOf f expShift carryAfter
   have hOne : (BitVec.ofNat (f.eBits + 1) 1).toInt = (1 : Int) := by
     apply toInt_ofNat_small_local (by omega)
     have hpow : 1 < 2 ^ f.eBits := by
@@ -431,7 +431,7 @@ theorem FMulV4.expAfterPlus_toInt_normal (f : Format) (hf : f.Valid)
     exact hpow
   have hExpAfterInt : expAfterPlus.toInt = J - (f.bias : Int) := by
     dsimp [expAfterPlus]
-    unfold FMulV3.expAfterCarryOf
+    unfold FMulV3.expMulAdjAfterPlusOf
     by_cases hc : carryAfter = true
     · simp only [hc, ite_true]
       have hKle := hKle2b_of_carry hc
@@ -658,14 +658,14 @@ theorem FMulV4.outputSubnormal_eq (f : Format) (hf : f.Valid)
 
 private theorem subnormalFinalExp_toInt_le (f : Format) (hf : f.Valid)
     (expMulAdj : BitVec (f.eBits + 2)) (carry : Bool) :
-    (FMulV3.expAfterCarryOf f
-      (FMulV3.expAfterShiftOf f true expMulAdj) carry).toInt ≤
+    (FMulV3.expMulAdjAfterPlusOf f
+      (FMulV3.expMulAdjAfterShiftOf f true expMulAdj) carry).toInt ≤
       1 - (f.bias : Int) := by
   have he2 : 2 ≤ f.eBits := hf.1
   have hpowE := pow_eBits_eq_two_bias_add_two_local f hf
   have hpowEI : ((2 ^ f.eBits : Nat) : Int) = 2 * (f.bias : Int) + 2 := by
     exact_mod_cast hpowE
-  let expShift := FMulV3.expAfterShiftOf f true expMulAdj
+  let expShift := FMulV3.expMulAdjAfterShiftOf f true expMulAdj
   have hShift : expShift.toInt = -(f.bias : Int) := by
     dsimp [expShift]
     change (BitVec.ofInt (f.eBits + 1) (-(f.bias : Int))).toInt =
@@ -677,7 +677,7 @@ private theorem subnormalFinalExp_toInt_le (f : Format) (hf : f.Valid)
       omega
     · rw [hw_eq, hpowEI]
       omega
-  unfold FMulV3.expAfterCarryOf
+  unfold FMulV3.expMulAdjAfterPlusOf
   by_cases hc : carry = true
   · simp only [hc, ite_true]
     have hOne : (BitVec.ofNat (f.eBits + 1) 1).toInt = (1 : Int) := by
@@ -732,10 +732,10 @@ theorem FMulV4.expAfterPlus_toInt_subnormal (f : Format) (hf : f.Valid)
   simp only [hbool, ite_true]
   exact subnormalFinalExp_toInt_le f hf _ _
 
-theorem FMulV4.finiteResult_eq_finish_no_overflow (f : Format) (hf : f.Valid)
-    (hmb : f.mBits < f.bias)
+theorem FMulV4.finiteResult_eq_finish_no_overflow (f : Format) (_hf : f.Valid)
+    (_hmb : f.mBits < f.bias)
     (a b : BitVec f.width) (rm : RoundingMode)
-    (ha : f.isFiniteNonzero a) (hb : f.isFiniteNonzero b)
+    (_ha : f.isFiniteNonzero a) (_hb : f.isFiniteNonzero b)
     (hov : ¬ f.eMax <
       (FMulV4.finiteOf f (FMulV3.specSign f a b)
         (f.expField a) (f.expField b) (f.manField a) (f.manField b) rm).expAfterPlus.toInt) :
@@ -788,17 +788,17 @@ private theorem isFiniteNonzero_of_not_special (f : Format) (x : BitVec f.width)
   · by_cases hm0 : (f.manField x).toNat = 0
     · have h : f.isInf x = true := by
         unfold Format.isInf
-        simp [decide_eq_true_eq, hall, hm0]
+        simp [hall, hm0]
       simp [hinf] at h
     · have h : f.isNaN x = true := by
         unfold Format.isNaN
-        simp [decide_eq_true_eq, hall, hm0]
+        simp [hall, hm0]
       simp [hnan] at h
   · by_cases hz : (f.expField x).toNat = 0
     · by_cases h0 : (f.manField x).toNat = 0
       · have h : f.isZero x = true := by
           unfold Format.isZero
-          simp [decide_eq_true_eq, hz, h0]
+          simp [hz, h0]
         simp [hzero] at h
       · have hall0 : (0 : Nat) ≠ 2 ^ f.eBits - 1 := by
           simpa [hz] using hall

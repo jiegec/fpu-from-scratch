@@ -9,6 +9,21 @@ This is a direct, bit-accurate Lean transcription of
 values (zero, infinity, and a positive quiet NaN) and with overflow rounding.
 The finite nonzero datapath is the FMulV3 datapath, with the final rounded
 exponent checked against `eMax` before packing.
+
+## Step map (Chisel -> Lean)
+
+- `step1`: `expAActual`, `expBActual`, `manAActual`, `manBActual`, `resSign`
+  (`FMulV4.finiteOf`; `FMulV4` supplies `resSign`).
+- `step2`: `mul`, `expMul` (`FMulV4.finiteOf`).
+- `step3`: `carry`, `resMan`, `roundBit`, `stickyBit`, `expMulAdj`
+  (`FMulV4.finiteOf`).
+- `step4`: `outputSubnormal`, `rightShift`, `resManAfterShift`,
+  `roundBitAfterShift`, `stickyBitAfterShift`, `expMulAdjAfterShift`
+  (`FMulV4.finiteOf`).
+- `step5`: `increment` (`FMulV4.finiteOf`).
+- `step6`: `resManAfterPlus`, `carryAfterPlus`, `expMulAdjAfterPlus`,
+  `resManFinal`, overflow, `resExp`, special selection, `io.res`, `io.flags`
+  (`FMulV4.finiteOf`, `FMulV4.finiteResult`, `FMulV4.select`, `FMulV4`).
 -/
 
 namespace Fpu
@@ -19,50 +34,62 @@ structure FMulV4.Finite (f : Format) where
   resManFinal : BitVec f.mBits
   deriving Repr
 
-/-- The finite nonzero datapath before the overflow decision. -/
+/-! ## step 1-5: finite nonzero datapath -/
+
+/-- Finite nonzero datapath before the overflow decision; locals are named as in
+Chisel steps 1-5. -/
 def FMulV4.finiteOf (f : Format) (sign : Bool)
     (expA expB : BitVec f.eBits) (manA manB : BitVec f.mBits)
     (rm : RoundingMode) : FMulV4.Finite f :=
+  -- step 1: restore hidden ones and normalize subnormal operands.
   let expAActual := FMulV3.expActualOf f expA manA
   let expBActual := FMulV3.expActualOf f expB manB
   let manAActual := FMulV3.manActualOf f expA manA
   let manBActual := FMulV3.manActualOf f expB manB
 
+  -- step 2: multiply significands and add exponents.
   let mul := FMulV3.mulOf f manAActual manBActual
+  let expMul := FMulV3.expMulOf f expAActual expBActual
+
+  -- step 3: normalize the product and extract RS bits.
   let carry := mul.getLsbD (2 * f.mBits + 1)
-  let resMan3 := FMulV2.resManOf f mul
-  let roundBit3 := FMulV2.roundBitOf f mul
-  let stickyBit3 := FMulV2.stickyBitOf f mul
-  let expMulAdj := FMulV3.expMulAdjOf f carry
-    (FMulV3.expMulOf f expAActual expBActual)
+  let resMan := FMulV2.resManOf f mul
+  let roundBit := FMulV2.roundBitOf f mul
+  let stickyBit := FMulV2.stickyBitOf f mul
+  let expMulAdj := FMulV3.expMulAdjOf f carry expMul
 
+  -- step 4: shift into the subnormal range when needed.
   let outputSubnormal := FMulV3.outputSubnormalOf f expMulAdj
-  let resMan4 :=
-    if outputSubnormal then FMulV3.resManAfterShiftOf f expMulAdj resMan3
-    else resMan3
-  let roundBit4 :=
+  let resManAfterShift :=
+    if outputSubnormal then FMulV3.resManAfterShiftOf f expMulAdj resMan
+    else resMan
+  let roundBitAfterShift :=
     if outputSubnormal then
-      FMulV3.roundBitAfterShiftOf f expMulAdj resMan3
-    else roundBit3
-  let stickyBit4 :=
+      FMulV3.roundBitAfterShiftOf f expMulAdj resMan
+    else roundBit
+  let stickyBitAfterShift :=
     if outputSubnormal then
-      FMulV3.stickyBitAfterShiftOf f roundBit3 stickyBit3 expMulAdj resMan3
-    else stickyBit3
-  let expAfterShift :=
-    FMulV3.expAfterShiftOf f outputSubnormal expMulAdj
+      FMulV3.stickyBitAfterShiftOf f roundBit stickyBit expMulAdj resMan
+    else stickyBit
+  let expMulAdjAfterShift :=
+    FMulV3.expMulAdjAfterShiftOf f outputSubnormal expMulAdj
 
-  let increment := FAddV2.roundingLogic rm sign roundBit4 stickyBit4
-    (resMan4.getLsbD 0)
-  let resManAfterPlus := FMulV2.mantAfterPlus f resMan4 increment
+  -- step 5: rounding decision.
+  let increment := FAddV2.roundingLogic rm sign roundBitAfterShift stickyBitAfterShift
+    (resManAfterShift.getLsbD 0)
+  -- step 6: add the increment, carry into exponent, and build the final fields.
+  let resManAfterPlus := FMulV2.mantAfterPlus f resManAfterShift increment
   let carryAfterPlus := resManAfterPlus.getLsbD f.mBits
   let expMulAdjAfterPlus :=
-    FMulV3.expAfterCarryOf f expAfterShift carryAfterPlus
+    FMulV3.expMulAdjAfterPlusOf f expMulAdjAfterShift carryAfterPlus
   let resManFinal :=
     if carryAfterPlus then BitVec.ofNat f.mBits 0
     else resManAfterPlus.extractLsb' 0 f.mBits
   { expAfterPlus := expMulAdjAfterPlus, resManFinal := resManFinal }
 
-/-- The finite nonzero datapath, including the overflow decision. -/
+/-! ## step 6: overflow selection, special values, and packing -/
+
+/-- Chisel step 6 finite overflow selection and result packing. -/
 def FMulV4.finiteResult (f : Format) (sign : Bool)
     (expA expB : BitVec f.eBits) (manA manB : BitVec f.mBits)
     (rm : RoundingMode) : BitVec f.width :=
@@ -75,7 +102,7 @@ def FMulV4.finiteResult (f : Format) (sign : Bool)
         f.eBits)
       u.resManFinal
 
-/-- Select the special-value result, or fall back to the finite path. -/
+/-- Chisel step 6 special-value selection, or fall back to the finite path. -/
 def FMulV4.select (f : Format) (a b : BitVec f.width)
     (sign : Bool) (_rm : RoundingMode) (finite : BitVec f.width) :
     BitVec f.width :=

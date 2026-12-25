@@ -501,9 +501,9 @@ theorem FMulV2.resExp_toInt (f : Format) (hf : f.Valid)
     rw [hw_eq, hTJ, hbI, hpow]
     omega
   have hExpAfter :
-      (FMulV2.expAfterCarry f (FMulV2.expMulAdjOf f ea eb carry)
+      (FMulV2.expMulAdjAfterPlusOf f (FMulV2.expMulAdjOf f ea eb carry)
         carryAfter).toInt = T := by
-    unfold FMulV2.expAfterCarry
+    unfold FMulV2.expMulAdjAfterPlusOf
     by_cases hc : carryAfter = true
     · have hOne : (BitVec.ofNat w 1).toInt = (1 : Int) := by
         apply toInt_ofNat_of_lt_half (by omega)
@@ -548,7 +548,7 @@ theorem FMulV2.resExp_toInt (f : Format) (hf : f.Valid)
     dsimp [T, J, base, FMulV2.expInt, cI, rI]
     omega
   have hloAdd : -((2 ^ (w - 1) : Nat) : Int) ≤
-      (FMulV2.expAfterCarry f (FMulV2.expMulAdjOf f ea eb carry)
+      (FMulV2.expMulAdjAfterPlusOf f (FMulV2.expMulAdjOf f ea eb carry)
         carryAfter).toInt
         + (BitVec.ofNat (f.eBits + 1) f.bias).toInt := by
     rw [hExpAfter, hBiasToInt, hTJ]
@@ -556,7 +556,7 @@ theorem FMulV2.resExp_toInt (f : Format) (hf : f.Valid)
       exact_mod_cast Nat.one_le_two_pow (n := f.eBits)
     rw [hw_eq]
     omega
-  have hhiAdd : (FMulV2.expAfterCarry f (FMulV2.expMulAdjOf f ea eb carry)
+  have hhiAdd : (FMulV2.expMulAdjAfterPlusOf f (FMulV2.expMulAdjOf f ea eb carry)
         carryAfter).toInt
         + (BitVec.ofNat (f.eBits + 1) f.bias).toInt
       < ((2 ^ (w - 1) : Nat) : Int) := by

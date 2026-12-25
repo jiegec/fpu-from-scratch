@@ -29,11 +29,33 @@ The subnormal decision is split: step 3 uses the carry-free comparison
 actual subnormal/tininess decision with the carry.  Step 6 combines the
 rounding increment, overflow selection, special values, and all exception
 flags, mirroring the branch order of the Chisel implementation.
+
+## Step map (Chisel -> Lean)
+
+- `step1`: `isSubnormalA/B`, `manAActual`, `manBActual`, `expABiased`,
+  `expBBiased`, `manSubnormal`, `manLeftShift` (`FMulV9.isSubnormalA` ...,
+  `FMulV9.manAActualOf`, `FMulV9.expABiasedOf`, `FMulV9.manSubnormalOf`,
+  `FMulV9.manLeftShiftOf`).
+- `step2`: `mul`, `expMul` (`FMulV9.mulOf`, `FMulV9.expMulOf`).
+- `step3`: `expMulAfterShift`, `outputSubnormal` (carry-free),
+  `normalRightShift`, `subnormalRightShift`, `rightShift`, `carry`
+  (`FMulV9.expMulAfterShiftOf` ... `FMulV9.carryOf`).
+- `step4`: `shifted`, `stepCarry`, `tinyAfterShift`, `shiftOne`,
+  `resManAfterShift`, `roundBitAfterShift`, `stickyShift`, `mulLeftShifted`,
+  `stickyBitAfterShift`, `roundBitForTiny`, `stickyBitForTiny`,
+  `resManForTiny`, `expMulAdj`, `expMulAdjAfterShift`
+  (`FMulV9.shiftedOf` ... `FMulV9.expMulAdjAfterShiftOf`).
+- `step5`: `increment` (`FMulV9.incrementOf`).
+- `step6`: `resManAfterPlus`, `carryAfterPlus`, `overflow`, `resManFinal`,
+  `resExp`, `finiteResult`, `tinyAfterRound`, flags, special selection,
+  final result (`FMulV9.resManAfterPlusOf` ... `FMulV9.finalOf`, `FMulV9`).
 -/
 
 namespace Fpu
 
-/-- Whether a mantissa/exponent field pair is a nonzero subnormal. -/
+/-! ## step 1: classify and prepare operands -/
+
+/-- Chisel `step1.isSubnormalA`. -/
 def FMulV9.isSubnormalA (f : Format) (a : BitVec f.width) : Bool :=
   FMulV3.isSubnormalField f (f.expField a) (f.manField a)
 
@@ -85,28 +107,31 @@ def FMulV9.manLeftShiftOf (f : Format) (a b : BitVec f.width) : Nat :=
     FMulV3.manLeftShiftOf f (FMulV9.manSubnormalOf f a b)
   else 0
 
-/-- Step-2 significand product at width `2*mBits + 2`. -/
+/-! ## step 2: multiply significands and add biased exponents -/
+
+/-- Chisel `step2.mul`. -/
 def FMulV9.mulOf (f : Format) (a b : BitVec f.width) :
     BitVec (2 * f.mBits + 2) :=
   BitVec.zeroExtend (2 * f.mBits + 2) (FMulV9.manAActualOf f a)
     * BitVec.zeroExtend (2 * f.mBits + 2) (FMulV9.manBActualOf f b)
 
-/-- Step-2 biased product exponent, `expABiased + expBBiased - bias`, at
-width `eBits + 2`. -/
+/-- Chisel `step2.expMul`. -/
 def FMulV9.expMulOf (f : Format) (a b : BitVec f.width) :
     BitVec (f.eBits + 2) :=
   (BitVec.zeroExtend (f.eBits + 2) (FMulV9.expABiasedOf f a)
     + BitVec.zeroExtend (f.eBits + 2) (FMulV9.expBBiasedOf f b))
   - BitVec.ofNat (f.eBits + 2) f.bias
 
-/-- Step-3 product exponent after removing the selected `manLeftShift`. -/
+/-! ## step 3: choose the single variable right shift -/
+
+/-- Chisel `step3.expMulAfterShift`. -/
 def FMulV9.expMulAfterShiftOf (f : Format) (a b : BitVec f.width) :
     BitVec (f.eBits + 2) :=
   FMulV9.expMulOf f a b
     - BitVec.ofNat (f.eBits + 2) (FMulV9.manLeftShiftOf f a b)
 
 /-- Step-3 carry-free subnormal decision `expMulAfterShift <= 0` (signed). -/
-def FMulV9.outputSubnormalStep3Of (f : Format) (a b : BitVec f.width) : Bool :=
+def FMulV9.outputSubnormalOf (f : Format) (a b : BitVec f.width) : Bool :=
   decide ((FMulV9.expMulAfterShiftOf f a b).toInt ≤ 0)
 
 /-- Step-3 normal-result right-shift candidate `mBits - manLeftShift`, at
@@ -124,7 +149,7 @@ def FMulV9.subnormalRightShiftOf (f : Format) (a b : BitVec f.width) :
 /-- The selected right shift of step 3. -/
 def FMulV9.rightShiftOf (f : Format) (a b : BitVec f.width) :
     BitVec (f.eBits + 2) :=
-  if FMulV9.outputSubnormalStep3Of f a b then
+  if FMulV9.outputSubnormalOf f a b then
     FMulV9.subnormalRightShiftOf f a b
   else
     FMulV9.normalRightShiftOf f a b
@@ -137,7 +162,9 @@ def FMulV9.carryOf (f : Format) (a b : BitVec f.width) : Bool :=
   (FMulV9.mulOf f a b).getLsbD
     (2 * f.mBits + 1 - FMulV9.manLeftShiftOf f a b)
 
-/-- The single right-shifted product of step 4: `Cat(mul, 0.U(2.W)) >>
+/-! ## step 4: single variable right shift and sticky/tininess preprocessing -/
+
+/-- Chisel `step4.shifted`: the single right-shifted product: `Cat(mul, 0.U(2.W)) >>
 rightShift`. -/
 def FMulV9.shiftedOf (f : Format) (a b : BitVec f.width) :
     BitVec (2 * f.mBits + 4) :=
@@ -145,7 +172,7 @@ def FMulV9.shiftedOf (f : Format) (a b : BitVec f.width) :
       (BitVec.zeroExtend (2 * f.mBits + 4) (FMulV9.mulOf f a b)) 2)
     >>> FMulV9.rightShiftOf f a b
 
-/-- Step-4 carry selected without a shifter, in parallel with the shift. -/
+/-- Chisel `step4.stepCarry`. -/
 def FMulV9.stepCarryOf (f : Format) (a b : BitVec f.width) : Bool :=
   FMulV9.carryOf f a b
 
@@ -158,9 +185,9 @@ def FMulV9.tinyAfterShiftOf (f : Format) (a b : BitVec f.width) : Bool :=
 /-- Step-4 shift-by-one flag: the product is in `[2, 4)` (carry set) and the
 step-3 selection was not already the subnormal shift. -/
 def FMulV9.shiftOneOf (f : Format) (a b : BitVec f.width) : Bool :=
-  !FMulV9.outputSubnormalStep3Of f a b && FMulV9.stepCarryOf f a b
+  !FMulV9.outputSubnormalOf f a b && FMulV9.stepCarryOf f a b
 
-/-- Step-4 truncated mantissa after the shift, before the rounding increment. -/
+/-- Chisel `step4.resManAfterShift`. -/
 def FMulV9.resManAfterShiftOf (f : Format) (a b : BitVec f.width) :
     BitVec f.mBits :=
   let shifted := FMulV9.shiftedOf f a b
@@ -169,7 +196,7 @@ def FMulV9.resManAfterShiftOf (f : Format) (a b : BitVec f.width) :
   else
     shifted.extractLsb' 2 f.mBits
 
-/-- Step-4 round bit after the shift. -/
+/-- Chisel `step4.roundBitAfterShift`. -/
 def FMulV9.roundBitAfterShiftOf (f : Format) (a b : BitVec f.width) : Bool :=
   let shifted := FMulV9.shiftedOf f a b
   if FMulV9.shiftOneOf f a b then
@@ -177,11 +204,11 @@ def FMulV9.roundBitAfterShiftOf (f : Format) (a b : BitVec f.width) : Bool :=
   else
     shifted.getLsbD 1
 
-/-- Step-4 sticky-shift amount `2*mBits + 3 - rightShift`, clamped to 0 when
+/-- Chisel `step4.stickyShift` (`2*mBits + 3 - rightShift`, clamped to 0 when
 the right shift would take every product bit below the round bit. -/
 def FMulV9.stickyShiftOf (f : Format) (a b : BitVec f.width) : Nat :=
-  let rs := (FMulV9.rightShiftOf f a b).toNat
-  if rs > 2 * f.mBits + 3 then 0 else 2 * f.mBits + 3 - rs
+  let rightShift := (FMulV9.rightShiftOf f a b).toNat
+  if rightShift > 2 * f.mBits + 3 then 0 else 2 * f.mBits + 3 - rightShift
 
 /-- The product with the discarded low bits lifted to the top of the word:
 low `2*mBits + 2` bits of `mul << stickyShift`. -/
@@ -213,21 +240,23 @@ def FMulV9.resManForTinyOf (f : Format) (a b : BitVec f.width) :
     BitVec f.mBits :=
   (FMulV9.shiftedOf f a b).extractLsb' 1 f.mBits
 
-/-- Step-4 normalized biased exponent before the rounding increment. -/
+/-- Chisel `step4.expMulAdj`. -/
 def FMulV9.expMulAdjOf (f : Format) (a b : BitVec f.width) :
     BitVec (f.eBits + 2) :=
   FMulV9.expMulAfterShiftOf f a b
     + BitVec.ofNat (f.eBits + 2)
         (if FMulV9.stepCarryOf f a b then 1 else 0)
 
-/-- Step-4 biased exponent, pinned to 0 (biased field of `eMin`) when the
+/-- Chisel `step4.expMulAdjAfterShift`: biased exponent pinned to 0 when the
 exact product is tiny. -/
 def FMulV9.expMulAdjAfterShiftOf (f : Format) (a b : BitVec f.width) :
     BitVec (f.eBits + 2) :=
   if FMulV9.tinyAfterShiftOf f a b then 0
   else FMulV9.expMulAdjOf f a b
 
-/-- Step-5 rounding increment. -/
+/-! ## step 5: rounding decision -/
+
+/-- Chisel `step5.increment`. -/
 def FMulV9.incrementOf (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Bool :=
   FAddV2.roundingLogic rm (FMulV3.specSign f a b)
@@ -235,53 +264,21 @@ def FMulV9.incrementOf (f : Format) (a b : BitVec f.width)
     (FMulV9.stickyBitAfterShiftOf f a b)
     ((FMulV9.resManAfterShiftOf f a b).getLsbD 0)
 
-/-- Step-6 mantissa after adding the rounding increment, at width
+/-! ## step 6: rounding increment, overflow, flags, and final result -/
+
+/-- Chisel `step6.resManAfterPlus`, at width
 `mBits + 1`. -/
 def FMulV9.resManAfterPlusOf (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : BitVec (f.mBits + 1) :=
   FMulV2.mantAfterPlus f (FMulV9.resManAfterShiftOf f a b)
     (FMulV9.incrementOf f a b rm)
 
-/-- Step-6 rounding carry out of the mantissa. -/
+/-- Chisel `step6.carryAfterPlus`. -/
 def FMulV9.carryAfterPlusOf (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Bool :=
   (FMulV9.resManAfterPlusOf f a b rm).getLsbD f.mBits
 
-/-- Step-6 overflow test against the largest finite biased exponent. -/
-def FMulV9.overflowOf (f : Format) (a b : BitVec f.width)
-    (rm : RoundingMode) : Bool :=
-  let e := (FMulV9.expMulAdjAfterShiftOf f a b).toInt
-  let bound := f.eMax + (f.bias : Int)
-  let carry := FMulV9.carryAfterPlusOf f a b rm
-  decide (bound < e) || (decide (e = bound) && carry)
-
-/-- Step-6 final mantissa in the finite non-overflow branch. -/
-def FMulV9.resManFinalOf (f : Format) (a b : BitVec f.width)
-    (rm : RoundingMode) : BitVec f.mBits :=
-  let after := FMulV9.resManAfterPlusOf f a b rm
-  if FMulV9.carryAfterPlusOf f a b rm then
-    0
-  else after.extractLsb' 0 f.mBits
-
-/-- Step-6 final biased exponent field in the finite non-overflow branch. -/
-def FMulV9.resExpOf (f : Format) (a b : BitVec f.width)
-    (rm : RoundingMode) : BitVec f.eBits :=
-  let e := FMulV9.expMulAdjAfterShiftOf f a b
-    + BitVec.ofNat (f.eBits + 2)
-        (if FMulV9.carryAfterPlusOf f a b rm then 1 else 0)
-  BitVec.setWidth f.eBits e
-
-/-- Step-6 finite nonzero result, including overflow selection. -/
-def FMulV9.finiteResult (f : Format) (a b : BitVec f.width)
-    (rm : RoundingMode) : BitVec f.width :=
-  let sign := FMulV3.specSign f a b
-  if FMulV9.overflowOf f a b rm then
-    FAddV4.overflowResult f sign rm
-  else
-    f.pack (BitVec.ofBool sign) (FMulV9.resExpOf f a b rm)
-      (FMulV9.resManFinalOf f a b rm)
-
-/-- Step-6 tininess after rounding, using the one-bit-finer values. -/
+/-- Chisel `tinyAfterRound`. -/
 def FMulV9.tinyAfterRoundOf (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) : Bool :=
   let e := (FMulV9.expMulAfterShiftOf f a b).toInt
@@ -299,7 +296,41 @@ def FMulV9.tinyAfterRoundOf (f : Format) (a b : BitVec f.width)
     else
       true
 
-/-- Step-6 flags in the finite nonzero branch. -/
+/-- Chisel `step6.overflow`. -/
+def FMulV9.overflowOf (f : Format) (a b : BitVec f.width)
+    (rm : RoundingMode) : Bool :=
+  let e := (FMulV9.expMulAdjAfterShiftOf f a b).toInt
+  let bound := f.eMax + (f.bias : Int)
+  let carry := FMulV9.carryAfterPlusOf f a b rm
+  decide (bound < e) || (decide (e = bound) && carry)
+
+/-- Chisel `step6.resManFinal`. -/
+def FMulV9.resManFinalOf (f : Format) (a b : BitVec f.width)
+    (rm : RoundingMode) : BitVec f.mBits :=
+  let after := FMulV9.resManAfterPlusOf f a b rm
+  if FMulV9.carryAfterPlusOf f a b rm then
+    0
+  else after.extractLsb' 0 f.mBits
+
+/-- Chisel `step6.resExp`. -/
+def FMulV9.resExpOf (f : Format) (a b : BitVec f.width)
+    (rm : RoundingMode) : BitVec f.eBits :=
+  let e := FMulV9.expMulAdjAfterShiftOf f a b
+    + BitVec.ofNat (f.eBits + 2)
+        (if FMulV9.carryAfterPlusOf f a b rm then 1 else 0)
+  BitVec.setWidth f.eBits e
+
+/-- Chisel step-6 finite result, including overflow selection. -/
+def FMulV9.finiteResult (f : Format) (a b : BitVec f.width)
+    (rm : RoundingMode) : BitVec f.width :=
+  let sign := FMulV3.specSign f a b
+  if FMulV9.overflowOf f a b rm then
+    FAddV4.overflowResult f sign rm
+  else
+    f.pack (BitVec.ofBool sign) (FMulV9.resExpOf f a b rm)
+      (FMulV9.resManFinalOf f a b rm)
+
+/-- Chisel `io.flags` in the finite nonzero branch. -/
 def FMulV9.finiteFlags (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (tm : TininessMode) : Flags :=
   let overflow := FMulV9.overflowOf f a b rm
@@ -316,7 +347,7 @@ def FMulV9.finiteFlags (f : Format) (a b : BitVec f.width)
     underflow := tiny && inexact
     inexact := inexact }
 
-/-- The V9 special-value/finite selector, in the branch order of step 6. -/
+/-- Chisel step-6 special-value/finite selector, in branch order. -/
 def FMulV9.finalOf (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (tm : TininessMode) : BitVec f.width × Flags :=
   let sign := FMulV3.specSign f a b
