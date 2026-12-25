@@ -109,7 +109,7 @@ def FAddV4.closeWide (f : Format) (rm : RoundingMode) (signX subtract : Bool)
   let leadingZeros := FAddV3.closeLeadingZeros f sumAbs
   let expW := FAddV4.wideExp f expY
   let outExp :=
-    if sumAbs.toNat = 0 then
+    if (sumAbs.toNat == 0) then
       BitVec.ofInt (f.eBits + 1) (-(f.bias : Int))
     else if sumAbs.getLsbD (f.mBits + 2) then
       expW + BitVec.ofNat (f.eBits + 1) 2
