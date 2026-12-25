@@ -1,5 +1,6 @@
 import Fpu.FDivV7
 import Fpu.FDivMultiCycle
+import Fpu.FDivMultiCycleV1
 
 /-!
 # FDivMultiCycleV3 model
@@ -28,10 +29,160 @@ def generatedDigits (f : Format) : Nat := bitsPerCycle f * iterCycles f
 /-- Extra quotient digits beyond the required precision. -/
 def extraDigits (f : Format) : Nat := generatedDigits f - totalDigits f
 
-/-- V3 arithmetic computation. -/
+/-- Simple maximal-redundancy radix-4 SRT digit selection.  The residual is
+kept in `[-B, B)` and the digit is chosen from `{-3, ..., 3}` so that
+`4 * r - d * B` remains in `[-B, B)`. -/
+def srt4Digit (B : Nat) (r : Int) : Int :=
+  if 4 * r < -2 * (B : Int) then -3
+  else if 4 * r < -(B : Int) then -2
+  else if 4 * r < 0 then -1
+  else if 4 * r < (B : Int) then 0
+  else if 4 * r < 2 * (B : Int) then 1
+  else if 4 * r < 3 * (B : Int) then 2
+  else 3
+
+/-- One radix-4 SRT step on a signed residual and signed-digit accumulator. -/
+def srt4Step (B : Nat) (r S : Int) : Int × Int :=
+  let d := srt4Digit B r
+  (4 * r - d * (B : Int), 4 * S + d)
+
+/-- `n` radix-4 SRT digit steps. -/
+def srt4Loop (B : Nat) : Nat → Int → Int → Int × Int
+  | 0, r, S => (r, S)
+  | n + 1, r, S =>
+      let st := srt4Step B r S
+      srt4Loop B n st.1 st.2
+
+
+/-- Signed interpretation of the low six bits of the radix-4 estimate. -/
+def srt4Signed6 (raw : Nat) : Int :=
+  if raw < 32 then (raw : Int) else (raw : Int) - 64
+
+/-- P-D high-bit estimate `h` from the radix-4 CSA registers. -/
+def srt4Estimate (f : Format) (sum carry : Nat) : Int :=
+  let W := FDivV7.u f
+  Int.bmod (((4 * sum / W) + (8 * carry / W) : Nat) : Int) 64
+
+/-- B region for the radix-4 P-D threshold table. -/
+def srt4Region (f : Format) (B : Nat) : Nat :=
+  let W := FDivV7.u f
+  if 2 * B < 5 * W then 0
+  else if B < 3 * W then 1
+  else 2
+
+/-- P-D threshold for `digit >= -2`. -/
+def srt4ThNeg2 (f : Format) (B : Nat) : Int :=
+  if srt4Region f B = 0 then -6 else if srt4Region f B = 1 then -7 else -9
+
+/-- P-D threshold for `digit >= -1`. -/
+def srt4ThNeg1 (f : Format) (B : Nat) : Int :=
+  if srt4Region f B = 0 then -4 else if srt4Region f B = 1 then -5 else -6
+
+/-- P-D threshold for `digit >= 0`. -/
+def srt4Th0 (_f : Format) (_B : Nat) : Int := -2
+
+/-- P-D threshold for `digit >= 1`. -/
+def srt4Th1 (_f : Format) (_B : Nat) : Int := 1
+
+/-- P-D threshold for `digit >= 2`. -/
+def srt4Th2 (f : Format) (B : Nat) : Int :=
+  if srt4Region f B = 0 then 3 else if srt4Region f B = 1 then 4 else 5
+
+/-- P-D threshold for `digit >= 3`. -/
+def srt4Th3 (f : Format) (B : Nat) : Int :=
+  if srt4Region f B = 0 then 5 else if srt4Region f B = 1 then 6 else 8
+
+/-- Radix-4 P-D digit selection from the 6-bit estimate. -/
+def srt4PdDigit (f : Format) (B : Nat) (est : Int) : Int :=
+  if srt4Th3 f B ≤ est then 3
+  else if srt4Th2 f B ≤ est then 2
+  else if srt4Th1 f B ≤ est then 1
+  else if srt4Th0 f B ≤ est then 0
+  else if srt4ThNeg1 f B ≤ est then -1
+  else if srt4ThNeg2 f B ≤ est then -2
+  else -3
+
+/-- Two quotient-mask bits (high, low) for a radix-4 digit. -/
+def srt4PosBits (d : Int) : Nat × Nat :=
+  if d = 3 then (1, 1) else if d = 2 then (1, 0)
+  else if d = 1 then (0, 1) else (0, 0)
+
+/-- Two negative quotient-mask bits (high, low) for a radix-4 digit. -/
+def srt4NegBits (d : Int) : Nat × Nat :=
+  if d = -3 then (1, 1) else if d = -2 then (1, 0)
+  else if d = -1 then (0, 1) else (0, 0)
+
+/-- One radix-4 SRT CSA update for digit `d`. -/
+def srt4Update (f : Format) (B sum carry : Nat) (d : Int) : Nat × Nat :=
+  let W := FDivV7.csaWidth f
+  let M := 2 ^ W
+  let s := 4 * (sum % 2 ^ (W - 2))
+  let c := 8 * (carry % 2 ^ (W - 3))
+  let b := B
+  let b2 := 2 * B
+  let b3 := 3 * B
+  let a := if d = 3 then s + 1 else if d = 2 then s + 1
+    else if d = 1 then s + 1 else s
+  let b := if d = 3 then M - 1 - b3 else if d = 2 then M - 1 - b2
+    else if d = 1 then M - 1 - b
+    else if d = 0 then 0
+    else if d = -1 then b
+    else if d = -2 then b2
+    else b3
+  let s' := FDivV7.csaSum a c b
+  let c' := FDivV7.csaCarry a c b
+  (s', c' % 2 ^ (W - 1))
+
+/-- One radix-4 SRT cycle on CSA registers and quotient masks. -/
+def srt4HwStep (f : Format) (B sum carry pos neg : Nat) :
+    Nat × Nat × Nat × Nat :=
+  let d := srt4PdDigit f B (srt4Estimate f sum carry)
+  let sc := srt4Update f B sum carry d
+  let pb := srt4PosBits d
+  let nb := srt4NegBits d
+  (sc.1, sc.2, 4 * pos + 2 * pb.1 + pb.2, 4 * neg + 2 * nb.1 + nb.2)
+
+/-- Radix-4 SRT iteration loop. -/
+def srt4HwLoop (f : Format) (B : Nat) :
+    Nat → Nat × Nat × Nat × Nat → Nat × Nat × Nat × Nat
+  | 0, st => st
+  | n + 1, st =>
+      let st' := srt4HwStep f B st.1 st.2.1 st.2.2.1 st.2.2.2
+      srt4HwLoop f B n st'
+
+/-- Result of the radix-4 CSA loop. -/
+def srt4HwResult (f : Format) (a b : BitVec f.width) :
+    Nat × Nat × Nat × Nat :=
+  srt4HwLoop f (FDivV3.manActual f b) (iterCycles f)
+    (FDivV7.initSum f a b, FDivV7.initCarry f a b, 1, 0)
+
+/-- Final signed residual of the radix-4 loop. -/
+def srt4HwFinalResidual (f : Format) (a b : BitVec f.width) : Int :=
+  let st := srt4HwResult f a b
+  FDivV7.hwFinalResidual f st.1 st.2.1
+
+/-- Corrected remainder-nonzero flag for the radix-4 loop. -/
+def srt4HwRemainderNonZero (f : Format) (a b : BitVec f.width) : Bool :=
+  let r := srt4HwFinalResidual f a b
+  decide (r ≠ 0) && decide (r ≠ -(FDivV3.manActual f b : Int))
+
+/-- Ordinary quotient word after the radix-4 loop. -/
+def srt4HwWordNat (f : Format) (a b : BitVec f.width) : Nat :=
+  let st := srt4HwResult f a b
+  let r := FDivV7.hwFinalResidual f st.1 st.2.1
+  Int.toNat ((st.2.2.1 : Int) - (st.2.2.2 : Int)
+    - (if r < 0 then (1 : Int) else 0))
+
+/-- V3 quotient state including any generated extra quotent bits. -/
+def hwQuotientState (f : Format) (a b : BitVec f.width) :
+    FDivMultiCycleV1.QuotientState f :=
+  FDivMultiCycleV1.stateFromExtended f (srt4HwWordNat f a b)
+    (generatedDigits f) (srt4HwRemainderNonZero f a b)
+
+/-- V3 arithmetic computation through the actual radix-4 datapath. -/
 def compute (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) (tm : TininessMode) : BitVec f.width × Flags :=
-  FDivV7 f a b rm tm
+  FDivMultiCycleV1.finalize f a b rm tm (hwQuotientState f a b)
 
 /-- Start a division request from the reset state. -/
 def start (f : Format) (a b : BitVec f.width)
