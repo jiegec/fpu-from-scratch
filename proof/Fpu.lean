@@ -32,6 +32,8 @@ import Fpu.FMul.Proof.FMulV4Proof
 import Fpu.FMul.Impl.FMulV5
 import Fpu.FMul.Spec.FMulV5Spec
 import Fpu.FMul.Proof.FMulV5Proof
+import Fpu.FMul.Spec.FMulV5SpecFloatLib
+import Fpu.FMul.Proof.FMulV5ProofFloatLib
 import Fpu.FMul.Impl.FMulV6
 import Fpu.FMul.Spec.FMulV6Spec
 import Fpu.FMul.Proof.FMulV6Proof
