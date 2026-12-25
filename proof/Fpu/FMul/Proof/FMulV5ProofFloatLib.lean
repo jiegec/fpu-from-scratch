@@ -340,7 +340,6 @@ private theorem roundDyadic_mul_eq_normalized (f : Format) (hf : f.Valid)
   let Em := k + (-diff).toNat
   have hEpEm : (Ep : Int) - (Em : Int) = diff := by
     dsimp [Ep, Em]
-    push_cast
     have h := toNat_sub_neg_toNat diff
     omega
   have hEp : k ≤ Ep := by dsimp [Ep]; omega
@@ -374,7 +373,6 @@ private theorem roundDyadic_mul_eq_normalized (f : Format) (hf : f.Valid)
       _ = FMulV3.specE f a b - 2 * (f.mBits : Int) := by
         rw [hE]
         dsimp [k]
-        push_cast
         ring
   -- rewrite the two endpoints of the shift theorem
   have hshift' := hshift
@@ -564,9 +562,6 @@ private theorem roundDyadic_mul_normalized_bits (f : Format) (hf : f.Valid)
     let sign := FMulV3.specSign f a b
     let E := FMulV3.specE f a b
     let K := FMulV3.specK f a b
-    let D : Int := E - (f.eMin : Int) - f.mBits
-    let Ep := D.toNat
-    let Em := (-D).toNat
     let t := (K - f.eMin).toNat
     let q' := FMulV3.specQAfter f a b rm
     (Model.Internal.Directed.roundDyadic fl (toIEEEMode rm)
@@ -635,9 +630,7 @@ private theorem roundDyadic_mul_bits (f : Format) (hf : f.Valid)
     (ha : f.isFiniteNonzeroB a = true) (hb : f.isFiniteNonzeroB b = true)
     (rm : Fpu.RoundingMode) :
     let fl := toFloatFormat f hf
-    let M := FMulV3.specM f a b
     let sign := FMulV3.specSign f a b
-    let E := FMulV3.specE f a b
     let K := FMulV3.specK f a b
     let t := (K - f.eMin).toNat
     let q' := FMulV3.specQAfter f a b rm
@@ -789,20 +782,20 @@ private theorem specMant_lt (f : Format) (hf : f.Valid)
     have hq'le : q' ≤ 2 ^ (f.mBits + 1) := by rw [hq']; omega
     have hq'ge : 2 ^ f.mBits ≤ q' := by rw [hq']; omega
     by_cases hc : q' = 2 ^ (f.mBits + 1)
-    · rw [if_pos hc]
+    · rw [ite_eq_left hc]
       exact Nat.two_pow_pos _
-    · rw [if_neg hc]
+    · rw [ite_eq_right hc]
       omega
   · simp only [h, ite_false]
     have hqlt := specQ_lt_sub f hf a b h
     have hq'le : q' ≤ 2 ^ f.mBits := by rw [hq']; omega
     by_cases hc : q' = 2 ^ f.mBits
-    · rw [if_pos hc]
+    · rw [ite_eq_left hc]
       exact Nat.two_pow_pos _
-    · rw [if_neg hc]
+    · rw [ite_eq_right hc]
       omega
 
-private theorem specExpInt_nonneg (f : Format) (hf : f.Valid)
+private theorem specExpInt_nonneg (f : Format) (_hf : f.Valid)
     (a b : BitVec f.width) (rm : RoundingMode) :
     0 ≤ FMulV3.specExpInt f a b rm := by
   unfold FMulV3.specExpInt
@@ -872,7 +865,7 @@ private theorem specPacked_eq (f : Format) (hf : f.Valid)
       exact_mod_cast hcast
     rw [hExpToNat]
     by_cases hc : q' = 2 ^ (f.mBits + 1)
-    · simp only [hc, ite_true, ite_false]
+    · simp only [hc, ite_true]
       ring
     · simp only [hc, ite_false, Nat.add_zero]
       have hq'dec : q' = 2 ^ f.mBits + (q' - 2 ^ f.mBits) := by omega
@@ -901,10 +894,10 @@ private theorem specPacked_eq (f : Format) (hf : f.Valid)
         (if q' = 2 ^ f.mBits then 0 else q') = q'
     by_cases hc : q' = 2 ^ f.mBits
     · have hto : (if q' = 2 ^ f.mBits then (1 : Int) else 0) = 1 := by simp [hc]
-      rw [hto, if_pos hc]
-      simpa [hc]
+      rw [hto, ite_eq_left hc]
+      simp [hc]
     · have hto : (if q' = 2 ^ f.mBits then (1 : Int) else 0) = 0 := by simp [hc]
-      rw [hto, if_neg hc]
+      rw [hto, ite_eq_right hc]
       norm_num
 
 private theorem zeroWord_toNat (f : Format) (hf : f.Valid) (sign : Bool) :
@@ -968,7 +961,7 @@ private theorem spec_toNat_eq_packed (f : Format) (hf : f.Valid) (hpad : f.pad =
   unfold FMulV3.specExp
   rw [BitVec.toNat_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hExpLt,
     Nat.mod_eq_of_lt hMantLt]
-  cases hs : FMulV3.specSign f a b <;> simp [hs, BitVec.toNat_ofBool] <;> ring
+  cases hs : FMulV3.specSign f a b <;> simp [] ; ring
 
 private theorem packed_le_maxFinite_of_no_overflow (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
@@ -1080,7 +1073,7 @@ private theorem FMulV3.spec_toNat_eq_roundFormula (f : Format) (hf : f.Valid)
       rw [hzero, Nat.add_zero]
     rw [hcalc]
     simp [hq]
-  · rw [if_neg hq]
+  · rw [ite_eq_right hq]
     have hassoc : (if FMulV3.specSign f a b then 2 ^ (f.eBits + f.mBits) else 0) +
         (FMulV3.specExpInt f a b rm).toNat * 2 ^ f.mBits +
         FMulV3.specMant f a b rm =
@@ -1094,8 +1087,8 @@ private theorem FMulV3.spec_toNat_eq_roundFormula (f : Format) (hf : f.Valid)
 private theorem finiteSpec_toNat_eq_roundBits (f : Format) (hf : f.Valid)
     (hpad : f.pad = 0) (a b : BitVec f.width)
     (d1 d2 : FloatLib.Numerics.Dyadic)
-    (hd1 : Model.toDyadic? (toModel f hf a) = some d1)
-    (hd2 : Model.toDyadic? (toModel f hf b) = some d2)
+    (_hd1 : Model.toDyadic? (toModel f hf a) = some d1)
+    (_hd2 : Model.toDyadic? (toModel f hf b) = some d2)
     (ha : f.isFiniteNonzeroB a = true) (hb : f.isFiniteNonzeroB b = true)
     (rm : Fpu.RoundingMode) :
     (FMulV4.spec f a b rm).toNat =
@@ -1116,7 +1109,7 @@ private theorem finiteSpec_toNat_eq_roundBits (f : Format) (hf : f.Valid)
   rw [FMulV4.spec_eq_finiteSpec_of_finiteNonzero f a b ha hb rm]
   unfold FMulV4.finiteSpec
   by_cases hov : ((2 ^ f.eBits - 2 : Nat) : Int) < FMulV3.specExpInt f a b rm
-  · rw [if_pos hov]
+  · rw [ite_eq_left hov]
     have hgt := packed_gt_maxFinite_of_overflow f hf a b rm hov
     have hqne : ¬ FMulV3.specQAfter f a b rm = 0 := by
       intro hq
@@ -1128,10 +1121,10 @@ private theorem finiteSpec_toNat_eq_roundBits (f : Format) (hf : f.Valid)
         FloatLib.Floats.Formats.BinaryInterchange.KernelPath.maxFinite
           (toFloatFormat f hf) := by
       omega
-    rw [if_neg hqne, if_neg hle]
+    rw [ite_eq_right hqne, ite_eq_right hle]
     exact FAddV5IEEE.overflowResult_toNat_eq_roundOverflowWord f hf hpad
       (FMulV3.specSign f a b) rm
-  · rw [if_neg hov]
+  · rw [ite_eq_right hov]
     rw [FMulV3.spec_toNat_eq_roundFormula f hf hpad a b rm hov]
     have hlePack := packed_le_maxFinite_of_no_overflow f hf a b rm hov
     have hpack := specPacked_eq f hf a b rm
@@ -1149,13 +1142,13 @@ private theorem finiteSpec_toNat_eq_roundBits (f : Format) (hf : f.Valid)
             (toFloatFormat f hf) := by
         rw [hval]
         exact Nat.zero_le _
-      rw [if_pos hq, if_pos hq]
+      rw [ite_eq_left hq, ite_eq_left hq]
       exact (zeroWord_toNat f hf (FMulV3.specSign f a b)).symm
     · have hcond : (FMulV3.specK f a b - f.eMin).toNat * 2 ^ f.mBits +
           FMulV3.specQAfter f a b rm ≤
           FloatLib.Floats.Formats.BinaryInterchange.KernelPath.maxFinite
             (toFloatFormat f hf) := hlePack
-      rw [if_neg hq, if_neg hq, if_pos hcond]
+      rw [ite_eq_right hq, ite_eq_right hq, ite_eq_left hcond]
 
 private theorem modelMul_finite_nonzero_toNat (f : Format) (hf : f.Valid)
     (hpad : f.pad = 0) (a b : BitVec f.width)
@@ -1202,13 +1195,13 @@ private theorem roundIncrement_scale (rm : Fpu.RoundingMode) (sign : Bool)
     · intro h
       exact Nat.mul_pos h hdpos
   rw [hpow]
-  cases rm <;> simp only [hlt, heq, hposmul] <;> simp
+  cases rm <;> simp only [hlt, heq, hposmul] ; simp
 
 private theorem roundExp_eq_specExp_of_D_nonneg (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (d1 d2 : FloatLib.Numerics.Dyadic)
-    (hd1 : Model.toDyadic? (toModel f hf a) = some d1)
-    (hd2 : Model.toDyadic? (toModel f hf b) = some d2)
-    (ha : f.isFiniteNonzeroB a = true) (hb : f.isFiniteNonzeroB b = true)
+    (_hd1 : Model.toDyadic? (toModel f hf a) = some d1)
+    (_hd2 : Model.toDyadic? (toModel f hf b) = some d2)
+    (_ha : f.isFiniteNonzeroB a = true) (_hb : f.isFiniteNonzeroB b = true)
     (rm : Fpu.RoundingMode)
     (hD : 0 ≤ FMulV3.specE f a b - (f.eMin : Int) - f.mBits) :
     FAddV3.roundExp f
@@ -1299,7 +1292,7 @@ private theorem roundExp_eq_specExp_of_D_nonneg (f : Format) (hf : f.Valid)
   have hround : FAddV3.roundExp f V (FMulV3.specSign f a b) rm =
       Nat.log2 V - f.mBits + 1 + carry := by
     unfold FAddV3.roundExp
-    rw [if_neg hVne, if_neg (by omega : ¬ V < 2 ^ f.mBits)]
+    rw [ite_eq_right hVne, ite_eq_right (by omega : ¬ V < 2 ^ f.mBits)]
     dsimp only
     rw [hinc, hq]
   have hleVlog : f.mBits ≤ Nat.log2 V := by omega
@@ -1314,7 +1307,7 @@ private theorem roundExp_eq_specExp_of_D_nonneg (f : Format) (hf : f.Valid)
   have hExpInt : FMulV3.specExpInt f a b rm =
       (((Nat.log2 V - f.mBits : Nat) : Int) + 1 + (carry : Int)) := by
     unfold FMulV3.specExpInt
-    rw [if_pos hnormal]
+    rw [ite_eq_left hnormal]
     have hcond : (if FMulV3.specQAfter f a b rm = 2 ^ (f.mBits + 1) then
         (1 : Int) else 0) = (carry : Int) := by
       have hc := congrArg (fun n : Nat => (n : Int)) hcarry
@@ -1389,7 +1382,7 @@ private theorem mulRaw_toReal (d1 d2 : FloatLib.Numerics.Dyadic) :
     FloatLib.Numerics.Dyadic.cast_signedSignificand,
     FloatLib.Numerics.Dyadic.cast_signedSignificand]
   cases d1.negative <;> cases d2.negative <;>
-    simp [Bool.xor, FloatLib.Numerics.Dyadic.signedSignificand, zpow_add₀
+    simp [Bool.xor, zpow_add₀
       (by norm_num : (2 : ℝ) ≠ 0)] <;> ring
 
 private theorem product_toReal_eq_normalized (f : Format) (hf : f.Valid)
@@ -1553,7 +1546,7 @@ private theorem specExpInt_le_max_of_D_neg (f : Format) (hf : f.Valid)
     ring
   unfold FMulV3.specExpInt
   by_cases hnormal : f.eMin ≤ FMulV3.specK f a b
-  · rw [if_pos hnormal]
+  · rw [ite_eq_left hnormal]
     have hKle : FMulV3.specK f a b ≤ f.eMin + f.mBits := by
       rw [hKdef]
       omega
@@ -1563,7 +1556,7 @@ private theorem specExpInt_le_max_of_D_neg (f : Format) (hf : f.Valid)
     have hmcast : (f.mBits : Int) + 2 ≤ ((2 ^ f.eBits - 2 : Nat) : Int) := by
       exact_mod_cast hm2
     omega
-  · rw [if_neg hnormal]
+  · rw [ite_eq_right hnormal]
     split <;> omega
 
 private theorem abs_product_toReal_eq (f : Format) (hf : f.Valid)
@@ -1903,7 +1896,7 @@ private theorem FMulV3_spec_model_toReal_eq (f : Format) (hf : f.Valid)
     have hq'le : q' ≤ 2 ^ (f.mBits + 1) := by rw [hqinc]; omega
     have hExpPos : 0 < FMulV3.specExpInt f a b rm := by
       unfold FMulV3.specExpInt
-      rw [if_pos hnormal]
+      rw [ite_eq_left hnormal]
       have hK := hnormal
       have hcarr : 0 ≤ (if q' = 2 ^ (f.mBits + 1) then (1 : Int) else 0) := by
         split <;> omega
@@ -1919,12 +1912,12 @@ private theorem FMulV3_spec_model_toReal_eq (f : Format) (hf : f.Valid)
     have hMantEq : FMulV3.specMant f a b rm =
         if q' = 2 ^ (f.mBits + 1) then 0 else q' - 2 ^ f.mBits := by
       unfold FMulV3.specMant
-      rw [if_pos hnormal]
+      rw [ite_eq_left hnormal]
     have hExpEq : FMulV3.specExpInt f a b rm =
         FMulV3.specK f a b + (f.bias : Int) +
           (if q' = 2 ^ (f.mBits + 1) then (1 : Int) else 0) := by
       unfold FMulV3.specExpInt
-      rw [if_pos hnormal]
+      rw [ite_eq_left hnormal]
     have hS : S = Nat.log2 (FMulV3.specM f a b) - f.mBits := by
       simpa [S] using specS_normal_eq f a b hnormal
     have hSc : (S : Int) = (Nat.log2 (FMulV3.specM f a b) : Int) - f.mBits := by
@@ -1996,11 +1989,11 @@ private theorem FMulV3_spec_model_toReal_eq (f : Format) (hf : f.Valid)
     have hMantEq : FMulV3.specMant f a b rm =
         if q' = 2 ^ f.mBits then 0 else q' := by
       unfold FMulV3.specMant
-      rw [if_neg hnormal]
+      rw [ite_eq_right hnormal]
     have hExpEq : FMulV3.specExpInt f a b rm =
         if q' = 2 ^ f.mBits then (1 : Int) else 0 := by
       unfold FMulV3.specExpInt
-      rw [if_neg hnormal]
+      rw [ite_eq_right hnormal]
     rw [hMantEq, hExpEq, hExpSub]
     by_cases hc : q' = 2 ^ f.mBits
     · simp only [hc, ite_true]
@@ -2070,7 +2063,7 @@ private theorem FMulV4_spec_eq_FMulV3_spec_of_no_overflow (f : Format)
     FMulV4.spec f a b rm = FMulV3.spec f a b rm := by
   rw [FMulV4.spec_eq_finiteSpec_of_finiteNonzero f a b ha hb rm]
   unfold FMulV4.finiteSpec
-  rw [if_neg hno]
+  rw [ite_eq_right hno]
 
 private theorem modelMul_finite_nonzero_eq_toModel_FMulV4 (f : Format) (hf : f.Valid)
     (hpad : f.pad = 0) (a b : BitVec f.width)
@@ -2476,7 +2469,7 @@ private theorem tiny_boundary_comparisons (f : Format) (hf : f.Valid)
     constructor
     · intro h
       by_contra hbad
-      push_neg at hbad
+      push Not at hbad
       rcases hbad with ⟨hQeq, hRne⟩
       have hRge : 1 ≤ R := by omega
       rw [hQeq] at h
@@ -2688,14 +2681,14 @@ private theorem specQAfter_at_boundary (f : Format) (hf : f.Valid)
             omega
         unfold FAddV3.roundIncrement FAddV3.roundIncrementBool
         simp only [decide_eq_true_eq]
-        rw [if_pos hcond]
+        rw [ite_eq_left hcond]
     | RNA =>
         have hcond : 2 ^ (S0 + 1 - 1) ≤ P + R := by
           rw [hhalf]
           omega
         unfold FAddV3.roundIncrement FAddV3.roundIncrementBool
         simp only [decide_eq_true_eq]
-        rw [if_pos hcond]
+        rw [ite_eq_left hcond]
     | RUP =>
         have hsign : FMulV3.specSign f a b = false := by
           by_contra hs
@@ -2762,7 +2755,7 @@ private theorem boundary_isTiny_false_of_inc (f : Format) (hf : f.Valid)
   have hnotnormal : ¬ f.eMin ≤ FMulV3.specK f a b := by omega
   have hExpInt : FMulV3.specExpInt f a b rm = 1 := by
     unfold FMulV3.specExpInt
-    rw [if_neg hnotnormal]
+    rw [ite_eq_right hnotnormal]
     simp [hQAfter]
   have hexp := modelMul_finite_nonzero_expField f hf hpad a b d1 d2 hd1 hd2
     ha hb rm hno
@@ -2775,7 +2768,7 @@ private theorem boundary_isTiny_false_of_inc (f : Format) (hf : f.Valid)
 
 private theorem boundary_incR (f : Format) (hf : f.Valid)
     (a b : BitVec f.width)
-    (hK : FMulV3.specK f a b = (f.eMin : Int) - 1)
+    (_hK : FMulV3.specK f a b = (f.eMin : Int) - 1)
     (hQmax : FMulV5.specNormalQ f a b = 2 ^ (f.mBits + 1) - 1) :
     let S0 := Nat.log2 (FMulV3.specM f a b) - f.mBits
     let R := FMulV5.specNormalR f a b
@@ -2836,29 +2829,29 @@ private theorem boundary_incR (f : Format) (hf : f.Valid)
     simp
   · rw [hincDef]
     unfold FAddV3.roundIncrementBool
-    simp only [decide_eq_true_eq]
+    simp only []
     by_cases hs : FMulV3.specSign f a b = false
     · by_cases hR : 0 < R
       · simp [hs, hR]
       · have hR0 : R = 0 := by omega
-        simp [hs, hR, hR0]
+        simp [hs, hR0]
     · have hst : FMulV3.specSign f a b = true := by
         cases h : FMulV3.specSign f a b <;> simp_all
-      simp [hst, hs]
+      simp [hst]
   · rw [hincDef]
     unfold FAddV3.roundIncrementBool
-    simp only [decide_eq_true_eq]
+    simp only []
     by_cases hs : FMulV3.specSign f a b = true
     · by_cases hR : 0 < R
       · simp [hs, hR]
       · have hR0 : R = 0 := by omega
-        simp [hs, hR, hR0]
+        simp [hs, hR0]
     · have hsf : FMulV3.specSign f a b = false := by
         cases h : FMulV3.specSign f a b <;> simp_all
-      simp [hsf, hs]
+      simp [hsf]
 
 private def tinyBoundaryThreshold (f : Format) (hf : f.Valid)
-    (a b : BitVec f.width) (d1 d2 : FloatLib.Numerics.Dyadic)
+    (_a _b : BitVec f.width) (d1 d2 : FloatLib.Numerics.Dyadic)
     (rm : Fpu.RoundingMode) : Prop :=
   let exact : FloatLib.Numerics.Dyadic :=
     ⟨Bool.xor d1.negative d2.negative,
@@ -2959,7 +2952,7 @@ private theorem boundary_threshold_iff_inc_zero (f : Format) (hf : f.Valid)
         rw [hx0] at hPred hMin
         rw [hx0]
         simp only [Model.IEEERoundingMode.roundsAwayFromZero, Bool.not_false,
-          Bool.not_true, Bool.false_eq_true, eq_self_iff_true, if_true, if_false]
+          ite_true]
         rw [hPred]
         have hpred : (FMulV5.specNormalQ f a b ≠ 2 ^ (f.mBits + 1) - 1 ∨
             FMulV5.specNormalR f a b = 0) ↔ FMulV5.specNormalR f a b = 0 := by
@@ -2986,9 +2979,9 @@ private theorem boundary_threshold_iff_inc_zero (f : Format) (hf : f.Valid)
           exact hst
         rw [hx1] at hPred hMin
         rw [hx1]
-        simp only [FAddV5IEEE.toIEEEMode, Model.IEEERoundingMode.roundsAwayFromZero,
-          Bool.not_false, Bool.not_true, Bool.false_eq_true, eq_self_iff_true,
-          if_true, if_false]
+        simp only [Model.IEEERoundingMode.roundsAwayFromZero,
+          Bool.not_true, Bool.false_eq_true,
+          ite_false]
         have hnot1 : FMulV5.specNormalIncrement f a b .RUP ≠ 1 := by
           intro h1
           have hc := hRUP.mp h1
@@ -3005,8 +2998,8 @@ private theorem boundary_threshold_iff_inc_zero (f : Format) (hf : f.Valid)
           exact hs
         rw [hx0] at hPred hMin
         rw [hx0]
-        simp only [Model.IEEERoundingMode.roundsAwayFromZero, Bool.not_false,
-          Bool.not_true, Bool.false_eq_true, eq_self_iff_true, if_true, if_false]
+        simp only [Model.IEEERoundingMode.roundsAwayFromZero,
+          Bool.false_eq_true, ite_false]
         have hnot1 : FMulV5.specNormalIncrement f a b .RDN ≠ 1 := by
           intro h1
           have hc := hRDN.mp h1
@@ -3020,9 +3013,9 @@ private theorem boundary_threshold_iff_inc_zero (f : Format) (hf : f.Valid)
           exact hst
         rw [hx1] at hPred hMin
         rw [hx1]
-        simp only [FAddV5IEEE.toIEEEMode, Model.IEEERoundingMode.roundsAwayFromZero,
-          Bool.not_false, Bool.not_true, Bool.false_eq_true, eq_self_iff_true,
-          if_true, if_false]
+        simp only [Model.IEEERoundingMode.roundsAwayFromZero,
+
+          ite_true]
         rw [hPred]
         have hpred : (FMulV5.specNormalQ f a b ≠ 2 ^ (f.mBits + 1) - 1 ∨
             FMulV5.specNormalR f a b = 0) ↔ FMulV5.specNormalR f a b = 0 := by
@@ -3359,7 +3352,7 @@ private theorem dyadicIsTinyAfterRounding_eq_specTinyAfterRound (f : Format) (hf
       have hNotTiny : Model.isTinyAfterRounding rounded = false := by
         have hExpPos : 0 < FMulV3.specExpInt f a b rm := by
           unfold FMulV3.specExpInt
-          rw [if_pos hnormal]
+          rw [ite_eq_left hnormal]
           have hbias : f.eMin + (f.bias : Int) = 1 := by unfold Format.eMin; ring
           have hcarr : 0 ≤ (if FMulV3.specQAfter f a b rm = 2 ^ (f.mBits + 1) then
               (1 : Int) else 0) := by split <;> omega
@@ -3406,7 +3399,7 @@ private theorem dyadicIsTinyAfterRounding_eq_specTinyAfterRound (f : Format) (hf
         by_cases hinc0 : FMulV5.specNormalIncrement f a b rm = 0
         · have hRhs : (if FMulV5.specNormalQ f a b = 2 ^ (f.mBits + 1) - 1 then
               decide (FMulV5.specNormalIncrement f a b rm = 0) else true) = true := by
-            rw [if_pos hQmax]
+            rw [ite_eq_left hQmax]
             exact decide_eq_true hinc0
           have hThresh := hThreshIff.mpr hinc0
           have hDtrue := dyadicIsTinyAfterRounding_true_of_threshold f hf a b d1 d2 rm rounded hThresh
@@ -3414,7 +3407,7 @@ private theorem dyadicIsTinyAfterRounding_eq_specTinyAfterRound (f : Format) (hf
         · have hinc1 : FMulV5.specNormalIncrement f a b rm = 1 := by omega
           have hRhs : (if FMulV5.specNormalQ f a b = 2 ^ (f.mBits + 1) - 1 then
               decide (FMulV5.specNormalIncrement f a b rm = 0) else true) = false := by
-            rw [if_pos hQmax]
+            rw [ite_eq_left hQmax]
             exact decide_eq_false hinc0
           have hNotTiny := boundary_isTiny_false_of_inc f hf hpad a b d1 d2 hd1 hd2
             ha hb rm hno hKeq hQmax hinc1
@@ -3427,7 +3420,7 @@ private theorem dyadicIsTinyAfterRounding_eq_specTinyAfterRound (f : Format) (hf
           rw [hSpecB, hRhs, hDfalse]
       · have hRhs : (if FMulV5.specNormalQ f a b = 2 ^ (f.mBits + 1) - 1 then
             decide (FMulV5.specNormalIncrement f a b rm = 0) else true) = true := by
-          rw [if_neg hQmax]
+          rw [ite_eq_right hQmax]
         have hcomp := tiny_boundary_comparisons f hf a b d1 d2 hd1 hd2 ha hb hKeq
         dsimp only at hcomp
         have hThresh : tinyBoundaryThreshold f hf a b d1 d2 rm := by
@@ -3436,7 +3429,7 @@ private theorem dyadicIsTinyAfterRounding_eq_specTinyAfterRound (f : Format) (hf
         have hDtrue := dyadicIsTinyAfterRounding_true_of_threshold f hf a b d1 d2 rm rounded hThresh
         rw [hSpecB, hRhs, hDtrue]
 
-private theorem isNaN_FAddV4_inf (f : Format) (hf : f.Valid) (sign : Bool) :
+private theorem isNaN_FAddV4_inf (f : Format) (_hf : f.Valid) (sign : Bool) :
     f.isNaN (FAddV4.inf f sign) = false := by
   unfold FAddV4.inf Format.isNaN
   rw [FAddV5IEEE.manField_pack_pad]
@@ -3465,11 +3458,11 @@ private theorem isNaN_FMulV4_spec_of_finite_nonzero (f : Format) (hf : f.Valid)
   rw [FMulV4.spec_eq_finiteSpec_of_finiteNonzero f a b ha hb rm]
   unfold FMulV4.finiteSpec
   by_cases hov : ((2 ^ f.eBits - 2 : Nat) : Int) < FMulV3.specExpInt f a b rm
-  · rw [if_pos hov, FAddV5IEEE.overflowResult_eq_if]
+  · rw [ite_eq_left hov, FAddV5IEEE.overflowResult_eq_if]
     split_ifs
     · exact isNaN_FAddV4_inf f hf (FMulV3.specSign f a b)
     · exact isNaN_FAddV4_maxFinite f hf (FMulV3.specSign f a b)
-  · rw [if_neg hov]
+  · rw [ite_eq_right hov]
     exact isNaN_FMulV3_spec f hf a b rm hov
 
 private theorem resultAgrees_finite_nonzero (f : Format) (hf : f.Valid)
@@ -3506,7 +3499,7 @@ private theorem specTinyAfterRound_false_of_overflowCond (f : Format) (hf : f.Va
     have hsub : FMulV3.specExpInt f a b rm =
         if FMulV3.specQAfter f a b rm = 2 ^ f.mBits then (1 : Int) else 0 := by
       unfold FMulV3.specExpInt
-      rw [if_neg (by omega : ¬ f.eMin ≤ FMulV3.specK f a b)]
+      rw [ite_eq_right (by omega : ¬ f.eMin ≤ FMulV3.specK f a b)]
     have hle1 : FMulV3.specExpInt f a b rm ≤ 1 := by
       rw [hsub]
       split <;> omega
@@ -3564,7 +3557,7 @@ private theorem flags_finite_nonzero_after (f : Format) (hf : f.Valid)
   by_cases hcond : ((2 ^ f.eBits - 2 : Nat) : Int) < FMulV3.specExpInt f a b rm
   · have htiny := specTinyAfterRound_false_of_overflowCond f hf a b rm hcond
     simp [FMulV5.specFlags, toIEEEStatus, FAddV5IEEE.toIEEEStatus, Model.dyadicRoundingStatus,
-      exact, rounded, fl, mode, hovEq, hcond, htiny, hNaN, hNaN', hzeroA, hzeroB,
+      exact, fl, mode, hovEq, hcond, htiny, hNaN, hNaN', hzeroA, hzeroB,
       hinfA, hinfB, ha, hb]
   · have hfinite := modelMul_finite_nonzero_finite f hf hpad a b d1 d2 hd1 hd2
       ha hb rm hcond
@@ -3584,7 +3577,7 @@ private theorem specK_ge_of_overflowCond (f : Format) (hf : f.Valid)
   have hsub : FMulV3.specExpInt f a b rm =
       if FMulV3.specQAfter f a b rm = 2 ^ f.mBits then (1 : Int) else 0 := by
     unfold FMulV3.specExpInt
-    rw [if_neg (by omega : ¬ f.eMin ≤ FMulV3.specK f a b)]
+    rw [ite_eq_right (by omega : ¬ f.eMin ≤ FMulV3.specK f a b)]
   have hle1 : FMulV3.specExpInt f a b rm ≤ 1 := by
     rw [hsub]
     split <;> omega
@@ -3650,13 +3643,13 @@ private theorem flags_finite_nonzero_before (f : Format) (hf : f.Valid)
   · have hKge := specK_ge_of_overflowCond f hf a b rm hcond
     have hnotK : ¬ FMulV3.specK f a b < f.eMin := by omega
     have hKdec : decide (FMulV3.specK f a b < f.eMin) = false := decide_eq_false hnotK
-    simp [expectedBeforeStatus, FMulV5.specFlags, toIEEEStatus,
-      FAddV5IEEE.toIEEEStatus, Model.dyadicRoundingStatus, exact, rounded, fl, mode,
+    simp [FMulV5.specFlags, toIEEEStatus,
+      FAddV5IEEE.toIEEEStatus, Model.dyadicRoundingStatus, exact, fl, mode,
       hovEq, hcond, hKdec, hNaN, hNaN', hzeroA, hzeroB, hinfA, hinfB, ha, hb]
   · have hfinite := modelMul_finite_nonzero_finite f hf hpad a b d1 d2 hd1 hd2
       ha hb rm hcond
     have hineq := finite_nonzero_inexact_eq f hf hpad a b d1 d2 hd1 hd2 ha hb rm hcond hfinite
-    simp [expectedBeforeStatus, FMulV5.specFlags, toIEEEStatus,
+    simp [FMulV5.specFlags, toIEEEStatus,
       FAddV5IEEE.toIEEEStatus, Model.dyadicRoundingStatus, exact, rounded, fl, mode,
       hovEq, hcond, hfinite, hineq, hNaN, hNaN', hzeroA, hzeroB, hinfA, hinfB, ha, hb,
       Bool.and_comm]
@@ -3673,7 +3666,7 @@ private theorem exists_toDyadic?_of_not_nan_inf (f : Format) (hf : f.Valid)
       simp [hnan, hinf, hz]
     exact FAddV5IEEE.exists_toDyadic?_of_isFiniteNonzeroB f hf x hb
 
-private theorem isNaN_FAddV4_zero (f : Format) (hf : f.Valid) (sign : Bool) :
+private theorem isNaN_FAddV4_zero (f : Format) (_hf : f.Valid) (sign : Bool) :
     f.isNaN (FAddV4.zero f sign) = false := by
   unfold FAddV4.zero Format.isNaN
   rw [FAddV5IEEE.manField_pack_pad]
@@ -3843,14 +3836,14 @@ private theorem nonfinite_status_eq (f : Format) (hf : f.Valid)
     simp only [hfin]
     cases hI : ((f.isSNaN a || f.isSNaN b) || (f.isZero a && f.isInf b) ||
         (f.isInf a && f.isZero b)) <;>
-      simp [hI, FloatLib.Numerics.IEEEStatus.clear]
+      simp [FloatLib.Numerics.IEEEStatus.clear]
   · simp only [hyb]
     unfold Model.outcomeWithInvalid
     rw [← hinv]
     simp only [hfin]
     cases hI : ((f.isSNaN a || f.isSNaN b) || (f.isZero a && f.isInf b) ||
         (f.isInf a && f.isZero b)) <;>
-      simp [hI, FloatLib.Numerics.IEEEStatus.clear]
+      simp [FloatLib.Numerics.IEEEStatus.clear]
 
 private theorem resultAgrees_nan (f : Format) (hf : f.Valid)
     (hpad : f.pad = 0) (a b : BitVec f.width) (rm : Fpu.RoundingMode)
@@ -3928,7 +3921,7 @@ private theorem modelMul_invalid_value (f : Format) (hf : f.Valid)
     rw [FloatLib.Floats.Formats.BinaryInterchange.KernelPath.mul_of_nonFinite
       (FAddV5IEEE.toIEEEMode rm) (toModel f hf a) (toModel f hf b) hnonfinite]
     simp [Model.Spec.mul, hnoneX, hsel, FAddV5IEEE.isInfinite_toModel,
-      FAddV5IEEE.isZero_toModel, hia, hzb, hib]
+      FAddV5IEEE.isZero_toModel, hia, hzb]
 
 private theorem modelMul_inf_value (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
@@ -4004,9 +3997,9 @@ private theorem modelMul_inf_value (f : Format) (hf : f.Valid)
       (FAddV5IEEE.toIEEEMode rm) (toModel f hf a) (toModel f hf b) hnonfinite]
     by_cases hxa : f.isInf a = true
     · simp [Model.Spec.mul, hnoneY, hsel, FAddV5IEEE.isInfinite_toModel,
-        FAddV5IEEE.isZero_toModel, hib, hzeroA, hzeroB, hxa, hsign]
+        FAddV5IEEE.isZero_toModel, hzeroB, hxa, hsign]
     · simp [Model.Spec.mul, hnoneY, hsel, FAddV5IEEE.isInfinite_toModel,
-        FAddV5IEEE.isZero_toModel, hib, hzeroA, hzeroB, hxa, hsign]
+        FAddV5IEEE.isZero_toModel, hib, hzeroA, hxa, hsign]
 
 private theorem resultAgrees_special_noNaN (f : Format) (hf : f.Valid)
     (hpad : f.pad = 0) (a b : BitVec f.width) (rm : Fpu.RoundingMode)
@@ -4061,7 +4054,7 @@ private theorem stripPad_normMan (f : Format) (x : BitVec f.width) :
         ((FAddV5IEEE.stripPadFormat f).manField (FAddV5IEEE.stripPadWord f x)) := by
   unfold FMulV3.normMan FMulV3.specIsSubnormal
   rw [FAddV5IEEE.stripPadWord_expField f x, FAddV5IEEE.stripPadWord_manField f x]
-  simp [FAddV5IEEE.stripPadFormat, Format.eMin, Format.bias]
+  simp [FAddV5IEEE.stripPadFormat]
 
 private theorem stripPad_normExp (f : Format) (x : BitVec f.width) :
     FMulV3.normExp f (f.expField x) (f.manField x) =
@@ -4092,7 +4085,7 @@ private theorem stripPad_specK (f : Format) (a b : BitVec f.width) :
         (FAddV5IEEE.stripPadWord f a) (FAddV5IEEE.stripPadWord f b) := by
   unfold FMulV3.specK
   rw [stripPad_specE f a b, stripPad_specM f a b]
-  simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, Format.eMin, Format.bias]
+  simp [FAddV5IEEE.stripPadFormat_mBits]
 
 private theorem stripPad_specS (f : Format) (a b : BitVec f.width) :
     FMulV3.specS f a b =
@@ -4139,8 +4132,8 @@ private theorem stripPad_specExpInt (f : Format) (a b : BitVec f.width)
         (FAddV5IEEE.stripPadWord f a) (FAddV5IEEE.stripPadWord f b) rm := by
   unfold FMulV3.specExpInt
   rw [stripPad_specQAfter f a b rm, stripPad_specK f a b]
-  simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, FAddV5IEEE.stripPadFormat, Format.eMin, Format.bias]
-  all_goals rfl
+  simp [FAddV5IEEE.stripPadFormat, Format.eMin, Format.bias]
+  rfl
 
 private theorem stripPad_specMant (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) :
@@ -4150,7 +4143,7 @@ private theorem stripPad_specMant (f : Format) (a b : BitVec f.width)
   unfold FMulV3.specMant
   rw [stripPad_specQAfter f a b rm, stripPad_specK f a b]
   simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, Format.eMin, Format.bias]
-  all_goals rfl
+  rfl
 
 private theorem stripPad_specNormalQ (f : Format) (a b : BitVec f.width) :
     FMulV5.specNormalQ f a b =
@@ -4158,7 +4151,7 @@ private theorem stripPad_specNormalQ (f : Format) (a b : BitVec f.width) :
         (FAddV5IEEE.stripPadWord f a) (FAddV5IEEE.stripPadWord f b) := by
   unfold FMulV5.specNormalQ
   rw [stripPad_specM f a b]
-  simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, Format.eMin, Format.bias]
+  simp [FAddV5IEEE.stripPadFormat_mBits]
 
 private theorem stripPad_specNormalR (f : Format) (a b : BitVec f.width) :
     FMulV5.specNormalR f a b =
@@ -4166,7 +4159,7 @@ private theorem stripPad_specNormalR (f : Format) (a b : BitVec f.width) :
         (FAddV5IEEE.stripPadWord f a) (FAddV5IEEE.stripPadWord f b) := by
   unfold FMulV5.specNormalR
   rw [stripPad_specM f a b]
-  simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, Format.eMin, Format.bias]
+  simp [FAddV5IEEE.stripPadFormat_mBits]
 
 private theorem stripPad_specNormalIncrement (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) :
@@ -4176,7 +4169,7 @@ private theorem stripPad_specNormalIncrement (f : Format) (a b : BitVec f.width)
   unfold FMulV5.specNormalIncrement
   rw [stripPad_specSign f a b, stripPad_specNormalQ f a b, stripPad_specNormalR f a b,
     stripPad_specM f a b]
-  simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, Format.eMin, Format.bias]
+  simp [FAddV5IEEE.stripPadFormat_mBits]
 
 private theorem stripPad_specTinyAfterRound (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) :
@@ -4185,8 +4178,8 @@ private theorem stripPad_specTinyAfterRound (f : Format) (a b : BitVec f.width)
         (FAddV5IEEE.stripPadWord f a) (FAddV5IEEE.stripPadWord f b) rm := by
   unfold FMulV5.specTinyAfterRound
   rw [stripPad_specK f a b, stripPad_specNormalQ f a b, stripPad_specNormalIncrement f a b rm]
-  simp [FAddV5IEEE.stripPadFormat_mBits, FAddV5IEEE.stripPadFormat_eBits, FAddV5IEEE.stripPadFormat, Format.eMin, Format.bias]
-  all_goals rfl
+  simp [FAddV5IEEE.stripPadFormat, Format.eMin, Format.bias]
+  rfl
 
 private theorem stripPad_specExp (f : Format) (a b : BitVec f.width)
     (rm : RoundingMode) :
@@ -4390,7 +4383,7 @@ private theorem stripPad_specFlags (f : Format) (a b : BitVec f.width)
     FAddV5IEEE.stripPad_isInf f a, FAddV5IEEE.stripPad_isInf f b,
     stripPad_specExpInt f a b rm, stripPad_specR f a b, stripPad_specK f a b,
     stripPad_specTinyAfterRound f a b rm]
-  simp [FAddV5IEEE.stripPadFormat_eBits, FAddV5IEEE.stripPadFormat_mBits,
+  simp [FAddV5IEEE.stripPadFormat_eBits,
     Format.eMin, Format.bias]
   exact ⟨rfl, rfl, rfl⟩
 
