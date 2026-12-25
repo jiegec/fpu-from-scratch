@@ -388,7 +388,7 @@ private theorem roundQuot_nearest_eq (q r u : Nat) (hu : 0 < u) (hr : r < 2 ^ u)
   by_cases hr0 : r = 0
   · have hcond : ¬ (2 ^ (u - 1) < r ∨ (r = 2 ^ (u - 1) ∧ q % 2 = 1)) := by omega
     have hne : (0 : Nat) ≠ 2 ^ (u - 1) := by omega
-    simp [hr0, hcond, hne]
+    simp [hr0, hne]
   · by_cases hlt : r < 2 ^ (u - 1)
     · have h2lt : 2 * r < 2 ^ u := by omega
       have hcond : ¬ (2 ^ (u - 1) < r ∨ (r = 2 ^ (u - 1) ∧ q % 2 = 1)) := by omega
@@ -396,7 +396,7 @@ private theorem roundQuot_nearest_eq (q r u : Nat) (hu : 0 < u) (hr : r < 2 ^ u)
     · by_cases heq : r = 2 ^ (u - 1)
       · have h2notlt : ¬ 2 * r < 2 ^ u := by omega
         have h2notgt : ¬ 2 ^ u < 2 * r := by omega
-        simp [hr0, h2notlt, h2notgt, heq, hpow]
+        simp [heq, hpow]
         by_cases hparity : q % 2 = 0
         · simp [hparity]
         · have hodd : q % 2 = 1 := by omega
@@ -407,7 +407,7 @@ private theorem roundQuot_nearest_eq (q r u : Nat) (hu : 0 < u) (hr : r < 2 ^ u)
         have hcond : 2 ^ (u - 1) < r ∨ (r = 2 ^ (u - 1) ∧ q % 2 = 1) := by omega
         simp [hr0, h2notlt, h2gt, hcond]
 
-private theorem roundQuot_nearestAway_eq (q r u : Nat) (hu : 0 < u) (hr : r < 2 ^ u) :
+private theorem roundQuot_nearestAway_eq (q r u : Nat) (hu : 0 < u) (_hr : r < 2 ^ u) :
     (if r = 0 then q else if 2 * r < 2 ^ u then q else q + 1)
       = q + if 2 ^ (u - 1) ≤ r then 1 else 0 := by
   have hpow := pow_two_succ_eq u hu
@@ -441,7 +441,7 @@ theorem roundQuot_eq_roundIncrement (f : Format) (V : Nat) (sign : Bool)
   by_cases hu0 : Nat.log2 V - f.mBits = 0
   · rw [hu0]
     cases rm <;>
-      simp [toIEEEMode, Model.IEEERoundingMode.toRoundingMode, Model.Policy.roundQuot,
+      simp [Model.Policy.roundQuot,
         FAddV3.roundIncrement, FAddV3.roundIncrementBool, Nat.mod_one, Nat.div_one]
   · have hu : 0 < Nat.log2 V - f.mBits := Nat.pos_of_ne_zero hu0
     let u := Nat.log2 V - f.mBits
@@ -457,18 +457,18 @@ theorem roundQuot_eq_roundIncrement (f : Format) (V : Nat) (sign : Bool)
     · -- RTZ
       simp only [toIEEEMode, Model.IEEERoundingMode.toRoundingMode, Model.Policy.roundQuot,
         FAddV3.roundIncrement, FAddV3.roundIncrementBool]
-      simp only [beq_iff_eq, decide_eq_true_eq]
+      simp only [beq_iff_eq]
       simp
     · -- RUP
       simp only [toIEEEMode, Model.IEEERoundingMode.toRoundingMode, Model.Policy.roundQuot,
         FAddV3.roundIncrement, FAddV3.roundIncrementBool]
-      simp only [beq_iff_eq, decide_eq_true_eq]
+      simp only [beq_iff_eq]
       rw [roundQuot_up_eq q r sign]
       simp [Bool.and_eq_true, decide_eq_true_eq, q, r, u]
     · -- RDN
       simp only [toIEEEMode, Model.IEEERoundingMode.toRoundingMode, Model.Policy.roundQuot,
         FAddV3.roundIncrement, FAddV3.roundIncrementBool]
-      simp only [beq_iff_eq, decide_eq_true_eq]
+      simp only [beq_iff_eq]
       rw [roundQuot_down_eq q r sign]
       simp [Bool.and_eq_true, decide_eq_true_eq, q, r, u]
     · -- RNA
@@ -790,7 +790,7 @@ theorem resultSign_eq_dyadicSign (f : Format) (hf : f.Valid)
     intro h
     exact hsum ((dyadicUnits_eq_zero_iff _ _).mp h)
   unfold FAddV3.resultSign
-  rw [if_neg hne, hexact]
+  rw [ite_eq_right hne, hexact]
   have hneg := dyadicUnits_neg_iff (Model.addDyadic d1 d2)
     (toFloatFormat f hf).minSubnormalExponent hsum
   cases hd : (Model.addDyadic d1 d2).negative
@@ -798,12 +798,12 @@ theorem resultSign_eq_dyadicSign (f : Format) (hf : f.Valid)
         (toFloatFormat f hf).minSubnormalExponent < 0 := by
       rw [hneg]
       simp [hd]
-    simp [hnot, hd]
+    simp [hnot]
   · have hlt : dyadicUnits (Model.addDyadic d1 d2)
         (toFloatFormat f hf).minSubnormalExponent < 0 := by
       rw [hneg]
       simp [hd]
-    simp [hlt, hd]
+    simp [hlt]
 
 theorem roundDyadic_addDyadic_eq_scaled (f : Format) (hf : f.Valid)
     (a b : BitVec f.width) (d1 d2 : FloatLib.Numerics.Dyadic)
@@ -933,11 +933,11 @@ theorem pack_toNat_pad0 (f : Format) (hpad : f.pad = 0)
 
 theorem isIEEE_toFloatFormat (f : Format) (hf : f.Valid) :
     (toFloatFormat f hf).isIEEE = true := by
-  simpa [toFloatFormat] using FloatFormat.isIEEE_ieee f.eBits f.mBits hf.1 (by
-    have h : 1 ≤ f.mBits := hf.2
-    omega)
+  simp [toFloatFormat]
 
-theorem inf_toNat_pad0 (f : Format) (hf : f.Valid) (hpad : f.pad = 0) (sign : Bool) :
+
+
+theorem inf_toNat_pad0 (f : Format) (_hf : f.Valid) (hpad : f.pad = 0) (sign : Bool) :
     (FAddV4.inf f sign).toNat =
       (if sign then 2 ^ (f.eBits + f.mBits) else 0) +
         (2 ^ f.eBits - 1) * 2 ^ f.mBits := by
@@ -947,8 +947,8 @@ theorem inf_toNat_pad0 (f : Format) (hf : f.Valid) (hpad : f.pad = 0) (sign : Bo
   have hm : (0 : Nat) < 2 ^ f.mBits := Nat.two_pow_pos f.mBits
   unfold FAddV4.inf
   rw [pack_toNat_pad0 f hpad]
-  simp [BitVec.toNat_ofBool, BitVec.toNat_ofNat, Nat.mod_eq_of_lt he, Nat.mod_eq_of_lt hm,
-    Nat.mul_zero, Nat.add_zero, Nat.zero_add]
+  simp [BitVec.toNat_ofBool, BitVec.toNat_ofNat, Nat.mod_eq_of_lt he, Nat.mod_eq_of_lt hm]
+
   cases sign <;> simp
 
 theorem maxFinite_toNat_pad0 (f : Format) (hf : f.Valid) (hpad : f.pad = 0) (sign : Bool) :
@@ -967,7 +967,7 @@ theorem maxFinite_toNat_pad0 (f : Format) (hf : f.Valid) (hpad : f.pad = 0) (sig
   unfold FAddV4.maxFinite
   rw [pack_toNat_pad0 f hpad]
   simp [BitVec.toNat_ofBool, BitVec.toNat_ofNat, Nat.mod_eq_of_lt he, Nat.mod_eq_of_lt hm]
-  cases sign <;> simp <;> ring
+  cases sign <;> simp; ring
 
 theorem nativeOverflow_toNat (f : Format) (hf : f.Valid) (sign : Bool) :
     (Model.nativeOverflow (toFloatFormat f hf) sign).toNatBits =
@@ -980,7 +980,7 @@ theorem nativeOverflow_toNat (f : Format) (hf : f.Valid) (sign : Bool) :
       have hpos := Nat.two_pow_pos f.eBits
       omega
     have hmul := Nat.mul_lt_mul_of_pos_right hlt (Nat.two_pow_pos f.mBits)
-    simpa [Nat.pow_add] using hmul
+    simp [Nat.pow_add]
   have hsignbit : 2 ^ (f.eBits + f.mBits) < 2 ^ (1 + f.eBits + f.mBits) := by
     have h : f.eBits + f.mBits < 1 + f.eBits + f.mBits := by omega
     exact Nat.pow_lt_pow_right (by decide) h
@@ -1050,7 +1050,7 @@ theorem finiteSpec_toNat_eq_roundBits (f : Format) (hf : f.Valid) (hpad : f.pad 
           (toFloatFormat f hf) (toIEEEMode rm) (FAddV3.resultSign f a b rm) := by
   by_cases hle : FAddV3.specExp f a b rm ≤ 2 ^ f.eBits - 2
   · have hnot : ¬ (FAddV3.specExp f a b rm > 2 ^ f.eBits - 2) := by omega
-    rw [FAddV4.finiteSpec, if_neg hnot, if_pos hle]
+    rw [FAddV4.finiteSpec, ite_eq_right hnot, ite_eq_left hle]
     unfold FAddV3.spec
     rw [pack_toNat_pad0 f hpad]
     have hexp_lt : FAddV3.specExp f a b rm < 2 ^ f.eBits := by
@@ -1066,9 +1066,9 @@ theorem finiteSpec_toNat_eq_roundBits (f : Format) (hf : f.Valid) (hpad : f.pad 
       exact roundMant_lt f (FAddV3.resultMagnitude f a b) (FAddV3.resultSign f a b rm) rm
     simp [BitVec.toNat_ofBool, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hexp_lt,
       Nat.mod_eq_of_lt hman_lt]
-    cases FAddV3.resultSign f a b rm <;> simp <;> ring
+    cases FAddV3.resultSign f a b rm <;> simp; ring
   · have hgt : FAddV3.specExp f a b rm > 2 ^ f.eBits - 2 := by omega
-    rw [FAddV4.finiteSpec, if_pos hgt, if_neg hle]
+    rw [FAddV4.finiteSpec, ite_eq_left hgt, ite_eq_right hle]
     exact overflowResult_toNat_eq_roundOverflowWord f hf hpad
       (FAddV3.resultSign f a b rm) rm
 
@@ -1154,7 +1154,7 @@ theorem magnitudeUnits_pos_of_finiteNonzero (f : Format) (x : BitVec f.width)
       have hpow := Nat.two_pow_pos f.mBits
       omega
     have hpow : 0 < 2 ^ ((f.expField x).toNat - 1) := Nat.two_pow_pos _
-    simpa [he] using Nat.mul_pos hpos hpow
+    simp [he]
 
 theorem exactSum_zero_signs_opposite (f : Format) (a b : BitVec f.width)
     (ha : f.isFiniteNonzeroB a = true) (hb : f.isFiniteNonzeroB b = true)
@@ -1221,7 +1221,7 @@ theorem modelZero_toNat (f : Format) (hf : f.Valid) (sign : Bool) :
   cases sign <;> simp [toFloatFormat, FloatFormat.ieee,
     FloatLib.Floats.Formats.BinaryInterchange.KernelPath.signPos]
 
-theorem finiteSpec_zero_toNat (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
+theorem finiteSpec_zero_toNat (f : Format) (_hf : f.Valid) (_hpad : f.pad = 0)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
     (hsum0 : FAddV3.exactSum f a b = 0) :
     (FAddV4.finiteSpec f a b rm).toNat =
@@ -1248,7 +1248,7 @@ theorem finiteSpec_zero_toNat (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
   have hword : FAddV4.finiteSpec f a b rm =
       FAddV4.zero f (FAddV3.resultZeroSign f a b rm) := by
     unfold FAddV4.finiteSpec
-    rw [if_neg hnot]
+    rw [ite_eq_right hnot]
     unfold FAddV3.spec FAddV4.zero
     rw [hspecExp, hspecMant, hsign]
   rw [hword]
@@ -1269,7 +1269,7 @@ theorem modelAdd_finite_zero_toNat_spec (f : Format) (hf : f.Valid) (hpad : f.pa
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = true := by
     simp [hzero]
   rw [hzeroBool]
-  simp only [if_true]
+  simp only [ite_true]
   unfold Model.zeroForExactSum
   rw [modelZero_toNat f hf ((toIEEEMode rm).zeroSumSign d1.negative d2.negative)]
   have hsum0 : FAddV3.exactSum f a b = 0 := by
@@ -1447,12 +1447,12 @@ theorem signField_eq_ofBool (f : Format) (x : BitVec f.width) :
   intro i hi
   have hi0 : i = 0 := by omega
   subst i
-  simp [BitVec.getLsbD_ofBool]
+  simp
 
 theorem signField_toNat_eq_if (f : Format) (x : BitVec f.width) :
     (f.signField x).toNat = if (f.signField x).getLsbD 0 then 1 else 0 := by
   rw [← signField_eq_ofBool f x]
-  cases h : (f.signField x).getLsbD 0 <;> simp [BitVec.toNat_ofBool, h]
+  cases h : (f.signField x).getLsbD 0 <;> simp
 
 theorem toModel_toNatBits_eq (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
     (x : BitVec f.width) :
@@ -1469,7 +1469,7 @@ theorem toModel_toNatBits_eq (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
   have hx : x.toNat = (f.pack (f.signField x) (f.expField x) (f.manField x)).toNat := by
     rw [pack_fields_eq_self f hpad x]
   rw [hx, pack_toNat_pad0 f hpad, signField_toNat_eq_if f x]
-  split_ifs <;> simp <;> ring
+  split_ifs <;> simp; ring
 
 theorem toDyadic?_of_isZero (f : Format) (hf : f.Valid) (x : BitVec f.width)
     (h : f.isZero x = true) :
@@ -1527,7 +1527,7 @@ theorem modelAdd_both_zero_toNat_spec (f : Format) (hf : f.Valid) (hpad : f.pad 
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = true := by
     simp [hzero]
   rw [hzeroBool]
-  simp only [if_true]
+  simp only [ite_true]
   unfold Model.zeroForExactSum
   rw [modelZero_toNat f hf ((toIEEEMode rm).zeroSumSign d1.negative d2.negative)]
   unfold FAddV5.specResult FAddV4.spec
@@ -1556,14 +1556,14 @@ theorem modelAdd_one_zero_left_toNat_spec (f : Format) (hf : f.Valid) (hpad : f.
   unfold FloatLib.Floats.Formats.BinaryInterchange.KernelPath.roundedSum
   have hsum : Model.addDyadic d1 d2 = d2 := by
     dsimp [d1, Model.addDyadic]
-    exact FloatLib.Numerics.Dyadic.add_eq_right_of_significand_eq_zero _ _ (by simp [d1]) hd2sig
+    exact FloatLib.Numerics.Dyadic.add_eq_right_of_significand_eq_zero _ _ (by simp) hd2sig
   have hsumSig : (Model.addDyadic d1 d2).significand ≠ 0 := by
     rw [hsum]
     exact hd2sig
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = false := by
     simp [hsumSig]
   rw [hzeroBool]
-  simp only [Bool.false_eq_true, if_false]
+  simp only [Bool.false_eq_true, ite_false]
   rw [hsum]
   rw [Model.Internal.Directed.roundDyadic_toDyadic? (isIEEE_toFloatFormat f hf) (toIEEEMode rm) hd2]
   rw [toModel_toNatBits_eq f hf hpad b]
@@ -1592,14 +1592,14 @@ theorem modelAdd_one_zero_right_toNat_spec (f : Format) (hf : f.Valid) (hpad : f
   unfold FloatLib.Floats.Formats.BinaryInterchange.KernelPath.roundedSum
   have hsum : Model.addDyadic d1 d2 = d1 := by
     dsimp [d2, Model.addDyadic]
-    exact FloatLib.Numerics.Dyadic.add_eq_left_of_significand_eq_zero _ _ (by simp [d2]) hd1sig
+    exact FloatLib.Numerics.Dyadic.add_eq_left_of_significand_eq_zero _ _ (by simp) hd1sig
   have hsumSig : (Model.addDyadic d1 d2).significand ≠ 0 := by
     rw [hsum]
     exact hd1sig
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = false := by
     simp [hsumSig]
   rw [hzeroBool]
-  simp only [Bool.false_eq_true, if_false]
+  simp only [Bool.false_eq_true, ite_false]
   rw [hsum]
   rw [Model.Internal.Directed.roundDyadic_toDyadic? (isIEEE_toFloatFormat f hf) (toIEEEMode rm) hd1]
   rw [toModel_toNatBits_eq f hf hpad a]
@@ -1611,7 +1611,7 @@ theorem modelAdd_one_zero_right_toNat_spec (f : Format) (hf : f.Valid) (hpad : f
 
 theorem expField_pack (f : Format) (hpad : f.pad = 0)
     (s : BitVec 1) (e : BitVec f.eBits) (m : BitVec f.mBits)
-    (he : e.toNat < 2 ^ f.eBits) (hm : m.toNat < 2 ^ f.mBits) :
+    (_he : e.toNat < 2 ^ f.eBits) (hm : m.toNat < 2 ^ f.mBits) :
     (f.expField (f.pack s e m)).toNat = e.toNat := by
   rw [expField_toNat_eq f hpad, pack_toNat_pad0 f hpad, Nat.shiftRight_eq_div_pow]
   have h1 : s.toNat * 2 ^ (f.eBits + f.mBits) =
@@ -1669,7 +1669,7 @@ theorem FAddV4.qNaN_isNaN (f : Format) (hf : f.Valid) (hpad : f.pad = 0) :
   unfold FAddV4.qNaN
   unfold Format.isNaN
   rw [hexp, hman]
-  simp [he, hm, Nat.two_pow_pos]
+  simp [he, hm]
 
 theorem eq_inf_of_isInf (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
     (x : BitVec f.width) (h : f.isInf x = true) :
@@ -2121,7 +2121,7 @@ theorem resultAgrees_impl (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
   rw [FAddV5_correct f hf a b rm tm]
   exact resultAgrees_all_status f hf hpad a b rm
 
-theorem isInf_eq_false_of_isNaN (f : Format) (hf : f.Valid) (x : BitVec f.width)
+theorem isInf_eq_false_of_isNaN (f : Format) (_hf : f.Valid) (x : BitVec f.width)
     (h : f.isNaN x = true) : f.isInf x = false := by
   unfold Format.isNaN at h
   simp [Bool.and_eq_true] at h
@@ -2130,7 +2130,7 @@ theorem isInf_eq_false_of_isNaN (f : Format) (hf : f.Valid) (x : BitVec f.width)
   unfold Format.isInf
   simp [he, hm]
 
-theorem isNaN_eq_false_of_isInf (f : Format) (hf : f.Valid) (x : BitVec f.width)
+theorem isNaN_eq_false_of_isInf (f : Format) (_hf : f.Valid) (x : BitVec f.width)
     (h : f.isInf x = true) : f.isNaN x = false := by
   unfold Format.isInf at h
   simp [Bool.and_eq_true] at h
@@ -2257,13 +2257,13 @@ theorem dyadicRoundingStatus_eq_clear (fmt : FloatFormat) (mode : Model.IEEERoun
     (hcmp : Model.cmpDyadic exact (Model.finiteDyadic rounded hfinite) = .eq) :
     Model.dyadicRoundingStatus fmt mode exact rounded = FloatLib.Numerics.IEEEStatus.clear := by
   unfold Model.dyadicRoundingStatus
-  simp only [hover, Bool.false_eq_true, if_false]
-  rw [dif_pos hfinite]
+  simp only [hover, Bool.false_eq_true, ite_false]
+  rw [dite_eq_left hfinite]
   have hinexact : (Model.cmpDyadic exact (Model.finiteDyadic rounded hfinite) != .eq) = false := by
     simp [hcmp]
   simp [hinexact, FloatLib.Numerics.IEEEStatus.clear]
 
-theorem modelAdd_both_zero_eq_zero (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
+theorem modelAdd_both_zero_eq_zero (f : Format) (hf : f.Valid) (_hpad : f.pad = 0)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
     (hza : f.isZero a = true) (hzb : f.isZero b = true) :
     Model.add (toModel f hf a) (toModel f hf b) (mode := toIEEEMode rm) =
@@ -2287,11 +2287,11 @@ theorem modelAdd_both_zero_eq_zero (f : Format) (hf : f.Valid) (hpad : f.pad = 0
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = true := by
     simp [hzero]
   rw [hzeroBool]
-  simp only [if_true]
+  simp only [ite_true]
   unfold Model.zeroForExactSum
   rfl
 
-theorem modelAdd_one_zero_left_eq_operand (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
+theorem modelAdd_one_zero_left_eq_operand (f : Format) (hf : f.Valid) (_hpad : f.pad = 0)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
     (hza : f.isZero a = true) (hb : f.isFiniteNonzeroB b = true) :
     Model.add (toModel f hf a) (toModel f hf b) (mode := toIEEEMode rm) =
@@ -2310,18 +2310,18 @@ theorem modelAdd_one_zero_left_eq_operand (f : Format) (hf : f.Valid) (hpad : f.
   unfold FloatLib.Floats.Formats.BinaryInterchange.KernelPath.roundedSum
   have hsum : Model.addDyadic d1 d2 = d2 := by
     dsimp [d1, Model.addDyadic]
-    exact FloatLib.Numerics.Dyadic.add_eq_right_of_significand_eq_zero _ _ (by simp [d1]) hd2sig
+    exact FloatLib.Numerics.Dyadic.add_eq_right_of_significand_eq_zero _ _ (by simp) hd2sig
   have hsumSig : (Model.addDyadic d1 d2).significand ≠ 0 := by
     rw [hsum]
     exact hd2sig
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = false := by
     simp [hsumSig]
   rw [hzeroBool]
-  simp only [Bool.false_eq_true, if_false]
+  simp only [Bool.false_eq_true, ite_false]
   rw [hsum]
   rw [Model.Internal.Directed.roundDyadic_toDyadic? (isIEEE_toFloatFormat f hf) (toIEEEMode rm) hd2]
 
-theorem modelAdd_one_zero_right_eq_operand (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
+theorem modelAdd_one_zero_right_eq_operand (f : Format) (hf : f.Valid) (_hpad : f.pad = 0)
     (a b : BitVec f.width) (rm : Fpu.RoundingMode)
     (ha : f.isFiniteNonzeroB a = true) (hzb : f.isZero b = true) :
     Model.add (toModel f hf a) (toModel f hf b) (mode := toIEEEMode rm) =
@@ -2340,14 +2340,14 @@ theorem modelAdd_one_zero_right_eq_operand (f : Format) (hf : f.Valid) (hpad : f
   unfold FloatLib.Floats.Formats.BinaryInterchange.KernelPath.roundedSum
   have hsum : Model.addDyadic d1 d2 = d1 := by
     dsimp [d2, Model.addDyadic]
-    exact FloatLib.Numerics.Dyadic.add_eq_left_of_significand_eq_zero _ _ (by simp [d2]) hd1sig
+    exact FloatLib.Numerics.Dyadic.add_eq_left_of_significand_eq_zero _ _ (by simp) hd1sig
   have hsumSig : (Model.addDyadic d1 d2).significand ≠ 0 := by
     rw [hsum]
     exact hd1sig
   have hzeroBool : ((Model.addDyadic d1 d2).significand == 0) = false := by
     simp [hsumSig]
   rw [hzeroBool]
-  simp only [Bool.false_eq_true, if_false]
+  simp only [Bool.false_eq_true, ite_false]
   rw [hsum]
   rw [Model.Internal.Directed.roundDyadic_toDyadic? (isIEEE_toFloatFormat f hf) (toIEEEMode rm) hd1]
 
@@ -2394,7 +2394,7 @@ theorem flags_one_zero_left_clear (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
     toDyadic?_significand_ne_zero_of_not_isZero f hf b d2 hd2 hbzero
   have hsum : Model.addDyadic d1 d2 = d2 := by
     dsimp [d1, Model.addDyadic]
-    exact FloatLib.Numerics.Dyadic.add_eq_right_of_significand_eq_zero _ _ (by simp [d1]) hd2sig
+    exact FloatLib.Numerics.Dyadic.add_eq_right_of_significand_eq_zero _ _ (by simp) hd2sig
   have hdir : Model.Internal.Directed.add (toIEEEMode rm)
       (toModel f hf a) (toModel f hf b) = toModel f hf b := by
     have hv := Model.value_add (toModel f hf a) (toModel f hf b) (toIEEEMode rm)
@@ -2510,8 +2510,8 @@ theorem flags_both_zero_clear (f : Format) (hf : f.Valid) (hpad : f.pad = 0)
           (toModel f hf a) (toModel f hf b)) =
           some { negative := z.signBit, significand := 0, exponent := 0 } := by
         rw [hdir]
-        simpa [z] using Model.toDyadic?_zero (toFloatFormat f hf)
-          ((toIEEEMode rm).zeroSumSign ((f.signField a).getLsbD 0) ((f.signField b).getLsbD 0))
+        simp [z]
+
       have hfd := Model.finiteDyadic_eq_of_toDyadic hfinite hdec
       rw [hfd]
   exact (dyadicRoundingStatus_eq_clear (toFloatFormat f hf) (toIEEEMode rm)
@@ -2555,7 +2555,7 @@ theorem flags_one_zero_right_clear (f : Format) (hf : f.Valid) (hpad : f.pad = 0
     toDyadic?_significand_ne_zero_of_not_isZero f hf a d1 hd1 hazero
   have hsum : Model.addDyadic d1 d2 = d1 := by
     dsimp [d2, Model.addDyadic]
-    exact FloatLib.Numerics.Dyadic.add_eq_left_of_significand_eq_zero _ _ (by simp [d2]) hd1sig
+    exact FloatLib.Numerics.Dyadic.add_eq_left_of_significand_eq_zero _ _ (by simp) hd1sig
   have hdir : Model.Internal.Directed.add (toIEEEMode rm)
       (toModel f hf a) (toModel f hf b) = toModel f hf a := by
     have hv := Model.value_add (toModel f hf a) (toModel f hf b) (toIEEEMode rm)
@@ -2780,7 +2780,7 @@ theorem maxNormalExponent_sub_fracWidth_toFloatFormat (f : Format) (hf : f.Valid
   have hsub' : Int.ofNat (2 ^ f.eBits - 3) = Int.ofNat (2 ^ f.eBits - 2) - 1 := by
     rw [hsub]
     exact Int.ofNat_sub (by omega : 1 ≤ 2 ^ f.eBits - 2)
-  push_cast
+
   simp only [Int.ofNat_eq_natCast]
   omega
 
@@ -2907,7 +2907,7 @@ theorem roundExp_RTZ_gt_iff (f : Format) (hf : f.Valid) (V : Nat) (sign : Bool) 
   · have hVge : 2 ^ f.mBits ≤ V := by omega
     have hround : FAddV3.roundExp f V sign .RTZ = Nat.log2 V - f.mBits + 1 := by
       dsimp [FAddV3.roundExp]
-      rw [if_neg hV0, if_neg (not_lt.mpr hVge)]
+      rw [ite_eq_right hV0, ite_eq_right (not_lt.mpr hVge)]
       let u := Nat.log2 V - f.mBits
       let q := V / 2 ^ u
       let r := V % 2 ^ u
@@ -2922,7 +2922,7 @@ theorem roundExp_RTZ_gt_iff (f : Format) (hf : f.Valid) (V : Nat) (sign : Bool) 
         omega
       change u + 1 + (if q + FAddV3.roundIncrement .RTZ sign q r u = 2 ^ (f.mBits + 1) then 1 else 0) =
         u + 1
-      rw [if_neg hq']
+      rw [ite_eq_right hq']
     rw [hround]
     have hlog : Nat.log2 V - f.mBits + 1 > 2 ^ f.eBits - 2 ↔
         f.mBits + (2 ^ f.eBits - 2) ≤ Nat.log2 V := by
@@ -3058,7 +3058,7 @@ theorem roundIncrement_le_one (rm : RoundingMode) (sign : Bool) (q r u : Nat) :
   split <;> omega
 
 theorem RNE_carry_iff (f : Format) (sign : Bool) (q r u : Nat)
-    (hq : q < 2 ^ (f.mBits + 1)) (hu : 1 ≤ u) :
+    (hq : q < 2 ^ (f.mBits + 1)) (_hu : 1 ≤ u) :
     q + FAddV3.roundIncrement .RNE sign q r u = 2 ^ (f.mBits + 1) ↔
       q = 2 ^ (f.mBits + 1) - 1 ∧ 2 ^ (u - 1) ≤ r := by
   have hodd : (2 ^ (f.mBits + 1) - 1) % 2 = 1 :=
@@ -3093,7 +3093,7 @@ theorem RNE_carry_iff (f : Format) (sign : Bool) (q r u : Nat)
     · intro h; exact absurd h.1 hqeq
 
 theorem RNA_carry_iff (f : Format) (sign : Bool) (q r u : Nat)
-    (hq : q < 2 ^ (f.mBits + 1)) (hu : 1 ≤ u) :
+    (hq : q < 2 ^ (f.mBits + 1)) (_hu : 1 ≤ u) :
     q + FAddV3.roundIncrement .RNA sign q r u = 2 ^ (f.mBits + 1) ↔
       q = 2 ^ (f.mBits + 1) - 1 ∧ 2 ^ (u - 1) ≤ r := by
   by_cases hqeq : q = 2 ^ (f.mBits + 1) - 1
@@ -3120,7 +3120,7 @@ theorem RNA_carry_iff (f : Format) (sign : Bool) (q r u : Nat)
       omega
     · intro h; exact absurd h.1 hqeq
 
-theorem roundExp_eq_of_ge' (f : Format) (hf : f.Valid) (V : Nat) (sign : Bool)
+theorem roundExp_eq_of_ge' (f : Format) (_hf : f.Valid) (V : Nat) (sign : Bool)
     (rm : RoundingMode) (u q r : Nat)
     (hu : u = Nat.log2 V - f.mBits)
     (hq : q = V / 2 ^ u) (hr : r = V % 2 ^ u)
@@ -3380,7 +3380,7 @@ theorem maxFiniteUnits_bounds (f : Format) (hf : f.Valid) :
   · rw [hhigh]
     exact h2
 
-theorem maxFiniteUnits_lt_iff (f : Format) (hf : f.Valid) (V q r t : Nat)
+theorem maxFiniteUnits_lt_iff (f : Format) (_hf : f.Valid) (V q r t : Nat)
     (ht : t = 2 ^ f.eBits - 3)
     (hV : V = q * 2 ^ t + r) (hr : r < 2 ^ t) (hq : q < 2 ^ (f.mBits + 1)) :
     (2 ^ (f.mBits + 1) - 1) * 2 ^ (2 ^ f.eBits - 3) < V ↔
@@ -3792,10 +3792,10 @@ theorem canonical_overflows_RUP (f : Format) (hf : f.Valid) (V : Nat) (sign : Bo
   dsimp only
   cases sign
   · rw [show (canonicalDyadic f hf V false).negative = false from rfl]
-    simp only [Bool.false_eq_true, if_false]
+    simp only [Bool.false_eq_true, ite_false]
     rw [dyadicMagnitudeOverflows_iff f hf, maxFinite_lt_canonical f hf V false]
   · rw [show (canonicalDyadic f hf V true).negative = true from rfl]
-    simp only [if_true]
+    simp only [ite_true]
     rw [dyadicTruncationOverflows_iff f hf, overflowLimit_le_canonical f hf V true]
 
 theorem canonical_overflows_RDN (f : Format) (hf : f.Valid) (V : Nat) (sign : Bool) :
@@ -3806,10 +3806,10 @@ theorem canonical_overflows_RDN (f : Format) (hf : f.Valid) (V : Nat) (sign : Bo
   dsimp only
   cases sign
   · rw [show (canonicalDyadic f hf V false).negative = false from rfl]
-    simp only [Bool.false_eq_true, if_false]
+    simp only [Bool.false_eq_true, ite_false]
     rw [dyadicTruncationOverflows_iff f hf, overflowLimit_le_canonical f hf V false]
   · rw [show (canonicalDyadic f hf V true).negative = true from rfl]
-    simp only [if_true]
+    simp only [ite_true]
     rw [dyadicMagnitudeOverflows_iff f hf, maxFinite_lt_canonical f hf V true]
 
 theorem canonical_overflows_all (f : Format) (hf : f.Valid) (V : Nat) (sign : Bool)
@@ -3951,7 +3951,7 @@ theorem model_ofFields_toReal_normal (f : Format) (hf : f.Valid) (sign : Bool)
     zpow_ne_zero _ (by norm_num)
   cases sign <;>
     simp [FloatLib.Numerics.Dyadic.toReal, FloatLib.Numerics.Dyadic.signedSignificand,
-      Model.pow2_eq_two_pow, hfracw', hpow_ne]
+      Model.pow2_eq_two_pow, hfracw']
 
 theorem model_ofFields_toReal_subnormal (f : Format) (hf : f.Valid) (sign : Bool)
     (M : Nat) (hMpos : M ≠ 0) (hM : M < 2 ^ f.mBits) :
@@ -4647,7 +4647,7 @@ theorem flags_finite_nonzero (f : Format) (hf : f.Valid)
     have hspec : toIEEEStatus (FAddV5.specFlags f a b rm) =
         { overflow := true, inexact := true } := by
       unfold FAddV5.specFlags toIEEEStatus
-      simp [ha, hb, hovSpec, hna, hnb, hia, hib, hsna, hsnb]
+      simp [ha, hb, hovSpec, hia, hib, hsna, hsnb]
     rw [hlib, hspec]
   · have hov' : Model.dyadicRoundingOverflows fl mode sumD = false := by
       cases h : Model.dyadicRoundingOverflows fl mode sumD with
@@ -4678,8 +4678,8 @@ theorem flags_finite_nonzero (f : Format) (hf : f.Valid)
         { underflow := false, inexact := decide (FAddV3.specR f a b ≠ 0) } := by
       unfold Model.dyadicRoundingStatus
       rw [hov']
-      simp only [Bool.false_eq_true, if_false]
-      rw [dif_pos hfinite]
+      simp only [Bool.false_eq_true, ite_false]
+      rw [dite_eq_left hfinite]
       rw [hineq]
       have hunder' : (Model.dyadicIsTinyAfterRounding fl mode sumD rounded &&
           decide (FAddV3.specR f a b ≠ 0)) = false := by
@@ -4690,7 +4690,7 @@ theorem flags_finite_nonzero (f : Format) (hf : f.Valid)
     have hspec : toIEEEStatus (FAddV5.specFlags f a b rm) =
         { underflow := false, inexact := decide (FAddV3.specR f a b ≠ 0) } := by
       unfold FAddV5.specFlags toIEEEStatus
-      simp [ha, hb, hovSpec, hna, hnb, hia, hib, hsna, hsnb]
+      simp [ha, hb, hovSpec, hia, hib, hsna, hsnb]
     rw [hlib, hspec]
 
 theorem flags_finite_nonzero_zero_sum (f : Format) (hf : f.Valid)
@@ -4725,7 +4725,7 @@ theorem flags_finite_nonzero_zero_sum (f : Format) (hf : f.Valid)
   have hroundedSum : FloatLib.Floats.Formats.BinaryInterchange.KernelPath.roundedSum
       fl mode d1 d2 = rounded := by
     unfold FloatLib.Floats.Formats.BinaryInterchange.KernelPath.roundedSum
-    simp [sumD, rounded, hsum0, Model.zeroForExactSum]
+    simp [rounded, hsum0, Model.zeroForExactSum]
   have hdir : Model.Internal.Directed.add mode x y = rounded := by
     rw [← hdir_value, hvalue, hadd, hroundedSum]
   have hstatus : (Model.add x y (mode := mode) (status := true)).status =
@@ -4746,7 +4746,7 @@ theorem flags_finite_nonzero_zero_sum (f : Format) (hf : f.Valid)
   have hdec : Model.toDyadic? rounded =
       some { negative := rounded.signBit, significand := 0, exponent := 0 } := by
     dsimp [rounded]
-    simpa using Model.toDyadic?_zero fl (mode.zeroSumSign d1.negative d2.negative)
+    simp
   have hfd := Model.finiteDyadic_eq_of_toDyadic hfinite hdec
   have hcmp : Model.cmpDyadic sumD (Model.finiteDyadic rounded hfinite) = .eq := by
     apply Model.cmpDyadic_eq_eq_of_significand_eq_zero
@@ -4778,7 +4778,7 @@ theorem flags_finite_nonzero_zero_sum (f : Format) (hf : f.Valid)
   have hspec : toIEEEStatus (FAddV5.specFlags f a b rm) =
       FloatLib.Numerics.IEEEStatus.clear := by
     unfold FAddV5.specFlags toIEEEStatus
-    simp [ha, hb, hspecExp0, hspecR0, hna, hnb, hia, hib, hsna, hsnb,
+    simp [ha, hb, hspecExp0, hspecR0, hia, hib, hsna, hsnb,
       FloatLib.Numerics.IEEEStatus.clear]
   rw [hspec]
 
@@ -5353,11 +5353,11 @@ theorem stripPad_finiteSpec_signField (f : Format) (a b : BitVec f.width)
   rw [stripPadFormat_eBits]
   by_cases h : FAddV3.specExp (stripPadFormat f) (stripPadWord f a) (stripPadWord f b) rm >
       2 ^ f.eBits - 2
-  · simp only [h, if_true]
+  · simp only [h, ite_true]
     rw [stripPad_resultSign f a b rm]
     exact stripPad_overflowResult_signField f
       (FAddV3.resultSign (stripPadFormat f) (stripPadWord f a) (stripPadWord f b) rm) rm
-  · simp only [h, if_false]
+  · simp only [h, ite_false]
     exact stripPad_specResult_signField f a b rm
 
 theorem stripPad_finiteSpec_expField (f : Format) (a b : BitVec f.width)
@@ -5371,11 +5371,11 @@ theorem stripPad_finiteSpec_expField (f : Format) (a b : BitVec f.width)
   rw [stripPadFormat_eBits]
   by_cases h : FAddV3.specExp (stripPadFormat f) (stripPadWord f a) (stripPadWord f b) rm >
       2 ^ f.eBits - 2
-  · simp only [h, if_true]
+  · simp only [h, ite_true]
     rw [stripPad_resultSign f a b rm]
     exact stripPad_overflowResult_expField f
       (FAddV3.resultSign (stripPadFormat f) (stripPadWord f a) (stripPadWord f b) rm) rm
-  · simp only [h, if_false]
+  · simp only [h, ite_false]
     exact stripPad_specResult_expField f a b rm
 
 theorem stripPad_finiteSpec_manField (f : Format) (a b : BitVec f.width)
@@ -5389,11 +5389,11 @@ theorem stripPad_finiteSpec_manField (f : Format) (a b : BitVec f.width)
   rw [stripPadFormat_eBits]
   by_cases h : FAddV3.specExp (stripPadFormat f) (stripPadWord f a) (stripPadWord f b) rm >
       2 ^ f.eBits - 2
-  · simp only [h, if_true]
+  · simp only [h, ite_true]
     rw [stripPad_resultSign f a b rm]
     exact stripPad_overflowResult_manField f
       (FAddV3.resultSign (stripPadFormat f) (stripPadWord f a) (stripPadWord f b) rm) rm
-  · simp only [h, if_false]
+  · simp only [h, ite_false]
     exact stripPad_specResult_manField f a b rm
 
 theorem stripPad_select_fields (f : Format) (a b : BitVec f.width)
@@ -5418,59 +5418,59 @@ theorem stripPad_select_fields (f : Format) (a b : BitVec f.width)
     ← stripPad_isZero f a, ← stripPad_isZero f b,
     stripPadWord_signField f a, stripPadWord_signField f b]
   by_cases h1 : (f.isNaN a || f.isNaN b) = true
-  · simp only [h1, if_true]
+  · simp only [h1, ite_true]
     exact ⟨stripPad_qNaN_signField f, stripPad_qNaN_expField f, stripPad_qNaN_manField f⟩
   · have h1f : (f.isNaN a || f.isNaN b) = false := by
       cases h : (f.isNaN a || f.isNaN b) <;> simp_all
-    simp only [h1f, if_false]
+    simp only [h1f]
     by_cases h2 : (f.isInf a && f.isInf b) = true
-    · simp only [h2, if_true]
+    · simp only [h2, ite_true]
       by_cases hs : ((f.signField a).getLsbD 0 = (f.signField b).getLsbD 0)
-      · simp only [hs, if_true]
+      · simp only [hs, ite_true]
         exact ⟨stripPad_inf_signField f _, stripPad_inf_expField f _, stripPad_inf_manField f _⟩
-      · simp only [hs, if_false]
+      · simp only [hs, ite_false]
         exact ⟨stripPad_qNaN_signField f, stripPad_qNaN_expField f, stripPad_qNaN_manField f⟩
     · have h2f : (f.isInf a && f.isInf b) = false := by
         cases h : (f.isInf a && f.isInf b) <;> simp_all
-      simp only [h2f, if_false]
+      simp only [h2f]
       by_cases h4 : f.isInf a = true
-      · simp only [h4, if_true]
+      · simp only [h4, ite_true]
         exact ⟨stripPad_inf_signField f _, stripPad_inf_expField f _, stripPad_inf_manField f _⟩
       · have h4f : f.isInf a = false := by
           cases h : f.isInf a <;> simp_all
-        simp only [h4f, if_false]
+        simp only [h4f]
         by_cases h5 : f.isInf b = true
-        · simp only [h5, if_true]
+        · simp only [h5, ite_true]
           exact ⟨stripPad_inf_signField f _, stripPad_inf_expField f _, stripPad_inf_manField f _⟩
         · have h5f : f.isInf b = false := by
             cases h : f.isInf b <;> simp_all
-          simp only [h5f, if_false]
+          simp only [h5f]
           by_cases h6 : (f.isZero a && f.isZero b) = true
-          · simp only [h6, if_true]
+          · simp only [h6, ite_true]
             by_cases hs : ((f.signField a).getLsbD 0 = (f.signField b).getLsbD 0)
-            · simp only [hs, if_true]
+            · simp only [hs, ite_true]
               exact ⟨stripPad_zero_signField f _, stripPad_zero_expField f _,
                 stripPad_zero_manField f _⟩
-            · simp only [hs, if_false]
+            · simp only [hs, ite_false]
               exact ⟨stripPad_zero_signField f _, stripPad_zero_expField f _,
                 stripPad_zero_manField f _⟩
           · have h6f : (f.isZero a && f.isZero b) = false := by
               cases h : (f.isZero a && f.isZero b) <;> simp_all
-            simp only [h6f, if_false]
+            simp only [h6f]
             by_cases h8 : f.isZero a = true
-            · simp only [h8, if_true]
+            · simp only [h8, ite_true]
               exact ⟨stripPad_copyOperand_signField f b, stripPad_copyOperand_expField f b,
                 stripPad_copyOperand_manField f b⟩
             · have h8f : f.isZero a = false := by
                 cases h : f.isZero a <;> simp_all
-              simp only [h8f, if_false]
+              simp only [h8f]
               by_cases h9 : f.isZero b = true
-              · simp only [h9, if_true]
+              · simp only [h9, ite_true]
                 exact ⟨stripPad_copyOperand_signField f a, stripPad_copyOperand_expField f a,
                   stripPad_copyOperand_manField f a⟩
               · have h9f : f.isZero b = false := by
                   cases h : f.isZero b <;> simp_all
-                simp only [h9f, if_false]
+                simp only [h9f]
                 exact ⟨hS, hE, hM⟩
 
 theorem pack_fields_eq_self_pad (f : Format) (s : BitVec 1) (e : BitVec f.eBits)
@@ -5519,7 +5519,7 @@ theorem select_repack (f : Format) (a b : BitVec f.width)
     exact qNaN_repack f
   · have h1f : (f.isNaN a || f.isNaN b) = false := by
       cases h : (f.isNaN a || f.isNaN b) <;> simp_all
-    simp only [h1f, ite_false]
+    simp only [h1f]
     by_cases h2 : (f.isInf a && f.isInf b) = true
     · simp only [h2, ite_true]
       by_cases hs : ((f.signField a).getLsbD 0 = (f.signField b).getLsbD 0)
@@ -5529,19 +5529,19 @@ theorem select_repack (f : Format) (a b : BitVec f.width)
         exact qNaN_repack f
     · have h2f : (f.isInf a && f.isInf b) = false := by
         cases h : (f.isInf a && f.isInf b) <;> simp_all
-      simp only [h2f, ite_false]
+      simp only [h2f]
       by_cases h4 : f.isInf a = true
       · simp only [h4, ite_true]
         exact inf_repack f _
       · have h4f : f.isInf a = false := by
           cases h : f.isInf a <;> simp_all
-        simp only [h4f, ite_false]
+        simp only [h4f]
         by_cases h5 : f.isInf b = true
         · simp only [h5, ite_true]
           exact inf_repack f _
         · have h5f : f.isInf b = false := by
             cases h : f.isInf b <;> simp_all
-          simp only [h5f, ite_false]
+          simp only [h5f]
           by_cases h6 : (f.isZero a && f.isZero b) = true
           · simp only [h6, ite_true]
             by_cases hs : ((f.signField a).getLsbD 0 = (f.signField b).getLsbD 0)
@@ -5551,19 +5551,19 @@ theorem select_repack (f : Format) (a b : BitVec f.width)
               exact zero_repack f _
           · have h6f : (f.isZero a && f.isZero b) = false := by
               cases h : (f.isZero a && f.isZero b) <;> simp_all
-            simp only [h6f, ite_false]
+            simp only [h6f]
             by_cases h8 : f.isZero a = true
             · simp only [h8, ite_true]
               exact copyOperand_repack f b
             · have h8f : f.isZero a = false := by
                 cases h : f.isZero a <;> simp_all
-              simp only [h8f, ite_false]
+              simp only [h8f]
               by_cases h9 : f.isZero b = true
               · simp only [h9, ite_true]
                 exact copyOperand_repack f a
               · have h9f : f.isZero b = false := by
                   cases h : f.isZero b <;> simp_all
-                simp only [h9f, ite_false]
+                simp only [h9f]
                 exact hfinite
 
 theorem maxFinite_repack (f : Format) (sign : Bool) :
