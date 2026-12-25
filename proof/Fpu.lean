@@ -20,3 +20,4 @@ import Fpu.FDivV1Spec
 import Fpu.FDivV1Proof
 import Fpu.FDivV2
 import Fpu.FDivV2Spec
+import Fpu.FDivV2Proof
